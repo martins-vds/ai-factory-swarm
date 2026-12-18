@@ -8,6 +8,8 @@ Two inputs, both committed under .migration/costs/:
 
   afs-costs fetch --date 2026-11-02     read the billing scope/account from profile `costs.billing`
   afs-costs report [--out FILE]         Markdown report; prints `AFS-RESULT gate=costs …`
+  afs-costs verify [--tolerance 0.1]    check sessions' own credits against the bill (ADR-0082): writes
+                                        billing/verdicts.json, one verdict per billed day
 
 Attribution is an estimate and says so: GitHub reports credits per day, model and user, not per session.
 A day's agent credits are shared among that day's harness sessions in proportion to their output
@@ -100,11 +102,61 @@ def sessions():
     return sorted(latest.values(), key=lambda r: r.get("recorded_at") or "")
 
 
+def day_billed(b, repo=""):
+    """(all credits, agent-SKU credits, the repo's Actions minutes) in one day's billing file."""
+    items = b.get("ai_credits") or []
+    all_c = sum(credits(i) for i in items)
+    agent = [i for i in items if "agent" in f"{i.get('sku', '')} {i.get('product', '')}".lower()]
+    agent_c = sum(credits(i) for i in agent) if agent else all_c
+    minutes = sum(float(i.get("quantity", 0) or 0) for i in b.get("usage") or []
+                  if str(i.get("product", "")).lower() == "actions"
+                  and (not repo or i.get("repositoryName") in (repo, repo.split("/")[-1])))
+    return all_c, agent_c, minutes
+
+
+def verify(a):
+    """ADR-0082: the hook records each session's `usage_checkpoint` credits (from undocumented log fields) as
+    unverified. A billed day verifies them when every session that day has a checkpoint and their sum is within
+    --tolerance of the day's agent-SKU credits. Usage outside the harness on the same account and day makes the
+    sum fall short, so such a day stays unverified: a verdict never rounds a mismatch into a match."""
+    recs = sessions()
+    billing_dir = COSTS / "billing"
+    by_day = collections.defaultdict(list)
+    for r in recs:
+        by_day[r["day"]].append(r)
+    verdicts = {}
+    for p in sorted(billing_dir.glob("*.json")) if billing_dir.is_dir() else []:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem):
+            continue
+        _, billed, _ = day_billed(json.loads(p.read_text(encoding="utf-8")))
+        day = by_day.get(p.stem, [])
+        points = [r["usage_checkpoint"]["credits"] for r in day
+                  if isinstance(r.get("usage_checkpoint"), dict) and r["usage_checkpoint"].get("credits") is not None]
+        total = round(sum(points), 4)
+        ratio = round(total / billed, 4) if billed else None
+        ok = bool(day) and len(points) == len(day) and ratio is not None and abs(ratio - 1) <= a.tolerance
+        reason = ("verified" if ok else "no sessions recorded that day" if not day
+                  else f"{len(day) - len(points)} session(s) without a usage checkpoint" if len(points) < len(day)
+                  else "nothing billed to the agent SKU" if not billed
+                  else f"sessions' credits are {ratio:.0%} of the bill (tolerance ±{a.tolerance:.0%})")
+        verdicts[p.stem] = {"sessions": len(day), "with_checkpoint": len(points), "session_credits": total,
+                            "billed_agent_credits": round(billed, 4), "ratio": ratio, "tolerance": a.tolerance,
+                            "verified": ok, "reason": reason}
+    out = pathlib.Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"schema": "afs-cost-verdicts/1", "days": verdicts}, indent=2, sort_keys=True) + "\n",
+                   encoding="utf-8")
+    good = sum(1 for v in verdicts.values() if v["verified"])
+    print(f"AFS-RESULT gate=costs-verify days={len(verdicts)} verified={good}")
+    return 0
+
+
 def report(a):
     recs = sessions()
     billing = {}
     for p in sorted((COSTS / "billing").glob("*.json")) if (COSTS / "billing").is_dir() else []:
-        billing[p.stem] = json.loads(p.read_text(encoding="utf-8"))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem):
+            billing[p.stem] = json.loads(p.read_text(encoding="utf-8"))
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     lines = ["# Migration cost", "",
              "Billed figures come from GitHub's usage reports (exact per day, model and user). Per-session and",
@@ -118,13 +170,7 @@ def report(a):
               "|---|---:|---:|---:|---:|---:|"]
     for day in sorted(set(by_day) | set(billing)):
         b = billing.get(day) or {}
-        items = b.get("ai_credits") or []
-        all_c = sum(credits(i) for i in items)
-        agent = [i for i in items if "agent" in f"{i.get('sku', '')} {i.get('product', '')}".lower()]
-        agent_c = sum(credits(i) for i in agent) if agent else all_c
-        minutes = sum(float(i.get("quantity", 0) or 0) for i in b.get("usage") or []
-                      if str(i.get("product", "")).lower() == "actions"
-                      and (not repo or i.get("repositoryName") in (repo, repo.split("/")[-1])))
+        all_c, agent_c, minutes = day_billed(b, repo)
         day_out = sum(r["output"] for r in by_day.get(day, []))
         for r in by_day.get(day, []):
             share = agent_c * (r["output"] / day_out) if day_out else 0.0
@@ -165,8 +211,11 @@ def main(argv=None):
     f.add_argument("--token-env", default="BILLING_READ_TOKEN")
     r = sub.add_parser("report")
     r.add_argument("--out")
+    v = sub.add_parser("verify")
+    v.add_argument("--tolerance", type=float, default=0.1)
+    v.add_argument("--out", default=str(COSTS / "billing" / "verdicts.json"))
     a = ap.parse_args(argv)
-    return fetch(a) if a.cmd == "fetch" else report(a)
+    return {"fetch": fetch, "report": report, "verify": verify}[a.cmd](a)
 
 
 if __name__ == "__main__":

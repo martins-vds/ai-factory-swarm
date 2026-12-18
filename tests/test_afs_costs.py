@@ -62,6 +62,48 @@ class CostsTest(unittest.TestCase):
         self.assertIn("| TC-15d | 1 | 900 |", r.stdout, "the latest snapshot of the session, once")
         self.assertIn("sessions=4", r.stdout)
 
+    def checkpoints(self, credits):
+        c = self.dir / ".migration/costs"
+        for sid, value in zip("abc", credits):
+            rec = json.loads((c / f"{sid}.json").read_text())
+            if value is None:
+                rec.pop("usage_checkpoint", None)
+            else:
+                rec["usage_checkpoint"] = {"credits": value, "verified": False}
+            (c / f"{sid}.json").write_text(json.dumps(rec))
+
+    def verdict(self, *args):
+        r = run(self.dir, "verify", *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        doc = json.loads((self.dir / ".migration/costs/billing/verdicts.json").read_text())
+        return r, doc["days"]["2026-11-02"]
+
+    def test_a_day_whose_session_credits_match_the_bill_is_verified(self):
+        self.checkpoints([500, 260, 0])                       # 760 of the agent SKU's 800: within 10%
+        r, day = self.verdict()
+        self.assertTrue(day["verified"], day)
+        self.assertEqual((day["session_credits"], day["billed_agent_credits"], day["ratio"]), (760, 800, 0.95))
+        self.assertIn("AFS-RESULT gate=costs-verify days=1 verified=1", r.stdout)
+
+    def test_a_mismatch_or_a_missing_checkpoint_stays_unverified(self):
+        self.checkpoints([300, 100, 0])                       # half the bill: usage outside the harness, or a wrong unit
+        _, day = self.verdict()
+        self.assertFalse(day["verified"])
+        self.assertIn("50% of the bill", day["reason"])
+        self.checkpoints([500, 260, None])
+        _, day = self.verdict()
+        self.assertFalse(day["verified"])
+        self.assertEqual(day["reason"], "1 session(s) without a usage checkpoint")
+        self.checkpoints([300, 100, 0])
+        _, day = self.verdict("--tolerance", "0.6")
+        self.assertTrue(day["verified"], "the tolerance is the operator's call")
+
+    def test_verdicts_are_not_read_as_a_billing_day(self):
+        self.checkpoints([500, 260, 0])
+        self.verdict()
+        r = run(self.dir, "report", env={"GITHUB_REPOSITORY": "o/pilot"})
+        self.assertIn("billed_days=1", r.stdout)
+
     def test_fetch_without_config_or_token_only_warns(self):
         (self.dir / ".migration/profile.yaml").write_text("harness_version: 0.2.0\n")
         r = run(self.dir, "fetch", "--date", "2026-11-02")

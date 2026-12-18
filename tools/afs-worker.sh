@@ -4,15 +4,26 @@
 # Ships in the afs-worker release archive next to the worker. The worker runs in its own uv virtual
 # environment with a pinned Python, so nothing depends on the Python installed on the machine.
 #
-#   ./afs-worker.sh install          from an extracted release: copy it under ~/.afs-worker, link
+#   ./afs-worker.sh install [SETTINGS]  from an extracted release: copy it under ~/.afs-worker, link
 #                                    ~/.local/bin/afs-worker, then set up
-#   afs-worker setup                 uv: install the pinned Python, (re)create the venv, install requirements;
-#                                    write a starter config if there is none
+#   afs-worker setup [SETTINGS]      uv: install the pinned Python, (re)create the venv, install requirements;
+#                                    then configure
+#   afs-worker configure [SETTINGS]  write the config: every setting, given, asked for or defaulted
+#     SETTINGS: --worker-id ID --target OWNER/REPO (repeatable) --work-root DIR --max-parallel N --interval SEC
+#               --lease-minutes N --session-minutes N|unlimited --sandbox copilot|sbx, and --unattended | --interactive.
+#     A setting not given is asked for when stdin is a terminal (Enter keeps the value in brackets: the
+#     configured one, else the default). Unattended, it keeps the configured value or takes the default.
+#     The default worker id is this machine's hostname, made valid.
 #   afs-worker check                 preflight only; claims nothing
 #   afs-worker once                  one poll: claim what fits, run those sessions, wait, exit
 #   afs-worker run                   poll in the foreground until Ctrl-C
-#   afs-worker start | stop          the same loop in the background (stop also ends its running sessions)
-#   afs-worker status | logs         is it running; follow its log
+#   afs-worker start                 the controller loop in the background (log: ~/.afs-worker/worker.log)
+#   afs-worker stop [--sessions]     stop the loop; sessions keep running and a start within lease_minutes
+#                                    adopts them. --sessions also stops every session and hands its ticket off
+#   afs-worker stop --session S      stop one session (ticket HM-07, owner/repo#7 or #7) and hand it off;
+#                                    the loop and the other sessions carry on
+#   afs-worker drain                 claim nothing new; the loop exits once its sessions end
+#   afs-worker status | logs         the loop and the sessions it holds; follow its log
 #   afs-worker update [VERSION]      download a release (latest by default), verify its checksum, install it
 #   afs-worker version
 #
@@ -28,7 +39,8 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VENV="$AFS_HOME/venv"
 PIDFILE="$AFS_HOME/worker.pid"
 LOGFILE="$AFS_HOME/worker.log"
-FILES=(afs-worker afs_trace.py afs-worker.sh requirements.txt config.example.yaml VERSION README.md)
+STATE="$(dirname "$CONFIG")/sessions"
+FILES=(afs-worker afs_trace.py afs-worker.sh requirements.txt VERSION README.md)
 
 die() { echo "afs-worker: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 isn't on the PATH. $2"; }
@@ -40,6 +52,7 @@ running() {
 
 cmd_install() {
   local v dest
+  local opts=("$@")
   v="$(version)"
   [[ "$v" != dev ]] || die "install runs from an extracted release archive (it has a VERSION file)"
   dest="$AFS_HOME/releases/$v"
@@ -52,7 +65,7 @@ cmd_install() {
   ln -sfn "$AFS_HOME/current/afs-worker.sh" "$HOME/.local/bin/afs-worker"
   echo "afs-worker $v installed in $dest; command: $HOME/.local/bin/afs-worker"
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "note: add ~/.local/bin to your PATH";; esac
-  "$dest/afs-worker.sh" setup
+  "$dest/afs-worker.sh" setup "${opts[@]}"
 }
 
 cmd_setup() {
@@ -65,36 +78,68 @@ cmd_setup() {
     uv venv --clear --python "$PY_VERSION" "$VENV"
   fi
   uv pip install --python "$VENV/bin/python" -r "$HERE/requirements.txt"
-  if [[ ! -f "$CONFIG" ]]; then
-    cp "$HERE/config.example.yaml" "$CONFIG"
-    echo "wrote $CONFIG: set worker_id and targets, then run: afs-worker check"
-  fi
   echo "venv: $VENV (Python $("$VENV/bin/python" -V | cut -d' ' -f2))"
+  "$VENV/bin/python" "$HERE/afs-worker" configure --config "$CONFIG" "$@"
+  echo "config: $CONFIG; next: afs-worker check"
+}
+
+py() {
+  [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
+  "$VENV/bin/python" "$HERE/afs-worker" "$@" --config "$CONFIG"
 }
 
 worker() {
   [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
-  exec "$VENV/bin/python" "$HERE/afs-worker" "$1" --config "$CONFIG"
+  local cmd="$1"; shift
+  exec "$VENV/bin/python" "$HERE/afs-worker" "$cmd" --config "$CONFIG" "$@"
 }
 
 cmd_start() {
   running && die "already running (pid $(cat "$PIDFILE"))"
   [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
   "$VENV/bin/python" "$HERE/afs-worker" check --config "$CONFIG" || die "preflight failed; not starting"
-  # setsid: the worker leads its own process group, so stop can end its sessions with it.
+  rm -f "$STATE/draining"
+  # Sessions run in process groups of their own, so they outlive this loop; a restart adopts them.
   setsid nohup "$VENV/bin/python" "$HERE/afs-worker" run --config "$CONFIG" >>"$LOGFILE" 2>&1 < /dev/null &
   echo $! > "$PIDFILE"
   echo "started (pid $!); log: $LOGFILE"
 }
 
 cmd_stop() {
-  running || { rm -f "$PIDFILE"; echo "not running"; return 0; }
-  local pid; pid="$(cat "$PIDFILE")"
-  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid"
-  for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  kill -0 "$pid" 2>/dev/null && kill -KILL -- "-$pid" 2>/dev/null || true
+  local sessions=""
+  if [[ "${1:-}" == --session ]]; then
+    [[ -n "${2:-}" ]] || die "--session needs a ticket, owner/repo#N or #N (see: afs-worker status)"
+    py abort "$2"
+    return
+  fi
+  [[ "${1:-}" == --session=* ]] && { py abort "${1#*=}"; return; }
+  [[ -z "${1:-}" || "$1" == --sessions ]] || die "unknown option '$1'; see: afs-worker help"
+  [[ "${1:-}" == --sessions ]] && sessions=1
+  if running; then
+    local pid; pid="$(cat "$PIDFILE")"
+    kill -TERM "$pid"
+    for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+    echo "stopped the loop"
+  else
+    echo "the loop isn't running"
+  fi
   rm -f "$PIDFILE"
-  echo "stopped; the leases of any sessions it ended lapse on their own"
+  if [[ -n "$sessions" ]]; then
+    py abort
+    echo "stopped every session and handed its ticket off"
+  else
+    echo "sessions keep running; afs-worker start within lease_minutes adopts them (stop --sessions ends them)"
+  fi
+}
+
+cmd_drain() {
+  py drain
+  running || { echo "the loop isn't running"; return 0; }
+  local pid; pid="$(cat "$PIDFILE")"
+  while kill -0 "$pid" 2>/dev/null; do sleep 15; done
+  rm -f "$PIDFILE"
+  echo "drained and stopped"
 }
 
 cmd_status() {
@@ -102,6 +147,8 @@ cmd_status() {
   echo "config:  $CONFIG"
   echo "venv:    $VENV"
   if running; then echo "worker:  running (pid $(cat "$PIDFILE"))"; else echo "worker:  stopped"; fi
+  [[ -x "$VENV/bin/python" ]] && py status
+  return 0
 }
 
 cmd_update() {
@@ -119,21 +166,23 @@ cmd_update() {
   (cd "$tmp" && sha256sum -c ./*.sha256) || die "checksum mismatch for $tag; nothing installed"
   tar -xzf "$tmp"/afs-worker-*.tar.gz -C "$tmp"
   running && { was_running=1; cmd_stop; }
-  "$tmp"/afs-worker-*/afs-worker.sh install
+  "$tmp"/afs-worker-*/afs-worker.sh install --unattended
   [[ -n "$was_running" ]] && "$AFS_HOME/current/afs-worker.sh" start
   return 0
 }
 
 case "${1:-help}" in
-  install) cmd_install ;;
-  setup) cmd_setup ;;
+  install) shift; cmd_install "$@" ;;
+  setup) shift; cmd_setup "$@" ;;
+  configure) shift; worker configure "$@" ;;
   check|once|run) worker "$1" ;;
   start) cmd_start ;;
-  stop) cmd_stop ;;
+  stop) shift; cmd_stop "$@" ;;
+  drain) cmd_drain ;;
   status) cmd_status ;;
   logs) touch "$LOGFILE"; exec tail -n 100 -f "$LOGFILE" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

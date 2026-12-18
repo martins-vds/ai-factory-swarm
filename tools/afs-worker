@@ -3,8 +3,12 @@
 
 Usage (on the worker's own machine, e.g. WSL):
   afs-worker check  [--config PATH]        # preflight only: sandbox prerequisites, agent CLI, gh auth
-  afs-worker once   [--config PATH]        # one poll: reap dead leases, claim and run what fits, then return
-  afs-worker run    [--config PATH]        # poll forever
+  afs-worker once   [--config PATH]        # admit what fits once, then reconcile until those sessions end
+  afs-worker run    [--config PATH]        # the controller loop, until stopped (or drained)
+  afs-worker status | drain | abort [SESSION]  # sessions held; stop claiming, exit when idle; stop one or all now
+
+The worker is a controller loop (ADR-0081): GitHub's labels are the desired state, the session records under
+<config dir>/sessions and their process groups the actual state, and each pass reconciles the two.
 
 Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
   worker_id: wsl-vinny-1          # [a-z0-9-], at most 20 characters
@@ -13,7 +17,7 @@ Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
   interval: 60                    # seconds between polls
   max_parallel: 3                 # capped by each target profile's concurrency.max_parallel_workers
   lease_minutes: 30
-  session_minutes: 120
+  session_minutes: 120             # or unlimited
   sandbox: copilot                # copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)
   agent_command: [copilot, --sandbox, "--agent={agent}", --allow-all-tools, --no-ask-user, "--log-dir={log_dir}",
                   -p, "{prompt}"]
@@ -30,12 +34,16 @@ add-before-remove, deletes lease labels it removes, and may clear any lease past
 opens its PR through the sandbox's credential proxy; the worker owns the labels and checks the session's result.
 """
 import argparse
+import contextlib
+import fcntl
 import datetime as dt
 import json
 import os
 import pathlib
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -180,6 +188,9 @@ class GitHub:
     def default_branch(self, repo):
         return self.gh(f"repos/{repo}")["default_branch"]
 
+    def clone_command(self, repo, path):
+        return ["gh", "repo", "clone", repo, str(path), "--", "--quiet"]
+
 
 # ---- preflight ------------------------------------------------------------------------------------------------
 
@@ -210,6 +221,10 @@ def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None):
         problems.append("worker_id must be 1-20 characters of [a-z0-9-]")
     if not cfg.get("targets"):
         problems.append("targets lists no owner/repo")
+    try:
+        _session_minutes(cfg.get("session_minutes"))
+    except ValueError as e:
+        problems.append(f"session_minutes is {cfg.get('session_minutes')!r}: use {e}")
     if cfg["sandbox"] == "copilot":
         bwrap = version("bwrap") if which("bwrap") else None
         if not bwrap or bwrap < (0, 5, 0):
@@ -240,15 +255,202 @@ def agent_problem(ws, role):
     return None
 
 
-# ---- the worker ----------------------------------------------------------------------------------------------
+# ---- processes ------------------------------------------------------------------------------------------------
+
+class Procs:
+    """Sessions run as their own process groups. A session is identified by (pid, start time), so a reused pid is
+    never mistaken for it, and a worker that restarts can adopt sessions it didn't start."""
+
+    def __init__(self):
+        self.children = {}
+
+    def launch(self, argv, cwd, log):
+        with open(log, "ab") as out:
+            p = subprocess.Popen(argv, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
+        self.children[p.pid] = p
+        return p.pid, self.start_time(p.pid)
+
+    @staticmethod
+    def start_time(pid):
+        """The process's start time since boot, or None if it isn't running (gone or a zombie)."""
+        try:
+            stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return None
+        rest = stat.rsplit(")", 1)[1].split()
+        return None if rest[0] in ("Z", "X") else rest[19]
+
+    def alive(self, pid, start):
+        child = self.children.get(pid)
+        if child is not None and child.poll() is not None:      # our own child has exited: reap it
+            self.children.pop(pid, None)
+            return False
+        return bool(pid) and start is not None and self.start_time(pid) == start
+
+    def stop(self, pid, start, grace=10):
+        """End the session's whole process group: TERM, then KILL whatever is left after `grace` seconds."""
+        if not pid or not self.alive(pid, start):
+            return
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            return
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline and self.alive(pid, start):
+            time.sleep(0.2)
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        self.alive(pid, start)
+
+
+class Records:
+    """The actual state this worker keeps: one JSON record per session it holds, written before each step it takes
+    (write-ahead), so any pass can crash and the next one carries on from the record."""
+
+    def __init__(self, root):
+        self.root = pathlib.Path(os.path.expanduser(str(root)))
+
+    def path(self, repo, number):
+        return self.root / f"{repo.replace('/', '__')}#{number}.json"
+
+    def all(self):
+        if not self.root.is_dir():
+            return []
+        out = []
+        for p in sorted(self.root.glob("*.json")):
+            try:
+                out.append(json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                continue
+        return out
+
+    def get(self, repo, number):
+        p = self.path(repo, number)
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+    def save(self, rec):
+        self.root.mkdir(parents=True, exist_ok=True)
+        p = self.path(rec["repo"], rec["number"])
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+        tmp.replace(p)
+
+    def drop(self, rec):
+        self.path(rec["repo"], rec["number"]).unlink(missing_ok=True)
+
+    @contextlib.contextmanager
+    def locked(self, rec):
+        """Hold one record while acting on it, so the loop and an operator command never act on it at once. Yields
+        the record as it is now, or None if it was dropped meanwhile."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with open(self.path(rec["repo"], rec["number"]).with_suffix(".lock"), "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield self.get(rec["repo"], rec["number"])
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+    def find(self, which):
+        """The records `which` names: a ticket (HM-07), owner/repo#7, #7 or 7. Raises ValueError unless exactly one."""
+        w = str(which).strip()
+        hits = [r for r in self.all() if w in (r.get("ticket"), f"{r['repo']}#{r['number']}", f"#{r['number']}",
+                                               str(r["number"]))]
+        if len(hits) != 1:
+            held = ", ".join(f"{r.get('ticket')} ({r['repo']}#{r['number']})" for r in self.all()) or "none"
+            raise ValueError(f"{'no' if not hits else 'more than one'} session matches {w!r}; held: {held}")
+        return hits[0]
+
+
+def write_json(path, data):
+    path = pathlib.Path(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    tmp.replace(path)
+
+
+def read_json(path):
+    try:
+        return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def run_session(record_path):
+    """The session process (`afs-worker _session RECORD`): clone, branch, check the role, run the agent, then write
+    result.json. It runs in its own process group, so it outlives a worker restart, and the result file tells any
+    worker how it ended."""
+    rec = json.loads(pathlib.Path(record_path).read_text(encoding="utf-8"))
+    logs, ws = pathlib.Path(rec["logs"]), pathlib.Path(rec["workspace"])
+    write_json(logs / "started.json", {"pid": os.getpid(), "start": Procs.start_time(os.getpid())})
+
+    def result(outcome):
+        write_json(logs / "result.json", {"outcome": outcome})
+        return 0
+    try:
+        if ws.exists():
+            shutil.rmtree(ws)
+        ws.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(rec["clone"], check=True)
+        subprocess.run(["git", "-C", str(ws), "checkout", "-q", rec["base"]], check=True)
+        subprocess.run(["git", "-C", str(ws), "checkout", "-q", "-b", rec["branch"]], check=True)
+    except (OSError, subprocess.CalledProcessError) as e:
+        return result(f"setup failed: {e}")
+    problem = agent_problem(ws, rec.get("role"))
+    if problem:
+        return result(problem)
+    sys.stdout.flush()
+    r = subprocess.run(rec["command"], cwd=ws)
+    finish = commit_session_records(ws, rec["branch"], rec["ticket"])
+    print(f"afs-worker session: {finish}", flush=True)
+    write_json(logs / "result.json", {"outcome": "ok" if r.returncode == 0 else f"exit {r.returncode}",
+                                      "finish": finish})
+    return 0
+
+
+COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
+
+
+def commit_session_records(ws, branch, ticket):
+    """The session's own last step, as Copilot's final commit is in the cloud: the cost hook writes
+    .migration/costs/<session>.json at sessionEnd, after the agent pushed, so the session commits those records
+    (and nothing else) to its branch and pushes them. The PR check fails an agent PR without one (ADR-0082)."""
+    def git(*args, check=True):
+        return subprocess.run(["git", "-C", str(ws), *args], capture_output=True, text=True, check=check)
+    status = git("status", "--porcelain", "--untracked-files=all", "--", ".migration/costs").stdout
+    files = [line[3:].strip() for line in status.splitlines() if COST_RECORD.fullmatch(line[3:].strip())]
+    if not files:
+        return "no session record to commit"
+    if git("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}", check=False).returncode:
+        return f"{branch} isn't pushed; the session record stays uncommitted"
+    who = [] if git("config", "user.email", check=False).stdout.strip() else [
+        "-c", "user.name=afs-worker", "-c", "user.email=afs-worker@users.noreply.github.com"]
+    try:
+        git("add", "--", *files)
+        git(*who, "commit", "-q", "-m", f"{ticket}: session record (ADR-0021)", "--", *files)
+        git(*who, "pull", "-q", "--rebase", "--autostash", "origin", branch)
+        git("push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    except subprocess.CalledProcessError as e:
+        return f"couldn't commit the session record: {(e.stderr or e.stdout or str(e)).strip()}"
+    return f"committed {', '.join(files)} to {branch}"
+
+
+# ---- the controller -----------------------------------------------------------------------------------------
 
 class Worker:
-    def __init__(self, cfg, tracker=None, runner=None, clock=now, log=print, sleep=time.sleep):
+    """A controller loop (ADR-0081). GitHub's labels are the desired state; the session records and their process
+    groups are the actual state. Each pass observes both and acts on every difference, so it is level-triggered:
+    nothing depends on catching an event, and a pass that crashes halfway is completed by the next."""
+
+    def __init__(self, cfg, tracker=None, procs=None, records=None, clock=now, log=print, sleep=time.sleep,
+                 self_cmd=None):
         self.cfg, self.t, self.clock, self.log, self.sleep = cfg, tracker or GitHub(), clock, log, sleep
-        self.runner = runner or self.run_agent
         self.me = cfg["worker_id"]
-        self.active = {}                                  # (repo, number) -> thread
-        self.lock = threading.Lock()
+        self.procs = procs or Procs()
+        self.records = records or Records(cfg.get("state_dir") or "~/.afs-worker/sessions")
+        self.self_cmd = self_cmd or [sys.executable, str(pathlib.Path(__file__).resolve())]
 
     # -- leases on one issue
     def reap(self, repo, number, labels):
@@ -291,132 +493,212 @@ class Worker:
         self.t.remove_label(repo, number, current, delete=True)
         return new
 
-    # -- one session
-    def deliver(self, repo, number, lease, ticket, branch, base, outcome):
-        """After the session: check the labels and the PR, fall back to opening it, relabel."""
+    def release(self, repo, number, lease, final=None, problems=()):
+        """Take our lease and claim off the issue, adding `final` (delivered or handoff) first."""
+        if final:
+            self.t.add_labels(repo, number, [final])
+        self.t.remove_label(repo, number, lease, delete=True)
+        self.t.remove_label(repo, number, CLAIMED)
+        for p in problems:
+            self.log(f"{repo}#{number}: {p}")
+
+    # -- the end of a session
+    def deliver(self, rec, outcome, problems=None):
+        """Check the labels and the PR, fall back to opening it, relabel, forget the session."""
+        repo, number, lease, ticket, branch, base = (rec[k] for k in
+                                                     ("repo", "number", "lease", "ticket", "branch", "base"))
+        problems = list(problems or [])
         labels = self.t.labels(repo, number)
         foreign = [n for n in labels if parse_lease(n) and n != lease]
-        problems = []
-        if lease not in labels:
+        if lease not in labels and not problems:
             problems.append("the worker's lease label was removed during the session")
         if foreign:
             problems.append("other lease labels appeared during the session: " + ", ".join(foreign))
-        pulls = [p for p in self.t.pulls_for(repo, branch)]
+        pulls = list(self.t.pulls_for(repo, branch))
         if len(pulls) > 1:
             problems.append(f"the session opened {len(pulls)} PRs for {branch}")
-        handoff = self.t.branch_exists(repo, branch) and self.t.file_on_branch(
-            repo, f".migration/handoffs/{ticket}.md", branch)
-        if not pulls and self.t.branch_exists(repo, branch):
+        pushed = self.t.branch_exists(repo, branch)
+        handoff = pushed and self.t.file_on_branch(repo, f".migration/handoffs/{ticket}.md", branch)
+        if not pulls and pushed:
             pr = self.t.open_pull(repo, branch, base, f"{ticket}: local session",
                                   f"Ticket #{number} (`{ticket}`), worked locally by `{self.me}` (ADR-0080). "
                                   f"The session pushed `{branch}` but opened no PR; the worker opened it.")
             self.log(f"{repo}#{number}: opened PR #{pr['number']} for the session")
             pulls = [pr]
-        if not pulls:
+        if not pulls and not problems:
             problems.append(f"the session pushed nothing ({outcome})")
-        final = HANDOFF if (problems or handoff or outcome != "ok") else DELIVERED
-        self.t.add_labels(repo, number, [final])
-        self.t.remove_label(repo, number, lease, delete=True)
-        self.t.remove_label(repo, number, CLAIMED)
-        for p in problems:
-            self.log(f"{repo}#{number}: {p}")
+        if outcome != "ok" and not any(outcome in p for p in problems):
+            problems.append(f"the session ended: {outcome}")
+        final = HANDOFF if (problems or handoff) else DELIVERED
+        self.release(repo, number, lease, final, problems)
+        self.records.drop(rec)
+        self.log(f"{repo}#{number}: {ticket} {final}")
         return final, problems
 
-    def session(self, repo, issue, lease):
-        number = issue["number"]
-        ticket, role, base = parse_ticket(issue.get("body"))
-        base = base or self.t.default_branch(repo)
-        branch = f"local/{ticket}"
-        stop = threading.Event()
-        holder = {"lease": lease}
+    # -- reconcile one session
+    def reconcile(self, rec):
+        repo, number = rec["repo"], rec["number"]
+        issue = self.t.issue(repo, number)
+        labels = [l["name"] if isinstance(l, dict) else l for l in issue.get("labels") or []]
+        running = rec.get("phase") == "running"
+        if issue.get("state") != "open" or LOCAL not in labels:
+            # desired: no session. Closing the issue or removing afs:worker:local cancels it.
+            if running:
+                self.procs.stop(rec.get("pid"), rec.get("start"))
+            self.release(repo, number, rec["lease"])
+            self.records.drop(rec)
+            self.log(f"{repo}#{number}: cancelled (issue closed or {LOCAL} removed); session stopped")
+            return "cancelled"
+        if rec["lease"] not in labels:
+            if running:
+                self.procs.stop(rec.get("pid"), rec.get("start"))
+            return self.deliver(rec, "stopped", ["the worker's lease label was removed; the session was stopped"])[0]
+        if not running:
+            started = read_json(pathlib.Path(rec["logs"]) / "started.json") if rec.get("logs") else None
+            if started and self.procs.alive(started["pid"], started["start"]):   # launched, then the worker died
+                rec.update(phase="running", pid=started["pid"], start=started["start"])
+                self.records.save(rec)
+            else:
+                return self.launch(rec)
+        if self.procs.alive(rec["pid"], rec["start"]):
+            if rec.get("deadline") and self.clock() >= dt.datetime.fromisoformat(rec["deadline"]):
+                self.procs.stop(rec["pid"], rec["start"])
+                return self.deliver(rec, "timeout",
+                                    [f"the session exceeded session_minutes ({self.cfg['session_minutes']}); "
+                                     "it was stopped"])[0]
+            expiry = parse_lease(rec["lease"])[1]
+            if expiry - self.clock() <= dt.timedelta(minutes=self.cfg["lease_minutes"] * 2 / 3):
+                rec["lease"] = self.renew(repo, number, rec["lease"])
+                self.records.save(rec)
+            return "running"
+        result = read_json(pathlib.Path(rec["logs"]) / "result.json")
+        outcome = result["outcome"] if result else "lost: it ended without a result (killed or the machine restarted)"
+        if result and result.get("finish"):
+            self.log(f"{repo}#{number}: session finish: {result['finish']}")
+        return self.deliver(rec, outcome)[0]
 
-        def keep_alive():
-            every = self.cfg["lease_minutes"] * 60 / 3
-            while not stop.wait(every):
-                holder["lease"] = self.renew(repo, number, holder["lease"])
-
-        renewer = threading.Thread(target=keep_alive, daemon=True)
-        renewer.start()
-        try:
-            outcome = self.runner(repo, issue, ticket, role, base, branch)
-        except Exception as e:  # noqa: BLE001 (a crashed session is a handoff, not a crashed worker)
-            outcome = f"error: {e}"
-        finally:
-            stop.set()
-            renewer.join(timeout=5)
-        if outcome == "timeout":
-            self.log(f"{repo}#{number}: session exceeded {self.cfg['session_minutes']} min; its lease lapses")
-            return "lapsed", []
-        return self.deliver(repo, number, holder["lease"], ticket, branch, base, outcome)
-
-    def run_agent(self, repo, issue, ticket, role, base, branch):
-        """Fresh clone, the ticket's base, `local/<ticket>`, then the agent CLI in the sandbox, headless."""
+    def launch(self, rec):
         root = pathlib.Path(os.path.expanduser(self.cfg["work_root"]))
-        ws = root / repo.replace("/", "__") / f"{ticket}-{self.clock().strftime('%Y%m%dT%H%M%S')}"
-        ws.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["gh", "repo", "clone", repo, str(ws), "--", "--quiet"], check=True)
-        subprocess.run(["git", "-C", str(ws), "checkout", "-q", base], check=True)
-        subprocess.run(["git", "-C", str(ws), "checkout", "-q", "-b", branch], check=True)
-        problem = agent_problem(ws, role)
-        if problem:
-            self.log(f"{repo}#{issue['number']}: {problem}")
-            return problem
-        logs = root / "logs" / ws.name
+        name = f"{rec['ticket']}-{self.clock().strftime('%Y%m%dT%H%M%S')}"
+        ws = root / rec["repo"].replace("/", "__") / name
+        logs = root / "logs" / name
         logs.mkdir(parents=True, exist_ok=True)
-        prompt = (f"{issue.get('body') or ''}\n\nWork on branch `{branch}` (base `{base}`). When done, push "
-                  f"`{branch}` and open a PR against `{base}` that names issue #{issue['number']}. Never change "
-                  "issue labels.")
-        cmd = [part.replace("{agent}", role).replace("{log_dir}", str(logs)).replace("{prompt}", prompt)
-               for part in self.cfg["agent_command"]]
+        prompt = (f"{rec.get('body') or ''}\n\nWork on branch `{rec['branch']}` (base `{rec['base']}`). When done, "
+                  f"push `{rec['branch']}` and open a PR against `{rec['base']}` that names issue #{rec['number']}. "
+                  "Never change issue labels.")
+        command = [part.replace("{agent}", rec.get("role") or "").replace("{log_dir}", str(logs))
+                   .replace("{prompt}", prompt) for part in self.cfg["agent_command"]]
         if self.cfg["sandbox"] == "sbx":
-            cmd = ["sbx", "run", "--workspace", str(ws), "--"] + cmd
-        self.log(f"{repo}#{issue['number']}: session for {ticket} as {role}; log {logs / 'session.log'}")
-        try:
-            with open(logs / "session.log", "w", encoding="utf-8") as out:
-                r = subprocess.run(cmd, cwd=ws, timeout=self.cfg["session_minutes"] * 60,
-                                   stdout=out, stderr=subprocess.STDOUT)
-        except subprocess.TimeoutExpired:
-            return "timeout"
-        return "ok" if r.returncode == 0 else f"exit {r.returncode}"
+            command = ["sbx", "run", "--workspace", str(ws), "--"] + command
+        rec.update(workspace=str(ws), logs=str(logs), command=command, clone=self.t.clone_command(rec["repo"], ws),
+                   deadline=(d.isoformat() if (d := deadline_for(self.cfg, self.clock())) else None))
+        self.records.save(rec)                            # write-ahead: what is about to run
+        pid, start = self.procs.launch(self.self_cmd + ["_session", str(self.records.path(rec["repo"], rec["number"]))],
+                                       cwd=str(root), log=str(logs / "session.log"))
+        rec.update(phase="running", pid=pid, start=start)
+        self.records.save(rec)
+        self.log(f"{rec['repo']}#{rec['number']}: session for {rec['ticket']} as {rec.get('role')} (pid {pid}); "
+                 f"log {logs / 'session.log'}")
+        return "launched"
 
-    # -- one poll
+    # -- one pass
     def capacity(self, repo):
         cap = self.cfg["max_parallel"]
         prof = self.t.max_parallel_workers(repo)
         return min(cap, prof) if isinstance(prof, int) and prof > 0 else cap
 
-    def poll_once(self, wait=False):
+    def draining(self):
+        return (self.records.root / "draining").exists()
+
+    def release_orphans(self, repo, candidates):
+        """A lease of ours with no session record (the worker died between claiming and recording): release it."""
+        for issue in candidates:
+            labels = [l["name"] for l in issue.get("labels") or []]
+            mine = [n for n in labels if parse_lease(n) and parse_lease(n)[0] == self.me]
+            if mine and not self.records.get(repo, issue["number"]):
+                for name in mine:
+                    self.release(repo, issue["number"], name)
+                self.log(f"{repo}#{issue['number']}: released {', '.join(mine)}: no session holds it")
+
+    def admit(self, repo, candidates):
         started = []
-        with self.lock:
-            self.active = {k: th for k, th in self.active.items() if th.is_alive()}
-        for repo in self.cfg["targets"]:
-            for issue in self.t.candidates(repo):
-                with self.lock:
-                    running = sum(1 for (r, _) in self.active if r == repo)
-                    if len(self.active) >= self.cfg["max_parallel"] or running >= self.capacity(repo):
-                        break
-                    if (repo, issue["number"]) in self.active:
-                        continue
-                labels = self.reap(repo, issue["number"], [l["name"] for l in issue.get("labels") or []])
-                if any(l in labels for l in (CLAIMED, DELIVERED, HANDOFF)):
-                    continue
-                ticket, _, _ = parse_ticket(issue.get("body"))
-                if not ticket:
-                    self.log(f"{repo}#{issue['number']}: no declared ticket (**Ticket:** or **Role:** ..., ticket); "
-                             "skipped")
-                    continue
-                lease = self.claim(repo, issue["number"])
-                if not lease:
-                    continue
-                th = threading.Thread(target=self.session, args=(repo, issue, lease), daemon=True)
-                with self.lock:
-                    self.active[(repo, issue["number"])] = th
-                th.start()
-                started.append((repo, issue["number"]))
-        if wait:
-            for th in list(self.active.values()):
-                th.join()
+        for issue in candidates:
+            held = self.records.all()
+            if len(held) >= self.cfg["max_parallel"] or \
+                    sum(1 for r in held if r["repo"] == repo) >= self.capacity(repo):
+                break
+            if self.records.get(repo, issue["number"]):
+                continue
+            labels = self.reap(repo, issue["number"], [l["name"] for l in issue.get("labels") or []])
+            if any(l in labels for l in (CLAIMED, DELIVERED, HANDOFF)):
+                continue
+            ticket, role, base = parse_ticket(issue.get("body"))
+            if not ticket:
+                self.log(f"{repo}#{issue['number']}: no declared ticket (**Ticket:** or **Role:** ..., ticket); "
+                         "skipped")
+                continue
+            lease = self.claim(repo, issue["number"])
+            if not lease:
+                continue
+            rec = {"repo": repo, "number": issue["number"], "ticket": ticket, "role": role,
+                   "base": base or self.t.default_branch(repo), "branch": f"local/{ticket}", "lease": lease,
+                   "body": issue.get("body") or "", "phase": "claimed"}
+            self.records.save(rec)
+            self.launch(rec)
+            started.append((repo, issue["number"]))
         return started
+
+    def tick(self, admit=True):
+        """One reconcile pass. Returns the tickets admitted on this pass."""
+        for listed in self.records.all():
+            try:
+                with self.records.locked(listed) as rec:
+                    if rec:                               # an operator command may have ended it meanwhile
+                        self.reconcile(rec)
+            except Exception as e:  # noqa: BLE001 (the next pass retries; one record never stops the others)
+                self.log(f"{listed.get('repo')}#{listed.get('number')}: reconcile failed, retrying next pass: {e}")
+        started = []
+        for repo in self.cfg["targets"]:
+            try:
+                candidates = self.t.candidates(repo)
+                self.release_orphans(repo, candidates)
+                if admit and not self.draining():
+                    started += self.admit(repo, candidates)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"{repo}: pass failed, retrying next pass: {e}")
+        return started
+
+    def once(self):
+        """Admit what fits once, then reconcile until every session has ended."""
+        started = self.tick(admit=True)
+        while self.records.all():
+            self.sleep(min(self.cfg["interval"], 15))
+            self.tick(admit=False)
+        return started
+
+    def run(self):
+        while True:
+            self.tick()
+            if self.draining() and not self.records.all():
+                (self.records.root / "draining").unlink(missing_ok=True)
+                self.log("drained: no sessions left; stopping")
+                return 0
+            self.sleep(self.cfg["interval"])
+
+    def abort(self, which=None):
+        """Stop sessions now and hand their tickets off: the one `which` names, or every session."""
+        targets = [self.records.find(which)] if which else self.records.all()
+        stopped = []
+        for listed in targets:
+            with self.records.locked(listed) as rec:
+                if not rec:
+                    continue
+                if rec.get("phase") == "running":
+                    self.procs.stop(rec.get("pid"), rec.get("start"))
+                self.release(rec["repo"], rec["number"], rec["lease"], HANDOFF, ["stopped by the operator"])
+                self.records.drop(rec)
+                stopped.append(rec)
+        return stopped
 
 
 def load_config(path):
@@ -426,12 +708,194 @@ def load_config(path):
     return cfg
 
 
+# ---- configure ------------------------------------------------------------------------------------------------
+
+TARGET = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def default_worker_id(hostname=None):
+    """This machine's hostname, lowercased and made a valid worker id: DESKTOP-AB12CD_Vinny -> desktop-ab12cd-vinny."""
+    h = re.sub(r"[^a-z0-9-]+", "-", (hostname if hostname is not None else socket.gethostname()).lower())
+    h = re.sub(r"-+", "-", h).strip("-")[:20].rstrip("-")
+    return h or "afs-worker"
+
+
+def _int(low):
+    def check(text):
+        try:
+            v = int(str(text).strip())
+        except ValueError:
+            raise ValueError(f"a whole number of at least {low}") from None
+        if v < low:
+            raise ValueError(f"a whole number of at least {low}")
+        return v
+    return check
+
+
+def _worker_id(text):
+    v = str(text).strip()
+    if not WORKER_ID.match(v):
+        raise ValueError("1-20 characters of a-z, 0-9 and - (it appears in lease labels)")
+    return v
+
+
+def _targets(value):
+    items = value if isinstance(value, list) else [t for t in str(value).replace(" ", "").split(",") if t]
+    bad = [t for t in items if not TARGET.match(t)]
+    if bad:
+        raise ValueError(f"OWNER/REPO, comma-separated ({', '.join(bad)} isn't)")
+    return items
+
+
+def _sandbox(text):
+    v = str(text).strip()
+    if v not in ("copilot", "sbx"):
+        raise ValueError("copilot (Copilot CLI's local sandbox) or sbx (Docker Sandboxes)")
+    return v
+
+
+UNLIMITED = "unlimited"
+
+
+def _session_minutes(text):
+    """Minutes (at least 5), or `unlimited` (also `0` or `none`): the session runs until it ends by itself."""
+    v = str(text).strip().lower()
+    if v in (UNLIMITED, "none", "0"):
+        return UNLIMITED
+    try:
+        return _int(5)(v)
+    except ValueError:
+        raise ValueError("a whole number of minutes of at least 5, or unlimited") from None
+
+
+def deadline_for(cfg, start):
+    """When a session started at `start` must stop, or None when sessions are unlimited."""
+    limit = _session_minutes(cfg["session_minutes"])
+    return None if limit == UNLIMITED else start + dt.timedelta(minutes=limit)
+
+
+def _path(text):
+    v = str(text).strip()
+    if not v:
+        raise ValueError("a folder path")
+    return v
+
+
+# key, prompt, parse, comment. Each is a setup option --<key with dashes> (targets: --target, repeatable).
+SETTINGS = [
+    ("worker_id", "Worker ID", _worker_id, "[a-z0-9-], at most 20 characters; it appears in lease labels"),
+    ("targets", "Target repositories (OWNER/REPO, comma-separated)", _targets, "repositories whose tickets it works"),
+    ("work_root", "Work folder", _path, "a fresh clone per session; session logs in <work_root>/logs"),
+    ("max_parallel", "Most sessions at once", _int(1), "also capped by each target's concurrency.max_parallel_workers"),
+    ("interval", "Seconds between polls", _int(10), "how often it looks for tickets"),
+    ("lease_minutes", "Lease minutes", _int(6), "a claim lapses this long after its last renewal"),
+    ("session_minutes", "Session time limit (minutes, or unlimited)", _session_minutes,
+     "a longer session is stopped and handed off; unlimited: it runs until it ends"),
+    ("sandbox", "Sandbox (copilot or sbx)", _sandbox, "copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)"),
+]
+
+
+def show(value):
+    return ", ".join(value) if isinstance(value, list) else str(value)
+
+
+def configure(path, given, interactive, ask=None, say=None, hostname=None):
+    """Settle every setting: a given value wins; otherwise ask (Enter keeps the value in brackets) or, unattended,
+    keep the configured value or the default. Writes the config and returns it."""
+    p = pathlib.Path(os.path.expanduser(path))
+    current = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
+    defaults = dict(DEFAULTS, worker_id=default_worker_id(hostname), targets=[])
+    ask = ask or (lambda q: (sys.stderr.write(q), sys.stderr.flush(), sys.stdin.readline())[2])
+    say = say or (lambda m: print(m, file=sys.stderr))
+    out = {}
+    for key, prompt, parse, _ in SETTINGS:
+        fallback = current.get(key, defaults[key])
+        if given.get(key) is not None:
+            try:
+                out[key] = parse(given[key])
+            except ValueError as e:
+                raise SystemExit(f"afs-worker: --{key.replace('_', '-')}: use {e}")
+            continue
+        if not interactive:
+            try:
+                out[key] = parse(fallback)
+            except ValueError as e:
+                raise SystemExit(f"afs-worker: {key} in {p} is {fallback!r}; use {e}, or pass --{key.replace('_', '-')}")
+            continue
+        while True:
+            answer = (ask(f"{prompt} [{show(fallback) or 'none'}]: ") or "").strip()
+            try:
+                out[key] = parse(answer) if answer else parse(fallback)
+                break
+            except ValueError as e:
+                say(f"  use {e}")
+    if "agent_command" in current:
+        out["agent_command"] = current["agent_command"]
+    lines = ["# AFS local worker config (ADR-0080), written by `afs-worker setup`; rerun it to change a setting."]
+    for key, _, _, comment in SETTINGS:
+        lines.append(f"{key}: {json.dumps(out[key])}  # {comment}")
+    if "agent_command" in out:
+        lines.append("agent_command: " + json.dumps(out["agent_command"]))
+    else:
+        lines.append("# agent_command: unset, so the documented default runs:")
+        lines.append("#   copilot --sandbox --agent={agent} --allow-all-tools --no-ask-user --log-dir={log_dir} -p {prompt}")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    tmp.chmod(0o600)
+    tmp.replace(p)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["check", "once", "run"])
+    ap.add_argument("cmd", choices=["check", "once", "run", "configure", "status", "drain", "abort", "_session"])
+    ap.add_argument("record", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("--config", default="~/.afs-worker/config.yaml")
+    opts = ap.add_argument_group("configure", "each setting; a missing one is asked for, or unattended keeps "
+                                              "its configured value or the default")
+    for key, prompt, _, _ in SETTINGS:
+        if key == "targets":
+            opts.add_argument("--target", dest="targets", action="append", metavar="OWNER/REPO",
+                              help="a target repository (repeat for more)")
+        else:
+            opts.add_argument(f"--{key.replace('_', '-')}", dest=key, metavar="VALUE", help=prompt)
+    mode = opts.add_mutually_exclusive_group()
+    mode.add_argument("--unattended", action="store_true", help="never prompt")
+    mode.add_argument("--interactive", action="store_true", help="prompt even when stdin isn't a terminal")
     a = ap.parse_args(argv)
+    if a.cmd == "_session":                       # the session process the controller launches
+        return run_session(a.record)
+    given = {key: getattr(a, key) for key, *_ in SETTINGS}
+    if a.cmd == "configure":
+        interactive = a.interactive or (not a.unattended and sys.stdin.isatty())
+        cfg = configure(a.config, given, interactive)
+        for key, *_ in SETTINGS:
+            print(f"{key}: {show(cfg[key]) or 'none'}")
+        if not cfg["targets"]:
+            print("note: no targets yet; rerun afs-worker setup --target OWNER/REPO", file=sys.stderr)
+        return 0
+    if any(v is not None for v in given.values()) or a.unattended or a.interactive:
+        ap.error("setting options go with configure (or afs-worker setup)")
     cfg = load_config(a.config)
+    cfg.setdefault("state_dir", str(pathlib.Path(os.path.expanduser(a.config)).parent / "sessions"))
+    if a.cmd == "status":
+        return status(cfg)
+    if a.cmd == "drain":
+        root = pathlib.Path(cfg["state_dir"])
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "draining").touch()
+        print("draining: no new claims; the running worker stops once its sessions end")
+        return 0
+    if a.cmd == "abort":
+        try:
+            stopped = Worker(cfg).abort(a.record)
+        except ValueError as e:
+            print(f"afs-worker: {e}", file=sys.stderr)
+            return 1
+        for r in stopped:
+            print(f"stopped {r['ticket']} ({r['repo']}#{r['number']}); handed off")
+        return 0
     problems = preflight(cfg)
     for p in problems:
         print(f"afs-worker: {p}", file=sys.stderr)
@@ -440,14 +904,24 @@ def main(argv=None):
         return 1 if problems else 0
     w = Worker(cfg)
     if a.cmd == "once":
-        w.poll_once(wait=True)
+        w.once()
         return 0
-    while True:
-        try:
-            w.poll_once()
-        except Exception as e:  # noqa: BLE001 (one bad poll doesn't stop the loop)
-            print(f"afs-worker: poll failed: {e}", file=sys.stderr)
-        time.sleep(cfg["interval"])
+    return w.run()
+
+
+def status(cfg, procs=None):
+    procs = procs or Procs()
+    recs = Records(cfg["state_dir"]).all()
+    draining = (pathlib.Path(cfg["state_dir"]) / "draining").exists()
+    print(f"sessions: {len(recs)} of {cfg['max_parallel']}" + (" (draining)" if draining else ""))
+    for r in recs:
+        alive = r.get("phase") == "running" and procs.alive(r.get("pid"), r.get("start"))
+        lease = parse_lease(r.get("lease") or "")
+        print(f"  {r['repo']}#{r['number']} {r['ticket']} as {r.get('role')}: "
+              f"{'running pid ' + str(r['pid']) if alive else r.get('phase')}"
+              f"; lease to {lease[1].strftime('%H:%MZ') if lease else '?'}; deadline {r.get('deadline') or 'none'}"
+              f"; log {r.get('logs', '?')}")
+    return 0
 
 
 if __name__ == "__main__":
