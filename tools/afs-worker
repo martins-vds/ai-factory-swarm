@@ -403,7 +403,38 @@ def run_session(record_path):
         return result(problem)
     sys.stdout.flush()
     r = subprocess.run(rec["command"], cwd=ws)
-    return result("ok" if r.returncode == 0 else f"exit {r.returncode}")
+    finish = commit_session_records(ws, rec["branch"], rec["ticket"])
+    print(f"afs-worker session: {finish}", flush=True)
+    write_json(logs / "result.json", {"outcome": "ok" if r.returncode == 0 else f"exit {r.returncode}",
+                                      "finish": finish})
+    return 0
+
+
+COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
+
+
+def commit_session_records(ws, branch, ticket):
+    """The session's own last step, as Copilot's final commit is in the cloud: the cost hook writes
+    .migration/costs/<session>.json at sessionEnd, after the agent pushed, so the session commits those records
+    (and nothing else) to its branch and pushes them. The PR check fails an agent PR without one (ADR-0082)."""
+    def git(*args, check=True):
+        return subprocess.run(["git", "-C", str(ws), *args], capture_output=True, text=True, check=check)
+    status = git("status", "--porcelain", "--untracked-files=all", "--", ".migration/costs").stdout
+    files = [line[3:].strip() for line in status.splitlines() if COST_RECORD.fullmatch(line[3:].strip())]
+    if not files:
+        return "no session record to commit"
+    if git("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}", check=False).returncode:
+        return f"{branch} isn't pushed; the session record stays uncommitted"
+    who = [] if git("config", "user.email", check=False).stdout.strip() else [
+        "-c", "user.name=afs-worker", "-c", "user.email=afs-worker@users.noreply.github.com"]
+    try:
+        git("add", "--", *files)
+        git(*who, "commit", "-q", "-m", f"{ticket}: session record (ADR-0021)", "--", *files)
+        git(*who, "pull", "-q", "--rebase", "--autostash", "origin", branch)
+        git("push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    except subprocess.CalledProcessError as e:
+        return f"couldn't commit the session record: {(e.stderr or e.stdout or str(e)).strip()}"
+    return f"committed {', '.join(files)} to {branch}"
 
 
 # ---- the controller -----------------------------------------------------------------------------------------
@@ -542,6 +573,8 @@ class Worker:
             return "running"
         result = read_json(pathlib.Path(rec["logs"]) / "result.json")
         outcome = result["outcome"] if result else "lost: it ended without a result (killed or the machine restarted)"
+        if result and result.get("finish"):
+            self.log(f"{repo}#{number}: session finish: {result['finish']}")
         return self.deliver(rec, outcome)[0]
 
     def launch(self, rec):

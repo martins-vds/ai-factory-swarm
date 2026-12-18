@@ -279,6 +279,8 @@ class ReturnFileTest(unittest.TestCase):
     def test_only_agent_prs_are_checked(self):
         self.assertFalse(crc.is_agent_pr({"head": {"ref": "harness/x"}, "user": {"login": "martins-vds"}}))
         self.assertTrue(crc.is_agent_pr({"head": {"ref": "copilot/tc-03"}, "user": {"login": "Copilot"}}))
+        # ADR-0080: a local worker's session PR is opened under the operator's account, on local/<ticket>
+        self.assertTrue(crc.is_agent_pr({"head": {"ref": "local/HM-07"}, "user": {"login": "martins-vds"}}))
 
 
 class SupersededReturnTest(unittest.TestCase):
@@ -295,10 +297,15 @@ class SupersededReturnTest(unittest.TestCase):
             "commit", "-q", "--allow-empty", "-m", "base")
         git(self.repo, "checkout", "-q", "-b", "copilot/work")
 
-    def commit(self, text):
+    def commit(self, text, session_record=True):
         path = self.repo / self.PATH
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+        if session_record:                                    # each session commits its record as its last step
+            self.sessions = getattr(self, "sessions", 0) + 1
+            record = self.repo / f".migration/costs/session-{self.sessions}.json"
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text("{}", encoding="utf-8")
         git(self.repo, "add", "-A")
         git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "return")
 
@@ -395,6 +402,24 @@ class SupersededReturnTest(unittest.TestCase):
         result = self.stacked_event("copilot/verify")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("checked on the PR into main", result.stdout)
+
+    def test_an_agent_pr_without_a_session_record_fails(self):
+        self.commit(RETURN, session_record=False)
+        result = self.actions_event_result(self.revision("HEAD"), self.revision("main"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Session record missing", result.stdout)
+        self.assertIn("return file(s)", result.stdout, "the return is still checked and reported")
+        self.assertEqual(crc.added_session_records("main", str(self.repo)), [])
+        self.commit(RETURN.replace("#22", "#22 "), session_record=True)
+        self.assertEqual(crc.added_session_records("main", str(self.repo)), [".migration/costs/session-1.json"])
+
+    def test_a_changed_or_billing_file_is_not_a_new_session_record(self):
+        for name in ("billing/2026-12-18.json", "report.md"):
+            path = self.repo / ".migration/costs" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}")
+        self.commit(RETURN, session_record=False)
+        self.assertEqual(crc.added_session_records("main", str(self.repo)), [])
 
     def test_stacked_pr_without_a_return_still_fails(self):
         self.commit(RETURN)

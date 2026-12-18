@@ -35,6 +35,9 @@ jobs:
           python .migration/harness/tools/afs-costs fetch --date "$d"
       - name: Rebuild the cost report
         run: python .migration/harness/tools/afs-costs report --out .migration/costs/report.md
+      # ADR-0082: sessions' own credits (undocumented log fields) count only on days they match the bill.
+      - name: Check sessions' credits against the bill
+        run: python .migration/harness/tools/afs-costs verify
       - name: Propose as a PR
         env:
           GH_TOKEN: ${{{{ github.token }}}}

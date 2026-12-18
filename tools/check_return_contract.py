@@ -5,7 +5,8 @@ Usage (in CI, on pull_request events, with full history):
   python .migration/harness/tools/check_return_contract.py --base origin/<base branch>
                                                            [--event $GITHUB_EVENT_PATH]
 
-Applies to agent PRs only: head branch `copilot/…` or a bot/Copilot author. Others pass untouched.
+Applies to agent PRs only: head branch `copilot/…` (a cloud session) or `local/…` (a local worker's session,
+ADR-0080), or a bot/Copilot author. Others pass untouched.
 An agent PR must add or update at least one `.migration/returns/<ticket>.<role>.yaml` (diff against
 --base). When the PR body says `Fixes #N` / `Closes #N` / `Resolves #N`, one of those files must have
 `issue: <owner>/<repo>#N`, or name the ticket #N is a sub-issue of (a Verifier's or a fix's own issue). The file's content is validated against schemas/return.schema.json by
@@ -17,6 +18,10 @@ finished PR-bearing returns changed against this PR's base, this event check als
 identify this PR unless first-parent merge history proves the file was inherited unchanged. Superseded
 attribution applies only to the same return path. Neither check proves worker completion or merge
 authorization.
+
+ADR-0082: an agent PR must also add at least one session record (`.migration/costs/<session>.json`). The session
+commits it as its last step: Copilot's final commit in the cloud, the session wrapper locally. A PR without one is
+a session that didn't finish its own work.
 
 ADR-0062: an agent PR that changes the customer spec (`.migration/spec/`) must be a Characterizer's: one of
 its changed return files is `<ticket>.afs-characterizer.yaml`. Any other agent's spec change fails, stacked or
@@ -44,7 +49,8 @@ PR_REFERENCE = re.compile(
 
 def is_agent_pr(pr):
     author = (pr.get("user") or {}).get("login", "")
-    return pr["head"]["ref"].startswith("copilot/") or author in AGENT_AUTHORS or author.endswith("[bot]")
+    return (pr["head"]["ref"].startswith(("copilot/", "local/")) or author in AGENT_AUTHORS
+            or author.endswith("[bot]"))
 
 
 def pasted_contract(body):
@@ -63,6 +69,22 @@ def changed_return_files(base, root=".", head="HEAD"):
     out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=AM", f"{base}...{head}", "--",
                           ".migration/returns/"], capture_output=True, text=True, check=True).stdout
     return [p for p in out.split() if re.search(r"\.ya?ml$", p)]
+
+
+SESSION_RECORD = re.compile(r"^\.migration/costs/[A-Za-z0-9._-]+\.json$")
+
+
+def added_session_records(base, root=".", head="HEAD"):
+    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=A", f"{base}...{head}", "--",
+                          ".migration/costs/"], capture_output=True, text=True, check=True).stdout
+    return [p for p in out.split() if SESSION_RECORD.match(p)]
+
+
+def session_record_problem(records):
+    if records:
+        return None
+    return ("no session record in this PR: the session that made it must commit .migration/costs/<session>.json "
+            "as its last step (Copilot's final commit in the cloud; the afs-worker session locally). ADR-0082")
 
 
 SPEC_DIR = ".migration/spec/"
@@ -354,6 +376,9 @@ def main():
         print(f"base moved on since the PR's last event ({base[:7]} → {current[:7]}); comparing from the merge base")
         base = current
     files = changed_return_files(base, head=head)
+    record_problem = session_record_problem(added_session_records(base, head=head))
+    if record_problem:
+        print(f"::error title=Session record missing::{record_problem}")
     spec_problem = spec_owner_problem(changed_spec_files(base, head=head), files)
     if spec_problem:
         print(f"::error title=Spec changed by the wrong role::{spec_problem}")
@@ -372,7 +397,7 @@ def main():
             return 1
         print(f"stacked PR into {pr['base']['ref']}: return file(s) {', '.join(files)} committed; issue and PR "
               f"identity are checked on the PR into {default}")
-        return 0
+        return 1 if record_problem else 0
     ok, msg = check(pr.get("body") or "", files, parent_of=github_parent,
                     base=base, head=head, pr_url=pr.get("html_url"),
                     head_ref=(pr.get("head") or {}).get("ref"), pull_of=github_pull)
@@ -383,7 +408,7 @@ def main():
               "the file changes.")
     if ok:
         print(msg)
-        return 0
+        return 1 if record_problem else 0
     print(f"::error title=Return contract invalid::{msg}. See afs-migration-contract → Return files.")
     return 1
 
