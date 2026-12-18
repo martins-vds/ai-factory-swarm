@@ -28,17 +28,29 @@ match path:
         assert query["status"] == ["action_required"]
         response = {"workflow_runs": data.get("runs", [])}
     case ["pulls"]:
-        response = [pr for pr in pulls if pr["state"] == state]
+        head = query.get("head", [None])[0]
+        response = [pr for pr in pulls if (state == "all" or pr["state"] == state)
+                    and (head is None or f"{owner}:{pr['head']['ref']}" == head)]
+    case ["pulls", number, "commits"]:
+        response = data.get("pr_commits", {}).get(number, [])
     case ["pulls", number, "files"]:
         response = data.get("files", {}).get(number, [])
     case ["pulls", number]:
         response = next(pr for pr in pulls if pr["number"] == int(number))
-    case ["contents", filename]:
-        print(data["contents"][f"{query['ref'][0]}:{filename}"])
+    case ["contents", *parts]:
+        key = f"{query.get('ref', ['HEAD'])[0]}:{'/'.join(parts)}"
+        if key not in data.get("contents", {}):
+            sys.exit("gh: Not Found (HTTP 404)")
+        print(data["contents"][key])
         sys.exit(0)
     case ["issues"]:
-        assert query["assignee"] == ["copilot-swe-agent[bot]"]
-        response = [issue for issue in issues if issue["state"] == state]
+        if "labels" in query:
+            label = query["labels"][0]
+            response = [issue for issue in data.get("labelled", []) if issue["state"] == state
+                        and label in [l["name"] for l in issue["labels"]]]
+        else:
+            assert query["assignee"] == ["copilot-swe-agent[bot]"]
+            response = [issue for issue in issues if issue["state"] == state]
     case ["issues", number, "timeline"]:
         response = data.get("timeline", {}).get(number, [])
     case ["commits", sha]:

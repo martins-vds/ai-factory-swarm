@@ -73,7 +73,8 @@ class GitHubDataTest(unittest.TestCase):
                 return [{"filename": "x.afs-slice-coordinator.yaml"}] if "/2/" in path else []
             return [pull, ready]
 
-        with patch.object(dash, "pages", pages), patch.object(dash, "gh", return_value="human_check: requested"):
+        with patch.object(dash, "pages", pages), patch.object(dash, "gh", return_value="human_check: requested"), \
+                patch.object(dash, "handoff_needs", return_value=[]):
             rows = dash.needs([self.repo])
         self.assertEqual([(r["kind"], r["number"]) for r in rows],
                      [("Approve workflow runs", 2), ("Side-by-side check", 2), ("Merge pull request", 3)])
@@ -116,8 +117,11 @@ class GitHubDataTest(unittest.TestCase):
         approval = {"branch": "copilot/20", "id": "approval"}
         with patch.object(dash, "pages", pages), patch.object(dash, "timeline", timeline), \
                 patch.object(dash, "approval_needs", return_value=[approval]), \
-                patch.object(dash, "gh", return_value={"commit": {"committer": {"date": self.ago(5)}}}):
-            rows = {r["issue"]: r for r in dash.repo_sessions(self.repo, self.now)}
+                patch.object(dash, "gh", return_value={"commit": {"committer": {"date": self.ago(5)}}}), \
+                patch.object(dash, "local_sessions", return_value=[]), \
+                patch.object(dash, "details", return_value={"events": [], "cost": None, "activity": [], "tool_counts": {}}):
+            rows = {r["issue"]: r for r in dash.repo_sessions(self.repo, self.now, days={})}
+        self.assertEqual({r["where"] for r in rows.values()}, {"cloud"})
         self.assertEqual(rows[1]["started_at"], self.ago(8))
         self.assertEqual(rows[2]["started_at"], self.ago(52))
         self.assertEqual(rows[2]["approval"], approval)
@@ -126,6 +130,127 @@ class GitHubDataTest(unittest.TestCase):
         self.assertEqual((rows[2]["run"], rows[2]["case"]), ("2026-11-18-4ra-r1", "synthetic-ll-02"))
         self.assertEqual((rows[3]["status"], rows[3]["finished_at"]), ("finished", self.ago(5)))
         self.assertEqual((rows[4]["status"], rows[4]["pr"]), ("starting", None))
+
+
+class FakeGitHub:
+    """Endpoint -> response, for gh() and pages(); raw contents as strings; anything else is a 404."""
+
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def gh(self, path, *args):
+        self.calls.append(path)
+        for prefix, value in self.routes.items():
+            if path.startswith(prefix):
+                return value
+        raise SystemExit(f"afs-dashboard: gh api {path}: gh: Not Found (HTTP 404)")
+
+    def pages(self, path, key=None, *, cache=None):
+        value = self.gh(path)
+        return value[key] if key else value
+
+
+class SessionsTest(unittest.TestCase):
+    """ADR-0083: cloud and local sessions, their events, and a finished session's cost and activity."""
+    repo = "o/t"
+    now = dt.datetime(2026, 12, 18, 22, tzinfo=dt.timezone.utc)
+
+    def ago(self, minutes):
+        return (self.now - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def labeled(self, name, minutes):
+        return {"event": "labeled", "label": {"name": name}, "created_at": self.ago(minutes)}
+
+    def issue(self, n, labels, state="open"):
+        return {"number": n, "state": state, "title": f"Migrate HM-0{n}", "created_at": self.ago(300),
+                "updated_at": self.ago(1), "html_url": f"https://github.com/{self.repo}/issues/{n}",
+                "body": f"**Ticket:** `HM-0{n}`. **Role:** `afs-migrator`. **Base branch:** `main`.",
+                "labels": [{"name": l} for l in labels]}
+
+    def pr(self, n, ticket, **over):
+        return {"number": n, "state": "open", "created_at": self.ago(40), "html_url": f"https://github.com/{self.repo}/pull/{n}",
+                "head": {"ref": f"local/{ticket}", "sha": f"sha{n}"}, "base": {"ref": "main"}, "merged_at": None, **over}
+
+    def run_local(self, routes, days=None):
+        fake = FakeGitHub(routes)
+        with patch.object(dash, "gh", fake.gh), patch.object(dash, "pages", fake.pages):
+            return {r["issue"]: r for r in dash.local_sessions(self.repo, self.now, days=days or {})}, fake
+
+    def test_local_sessions_are_queued_running_or_finished_from_the_labels(self):
+        lease = "afs:lease:wsl-vinny-1:20261218T2230Z"
+        record = {"session_id": "s1", "ended_at": "2026-12-18T21:30:00Z", "models": {"gpt-6-luna": {"output": 1200}},
+                  "usage_checkpoint": {"credits": 3.5, "premium_requests": 4},
+                  "activity": [{"at": "2026-12-18T21:10:00Z", "tool": "bash", "detail": "pytest -q"}],
+                  "tool_counts": {"bash": 1}}
+        routes = {
+            f"repos/{self.repo}/issues?labels=afs%3Aworker%3Alocal&state=open": [
+                self.issue(1, ["afs:worker:local"]),
+                self.issue(2, ["afs:worker:local", "afs:claimed", lease]),
+                self.issue(3, ["afs:worker:local", "afs:delivered"])],
+            f"repos/{self.repo}/issues?labels=afs%3Aworker%3Alocal&state=closed": [],
+            f"repos/{self.repo}/issues/1/timeline": [self.labeled("afs:worker:local", 20)],
+            f"repos/{self.repo}/issues/2/timeline": [self.labeled("afs:worker:local", 50), self.labeled("afs:claimed", 45),
+                                                     self.labeled("afs:lease:wsl-vinny-1:20261218T2210Z", 45),
+                                                     self.labeled(lease, 5)],
+            f"repos/{self.repo}/issues/3/timeline": [
+                self.labeled("afs:claimed", 90), self.labeled("afs:lease:wsl-b:20261218T2100Z", 90),
+                {"event": "cross-referenced", "source": {"issue": {"number": 30, "pull_request": {},
+                                                                   "repository_url": f"https://api.github.com/repos/{self.repo}"}}},
+                self.labeled("afs:delivered", 25)],
+            f"repos/{self.repo}/pulls/30/files": [{"filename": ".migration/costs/s1.json", "status": "added"},
+                                                  {"filename": "src/holds/views.py", "status": "modified"}],
+            f"repos/{self.repo}/pulls/30/commits": [{"sha": "abcdef123", "html_url": "c",
+                                                     "commit": {"message": "HM-03: holds\n\nbody",
+                                                                "committer": {"date": self.ago(30)}}}],
+            f"repos/{self.repo}/pulls/30": self.pr(30, "HM-03"),
+            f"repos/{self.repo}/pulls?head=o:local%2FHM-02": [],
+            f"repos/{self.repo}/issues/30/timeline": [],
+            f"repos/{self.repo}/contents/.migration/costs/s1.json?ref=sha30": json.dumps(record),
+        }
+        rows, _ = self.run_local(routes, days={"2026-12-18": {"verified": True}})
+        self.assertEqual((rows[1]["status"], rows[1]["where"]), ("queued", "local"))
+        self.assertEqual((rows[2]["status"], rows[2]["where"], rows[2]["lease_expires_at"], rows[2]["started_at"]),
+                         ("running", "wsl-vinny-1", "2026-12-18T22:30:00Z", self.ago(45)))
+        self.assertEqual([e["text"] for e in rows[2]["events"]],
+                         ["Claimed by a local worker", "Lease taken by wsl-vinny-1",
+                          "Lease renewed 1 time(s); now to 22:30Z"])
+        done = rows[3]
+        self.assertEqual((done["status"], done["outcome"], done["where"], done["pr"], done["finished_at"]),
+                         ("finished", "delivered", "wsl-b", 30, self.ago(25)))
+        self.assertEqual(done["cost"], {"credits": 3.5, "verified": True, "output_tokens": 1200, "premium_requests": 4,
+                                        "models": ["gpt-6-luna"], "records": 1})
+        self.assertEqual(done["activity"], record["activity"])
+        self.assertEqual([e["kind"] for e in done["events"]], ["claimed", "lease", "pr", "commit", "delivered"])
+        self.assertIn("Commit abcdef1: HM-03: holds", [e["text"] for e in done["events"]])
+
+    def test_credits_stay_unverified_without_a_verdict_or_a_checkpoint(self):
+        pr = self.pr(30, "HM-03")
+        rec = lambda credits: json.dumps({"ended_at": "2026-12-18T21:30:00Z", "models": {"m": {"output": 10}},
+                                          **({"usage_checkpoint": {"credits": credits}} if credits is not None else {})})
+        files = [{"filename": ".migration/costs/a.json", "status": "added"},
+                 {"filename": ".migration/costs/b.json", "status": "added"}]
+        for a, b, days, want in [(1.0, 2.0, {}, (3.0, False)),
+                                 (1.0, 2.0, {"2026-12-18": {"verified": True}}, (3.0, True)),
+                                 (1.0, None, {"2026-12-18": {"verified": True}}, (None, False))]:
+            fake = FakeGitHub({f"repos/{self.repo}/pulls/30/files": files,
+                               f"repos/{self.repo}/contents/.migration/costs/a.json": rec(a),
+                               f"repos/{self.repo}/contents/.migration/costs/b.json": rec(b)})
+            with patch.object(dash, "gh", fake.gh), patch.object(dash, "pages", fake.pages):
+                cost, _, _ = dash.session_cost(self.repo, pr, days)
+            self.assertEqual((cost["credits"], cost["verified"], cost["output_tokens"], cost["records"]), (*want, 20, 2))
+
+    def test_a_handed_off_ticket_waits_on_the_operator(self):
+        fake = FakeGitHub({f"repos/{self.repo}/issues?labels=afs%3Ahandoff": [self.issue(4, ["afs:handoff"])],
+                           f"repos/{self.repo}/issues/4/timeline": [self.labeled("afs:handoff", 120)]})
+        with patch.object(dash, "gh", fake.gh), patch.object(dash, "pages", fake.pages):
+            rows = dash.handoff_needs(self.repo)
+        self.assertEqual([(r["kind"], r["number"], r["waiting_since"]) for r in rows],
+                         [("Handed-off ticket", 4, self.ago(120))])
+
+    def test_no_verdicts_file_means_no_verdicts(self):
+        fake = FakeGitHub({})
+        with patch.object(dash, "gh", fake.gh):
+            self.assertEqual(dash.verdicts(self.repo), {})
 
 
 if __name__ == "__main__":

@@ -143,6 +143,7 @@ humans, and approved for cutover.
 | 78 | A spec sets up its own starting state: `given.requests` through the public API, or fixtures under `.migration/spec/`; never files the build writes. `afs-run`'s fingerprint counts the spec and characterization harness as code | [0078](adr/0078-a-spec-sets-up-its-own-starting-state.md) |
 | 79 | A setup request carries its own clock: a spec places a record on a past day through the public API; a capability not built yet can't use fixtures, which would guess the build's schema | [0079](adr/0079-a-setup-request-carries-its-own-clock.md) |
 | 80 | Local workers pull labelled tickets into sandboxed sessions: `afs-worker` polls for `afs:worker:local`, claims with `afs:claimed` and an `afs:lease:<worker>:<expiry>` label, runs the session in Copilot CLI's local sandbox (fail closed; `sbx` optional), where the agent pushes and opens its PR through the credential proxy; the worker owns the labels and checks them | [0080](adr/0080-local-workers-pull-labelled-tickets-into-sandboxed-sessions.md) |
+| 83 | The dashboard shows what waits on the operator and what the agents do: Needs (with handed-off tickets) and one list of cloud and local sessions (local ones from the worker's labels), a 24h timeline, per-session events, activity and cost (finished sessions only, credits labelled unverified until the bill agrees); the eval sections leave the canvas | [0083](adr/0083-the-dashboard-shows-what-waits-and-what-agents-do.md) |
 
 ---
 

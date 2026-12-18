@@ -12,65 +12,46 @@
   <header class="hero">
     <p class="eyebrow">AI FACTORY / OPERATOR VIEW</p>
     <h1>Operator dashboard</h1>
-    <p>See what needs you, what Copilot is running, and how the eval has moved.</p>
-    <span class="pill">Read-only · 4 repositories</span>
+    <p>What waits on you, and what your cloud and local agents are doing.</p>
+    <span class="pill">Read-only</span>
   </header>
   <nav aria-label="Dashboard sections">
-    <a href="#sessions">Sessions</a><a href="#needs">Needs</a><a href="#families">Eval trend</a>
-    <a href="#cases">Cases</a><a href="#coverage">Coverage</a><a href="#health">Test health</a>
+    <a href="#needs">Needs</a><a href="#sessions">Sessions</a><a href="#timeline">Timeline</a><a href="#costs">Costs</a>
   </nav>
   <p id="connection" role="status">Loading dashboard data…</p>
-  <section id="sessions" aria-labelledby="sessions-title">
-    <div class="section-head">
-      <h2 id="sessions-title">Remote sessions</h2>
-      <label class="filter"><input type="checkbox" id="group-run"> Group by eval run</label>
-    </div>
-    <div id="sessions-meta"></div>
-    <div id="summary" class="summary"></div>
-    <div id="session-groups"></div>
-    <h3>Active sessions</h3>
-    <div id="active"></div>
-    <h3>Finished in the last 24 hours</h3>
-    <div id="finished"></div>
-  </section>
   <section id="needs" aria-labelledby="needs-title">
     <h2 id="needs-title">Needs your attention</h2>
     <div id="needs-meta"></div>
     <div id="needs-data"></div>
   </section>
-  <section id="families" aria-labelledby="families-title">
-    <h2 id="families-title">Eval trend</h2>
-    <div id="families-meta"></div>
-    <div id="chart"></div>
-    <div id="families-data"></div>
+  <section id="sessions" aria-labelledby="sessions-title">
+    <h2 id="sessions-title">Sessions</h2>
+    <div id="sessions-meta"></div>
+    <div id="summary" class="summary"></div>
+    <h3>Running and queued</h3>
+    <div id="active"></div>
+    <h3>Finished in the last 7 days</h3>
+    <div id="finished"></div>
   </section>
-  <section id="cases" aria-labelledby="cases-title">
-    <h2 id="cases-title">Case results</h2>
-    <div id="cases-meta"></div>
-    <div class="filters">
-      <label>Family <select id="family"><option value="">All families</option></select></label>
-      <label>Kind <select id="kind"><option value="">All kinds</option><option>migrator</option><option>verifier</option></select></label>
-      <label>Majority <select id="passed"><option value="">Any outcome</option><option value="true">Passed</option><option value="false">Not passed</option></select></label>
+  <section id="timeline" aria-labelledby="timeline-title">
+    <h2 id="timeline-title">Last 24 hours</h2>
+    <p class="note">One lane per place a session runs: the cloud, or a local worker. Select a bar for the session's details.</p>
+    <div id="timeline-chart"></div>
+  </section>
+  <section id="detail" aria-labelledby="detail-title">
+    <h2 id="detail-title">Session details</h2>
+    <div id="detail-body"><p class="empty">Select a session in the tables or the timeline.</p></div>
+  </section>
+  <section id="costs" aria-labelledby="costs-title">
+    <div class="section-head">
+      <h2 id="costs-title">Cost of finished sessions</h2>
+      <label class="filter">Group by <select id="cost-group">
+        <option value="day">Day</option><option value="agent">Agent</option>
+        <option value="ticket">Ticket</option><option value="where">Where</option>
+      </select></label>
     </div>
-    <div id="cases-data"></div>
-    <h3>Case history</h3>
-    <label class="filter">Case <select id="case-id"><option value="">Select a case</option></select></label>
-    <div id="history"></div>
-  </section>
-  <section id="coverage" aria-labelledby="coverage-title">
-    <h2 id="coverage-title">Live role coverage</h2>
-    <div id="coverage-meta"></div>
-    <div id="coverage-data"></div>
-  </section>
-  <section id="health" aria-labelledby="health-title">
-    <h2 id="health-title">Test health by slice</h2>
-    <p class="note">From each target's own records. Mutation and runtime are first → latest ticket; findings are tests that lean on the code (ADR-0064, ADR-0065); coupling is the share of code changes that had to edit an existing test.</p>
-    <div id="health-meta"></div>
-    <div id="health-data"></div>
-    <h3>By ticket, in the order they landed</h3>
-    <div id="healthTickets-meta"></div>
-    <label class="filter">Slice <select id="health-slice"><option value="">All slices</option></select></label>
-    <div id="health-tickets"></div>
+    <p class="note">From each session's own record (ADR-0082). Credits are <strong>verified</strong> once the target's daily check matches them against GitHub's billing report; until then they show as unverified. 1 AI credit = $0.01.</p>
+    <div id="costs-data"></div>
   </section>
 </main>
 </body>

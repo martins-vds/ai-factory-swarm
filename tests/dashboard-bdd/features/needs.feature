@@ -31,6 +31,12 @@ Feature: What waits on the operator
     And the row links to "https://github.com/martins-vds/ai-factory-pilot-target/pull/173"
     And the canvas has no GitHub write controls or endpoints
 
+  Scenario: A ticket a local worker handed off waits on the operator
+    Given local ticket 12 "HM-12" was handed off 120 minutes ago
+    When I generate "needs" and open the dashboard
+    Then Needs shows one "Handed-off ticket" row titled "Migrate HM-12"
+    And the row shows "2.0 h" and links to "https://github.com/martins-vds/ai-factory-synthetic-target/issues/12"
+
   Scenario: Oldest needs come first
     Given ready PRs have these waiting ages:
       | PR  | days |

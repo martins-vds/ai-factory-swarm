@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
     After, AfterAll, Before, BeforeAll, Given, Then, When, setDefaultTimeout, setWorldConstructor,
 } from "@cucumber/cucumber";
 import { chromium } from "playwright";
 import { startServer } from "../../.github/extensions/operator-dashboard/server.mjs";
-import { DashboardWorld, base, bot, evalRepo, github, list, repos, snapshotFiles } from "./world.mjs";
+import { DashboardWorld, base, bot, cloudRepo, github, list, repos, snapshotFiles } from "./world.mjs";
 
 setDefaultTimeout(20_000);
 setWorldConstructor(DashboardWorld);
 let browser;
-BeforeAll(async () => { browser = await chromium.launch(); });
+// CI installs Playwright's own browser; DASHBOARD_CHROME runs the suite with a browser already on the machine.
+BeforeAll(async () => {
+    browser = await chromium.launch(process.env.DASHBOARD_CHROME ? { executablePath: process.env.DASHBOARD_CHROME } : {});
+});
 AfterAll(async () => { await browser?.close(); });
 Before(async function () { await this.init(); });
 After(async function () {
@@ -79,14 +81,12 @@ When("the dashboard polls GitHub through the local generator", async function ()
 });
 
 Then("{string} says {string}", async function (id, message) {
-    await this.page.locator(id === "chart" ? "#chart .chart-info" : `#${id}`)
-        .getByText(message, { exact: true }).first().waitFor({ timeout: 5000 });
+    await this.page.locator(`#${id}`).getByText(message, { exact: true }).first().waitFor({ timeout: 5000 });
 });
 
-const tables = { family: "families-data", case: "cases-data", history: "history", coverage: "coverage-data",
-    "active sessions": "active", "finished sessions": "finished", "run summary": "session-groups",
-    health: "health-data", "health ticket": "health-tickets" };
-Then(/^the (family|case|history|coverage|active sessions|finished sessions|run summary|health|health ticket) table contains exactly:$/, async function (name, data) {
+const tables = { "active sessions": "active", "finished sessions": "finished", cost: "costs-data",
+    "session activity": "detail-body" };
+Then(/^the (active sessions|finished sessions|cost|session activity) table contains exactly:$/, async function (name, data) {
     const region = this.page.locator(`#${tables[name]}`);
     const headings = data.raw()[0];
     const expected = data.rows();
@@ -105,6 +105,8 @@ Then(/^the (family|case|history|coverage|active sessions|finished sessions|run s
     } while (Date.now() < deadline);
     assert.deepEqual(actual, expected);
 });
+
+// ---- needs ---------------------------------------------------------------------------------------------------
 
 Given("{int} workflow runs on {string} in {string} have waited {int}, {int} and {int} days", function (count, branch, repo, a, b, c) {
     const days = [a, b, c];
@@ -126,6 +128,9 @@ Given("its changed {string} at the PR head says {string}", function (suffix, con
 });
 Given("ready PRs have these waiting ages:", function (rows) {
     for (const item of rows.hashes()) this.pull("ai-factory-swarm", Number(item.PR), { age: Number(item.days) * 1440 });
+});
+Given("local ticket {int} {string} was handed off {int} minutes ago", function (n, ticket, age) {
+    this.localIssue(n, ticket, ["afs:worker:local", "afs:handoff"], [["afs:claimed", age + 30], ["afs:handoff", age]]);
 });
 Then("Needs shows one {string} row titled {string}", async function (kind, title) {
     const rows = this.page.locator("#needs-data tbody tr").filter({ hasText: kind });
@@ -153,47 +158,13 @@ Then("their waiting times are {string}", async function (ages) {
     assert.deepEqual(await this.page.locator("#needs-data tbody tr td:nth-child(4)").allTextContents(), list(ages));
 });
 
-Given("the graded family {string} on {string} has {int} runs and a state file", async function (family, date, count) {
-    await this.graded(family, date, [{ case: "a", outcomes: Array(count).fill("pass").join(",") }], count, true);
-});
-Given("these graded outcomes in {string} on {string}:", async function (family, date, data) {
-    const rows = data.hashes();
-    await this.graded(family, date, rows, Math.max(...rows.map(row => list(row.outcomes).length)));
-});
-Then("the trend chart plots {string} in that order", async function (families) {
-    await this.page.locator("#chart circle").first().waitFor();
-    assert.deepEqual(await this.page.locator("#chart circle").evaluateAll(points =>
-        points.map(pt => pt.getAttribute("aria-label").split(" · ")[0])), list(families));
-});
-When("I hover the {string} point", async function (family) {
-    await this.page.locator(`#chart circle[aria-label^="${family} ·"]`).hover();
-});
-When("I select family {string} on {string}", async function (family, date) {
-    await this.page.locator("#family").selectOption(`${date}/${family}`);
-});
-When("I filter by kind {string} and majority {string}", async function (kind, passed) {
-    await this.page.locator("#kind").selectOption(kind);
-    await this.page.locator("#passed").selectOption(passed);
-});
-When("I select case {string}", async function (name) {
-    await this.page.locator("#case-id").selectOption(name);
-});
-Given("returns use roles {string}", async function (roles) {
-    this.withCoverage = true;
-    await Promise.all(list(roles).map((role, i) => writeFile(join(this.returns, `T-${i}.${role}.yaml`), "{}")));
-});
-Given("the eval catalog covers {string}", async function (roles) {
-    await Promise.all(list(roles).map(role => writeFile(join(this.cases, `${role}.yaml`), `role: ${role}\n`)));
-});
-Given("the harness records {string} as folded into {string}", async function (from, to) {
-    await writeFile(join(this.dir, "tools/check_plan.py"), `FOLDED_INTO = ${JSON.stringify({ [from]: to })}\n`);
-});
+// ---- cloud sessions ------------------------------------------------------------------------------------------
 
-Given("eval issue {int} is assigned to Copilot and has WIP PR {int} started {int} minutes ago", function (issue, number, age) {
-    const pr = this.pull(evalRepo, number, { title: "[WIP] Migrate LL-02", draft: true, age, author: bot, baseRef: base });
+Given("issue {int} is assigned to Copilot and has WIP PR {int} started {int} minutes ago", function (issue, number, age) {
+    const pr = this.pull(cloudRepo, number, { title: "[WIP] Migrate LL-02", draft: true, age, author: bot, baseRef: base });
     this.issue(issue, age + 1, pr);
 });
-Given("eval issue {int} was assigned to Copilot {int} minutes ago with no PR", function (issue, age) {
+Given("issue {int} was assigned to Copilot {int} minutes ago with no PR", function (issue, age) {
     this.issue(issue, age);
 });
 Given("the PR head commit is {int} minutes old", function (age) {
@@ -220,27 +191,102 @@ Then("PR {int} links to {string}", async function (number, url) {
     assert.equal(await this.page.locator("#active").getByRole("link", { name: `#${number}` }).getAttribute("href"), url);
 });
 Then("there is no PR link in the active sessions table", async function () {
-    assert.equal(await this.page.locator("#active tbody td:nth-child(3) a").count(), 0);
+    assert.equal(await this.page.locator("#active tbody td:nth-child(4) a").count(), 0);
 });
-When("I group sessions by run", async function () { await this.page.getByLabel("Group by eval run").check(); });
 When("I follow the session's {string} link", async function (label) {
-    await this.page.locator("#active").getByRole("link", { name: label }).click();
+    await this.page.locator("#active").getByRole("link", { name: label }).first().click();
 });
 Then("the targeted Needs row shows {string} for PR {int}", async function (label, pr) {
     const row = this.page.locator("#needs-data tbody tr:target");
     await row.getByText(label, { exact: true }).waitFor();
     assert.match(await row.getByRole("link").getAttribute("href"), new RegExp(`/pull/${pr}$`));
 });
-Then("the header shows {int} active, {int} near limit and {int} stalled", async function (active, near, stalled) {
+Then("the summary shows {string}", async function (expected) {
     await this.page.locator("#summary strong").first().waitFor();
-    assert.deepEqual(await this.page.locator("#summary strong").allTextContents(), [active, near, stalled].map(String));
+    const cards = await this.page.locator("#summary > div").evaluateAll(nodes =>
+        nodes.map(n => `${n.querySelector("strong").textContent} ${n.querySelector("span").textContent}`));
+    assert.deepEqual(cards, list(expected));
 });
+
+// ---- local sessions ------------------------------------------------------------------------------------------
+
+Given("local ticket {int} {string} is queued for a local worker", function (n, ticket) {
+    this.localIssue(n, ticket, ["afs:worker:local"], [["afs:worker:local", 3]]);
+});
+Given("local ticket {int} {string} was claimed by {string} {int} minutes ago with its lease renewed {int} minutes ago",
+    function (n, ticket, worker, claimed, renewed) {
+        const current = this.lease(worker, 30 - renewed);
+        this.localIssue(n, ticket, ["afs:worker:local", "afs:claimed", current],
+            [["afs:worker:local", claimed + 2], ["afs:claimed", claimed], [this.lease(worker, 30 - claimed), claimed],
+                [current, renewed]]);
+    });
+Given("local ticket {int} {string} was claimed by {string} {int} minutes ago and its lease ran out", function (n, ticket, worker, claimed) {
+    const stale = this.lease(worker, -5);
+    this.localIssue(n, ticket, ["afs:worker:local", "afs:claimed", stale], [["afs:claimed", claimed], [stale, 35]]);
+});
+Given("local ticket {int} {string} was claimed by {string} {int} minutes ago and delivered PR {int} {int} minutes ago",
+    function (n, ticket, worker, claimed, pr, delivered) {
+        this.localIssue(n, ticket, ["afs:worker:local", "afs:delivered"],
+            [["afs:claimed", claimed], [this.lease(worker, 30 - claimed), claimed], ["afs:delivered", delivered]]);
+        const row = this.pull(cloudRepo, pr, { title: `${ticket}: holds`, branch: `local/${ticket}`, age: delivered + 5 });
+        this.data().timeline[n].push({ event: "cross-referenced", source: { issue: {
+            number: pr, pull_request: {}, repository_url: `https://api.github.com/repos/martins-vds/${cloudRepo}` } } });
+        this.data().pr_commits[pr] = [{ sha: "abc1234def", html_url: github(cloudRepo, "commit/abc1234def"),
+            commit: { message: `${ticket}: migrate holds\n\ndetails`, committer: { date: this.ago(delivered + 6) } } }];
+        this.lastLocal = { ...this.lastLocal, pr: row };
+    });
+Given("its PR adds a session record with {float} credits, {int} output tokens and these tool calls:", function (credits, output, calls) {
+    const { pr } = this.lastLocal;
+    const name = `.migration/costs/${pr.number}-s.json`;
+    this.data().files[pr.number] = [{ filename: name, status: "added" }, { filename: "src/holds/views.py", status: "modified" }];
+    const activity = calls.hashes().map(c => ({ at: this.ago(Number(c.minutes)), tool: c.tool, ...(c.detail ? { detail: c.detail } : {}) }));
+    const counts = {};
+    for (const a of activity) counts[a.tool] = (counts[a.tool] ?? 0) + 1;
+    this.data().contents[`${pr.head.sha}:${name}`] = JSON.stringify({ ended_at: this.ago(20), models: { "gpt-6-luna": { output } },
+        usage_checkpoint: { credits, premium_requests: 3 }, activity, tool_counts: counts });
+});
+Given("the target's billing check verified today's credits", function () {
+    const day = new Date(this.now - 20 * 60_000).toISOString().slice(0, 10);
+    this.data().contents["HEAD:.migration/costs/billing/verdicts.json"] = JSON.stringify({ days: { [day]: { verified: true } } });
+});
+When("I select the timeline bar for {string}", async function (ticket) {
+    await this.page.locator(`#timeline-chart a[aria-label^="${ticket} ·"]`).click();
+});
+When("I open the details of {string}", async function (ticket) {
+    await this.page.locator("#sessions tbody tr").filter({ hasText: ticket }).getByRole("link", { name: "Details" }).click();
+});
+Then("the timeline has lanes {string}", async function (names) {
+    await this.page.locator("#timeline-chart .lane").first().waitFor();
+    assert.deepEqual(await this.page.locator("#timeline-chart .lane").allTextContents(), list(names));
+});
+Then("the session details show {string}", async function (text) {
+    await this.page.locator("#detail-body").getByText(text, { exact: false }).first().waitFor({ timeout: 5000 });
+});
+async function events(page) {
+    await page.locator("#detail-body .events li").first().waitFor();
+    return page.locator("#detail-body .events li").evaluateAll(nodes =>
+        nodes.map(li => [...li.childNodes].filter(n => n.nodeName !== "TIME").map(n => n.textContent).join("").trim()));
+}
+Then("the session's events are {string}", async function (texts) {
+    assert.deepEqual(await events(this.page), list(texts));
+});
+Then("the session's events start with {string}", async function (texts) {
+    const actual = await events(this.page);
+    const expected = list(texts);
+    assert.equal(actual.length, expected.length, JSON.stringify(actual));
+    expected.forEach((text, i) => assert.ok(actual[i].startsWith(text), `${actual[i]} should start with ${text}`));
+});
+When("I group costs by {string}", async function (by) {
+    await this.page.locator("#cost-group").selectOption(by);
+});
+
+// ---- freshness and read-only -----------------------------------------------------------------------------------
 
 Given("the runner is signed in to the GitHub CLI", function () {
     assert.ok(this.env.GH_TOKEN);
 });
-When("I generate {string}, {string} and {string}", async function (one, two, three) {
-    for (const name of [one, two, three]) await this.generate(name);
+When("I generate {string} and {string}", async function (one, two) {
+    for (const name of [one, two]) await this.generate(name);
 });
 Then("the GitHub reads used the runner's credentials", async function () {
     const log = await this.requestLog();
@@ -282,19 +328,11 @@ Then("the details show the generator source and the command that actually ran", 
     assert.equal(command, this.commands.needs);
 });
 Then("the canvas has no GitHub write controls or endpoints", async function () {
-    assert.equal(await this.page.locator("button, [role=button], form, input:not([type=checkbox])").count(), 0);
-    const links = await this.page.locator("tbody a").evaluateAll(nodes => nodes.map(a => a.getAttribute("href")));
+    assert.equal(await this.page.locator("button, [role=button], form, input").count(), 0);
+    const links = await this.page.locator("tbody a, #timeline-chart a").evaluateAll(nodes => nodes.map(a => a.getAttribute("href")));
     assert.ok(links.length);
     assert.ok(links.every(url => url.startsWith("#") || new URL(url).origin === "https://github.com"));
     assert.ok(this.network.every(r => r.method === "GET" && r.url.startsWith(this.server.url)));
     const writes = await this.page.request.post(`${this.server.url}data`, { data: { human_check: "passed" } });
     assert.equal(writes.status(), 404);
-});
-
-Given("slice {string} finished ticket {string} with mutation {float}, CRAP {int}, tests {float}s and {int} flaky run(s)",
-    async function (slice, id, mutation, crap, seconds, flaky) {
-        await this.ticket(slice, id, { mutation, crap, seconds, flaky });
-    });
-When("I show slice {string}", async function (slice) {
-    await this.page.locator("#health-slice").selectOption({ label: `target/${slice}` });
 });
