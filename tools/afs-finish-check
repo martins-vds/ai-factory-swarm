@@ -129,7 +129,13 @@ def identify(args, changed, prompt):
     role = args.role or os.environ.get("AFS_ROLE") or None
     if ticket == "adhoc":
         ticket = None
+    if not ticket and prompt:
+        ticket = prompt_ticket(prompt)
     returned = [m for m in (re.match(r"\.migration/returns/(.+)\.(afs-[a-z-]+)\.ya?ml$", p) for p in changed) if m]
+    # A session's own return is the one it adds; a return it modifies may be another ticket's (HM-SIGNOFF set
+    # `human_check: passed` in HM-ACCEPT's return and was taken for HM-ACCEPT).
+    added = set(added_paths())
+    returned.sort(key=lambda m: m.group(0) not in added)
     if not role and prompt:
         role = prompt_role(prompt)
     for m in returned:
@@ -151,6 +157,27 @@ def identify(args, changed, prompt):
     if ticket and not role:
         role = planned_role(ticket)
     return ticket, role
+
+
+def prompt_ticket(prompt):
+    """The ticket the issue declares: `**Ticket:** `X`` or `**Role:** `afs-x`, ticket `X``, else None."""
+    m = re.search(r"\*\*Ticket:\*\*\s*`([^`\s]+)`", prompt) or \
+        re.search(r"\*\*Role:\*\*\s*`afs-[a-z-]+`,\s*ticket\s*`([^`\s]+)`", prompt)
+    return m.group(1) if m else None
+
+
+def added_paths():
+    """Paths the session added (new in the working tree or since the base), as git reports them."""
+    out = set()
+    for line in git("status", "--porcelain", "--untracked-files=all").splitlines():
+        if line[:2].strip() in ("A", "??", "AM"):
+            out.add(line[3:].strip().strip('"'))
+    base = os.environ.get("AFS_BASE_REF") or "origin/main"
+    for line in (git("diff", "--name-status", f"{base}...HEAD") or "").splitlines():
+        parts = line.split("\t")
+        if parts and parts[0] == "A" and len(parts) > 1:
+            out.add(parts[1])
+    return sorted(out)
 
 
 def prompt_role(prompt):
