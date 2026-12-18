@@ -132,6 +132,45 @@ class CostHookTest(unittest.TestCase):
         self.assertIn("partial", rec["usage_source"])
         self.assertEqual(rec["models"]["m1"]["output"], 7)
 
+    def test_the_usage_checkpoint_is_kept_as_unverified_credits(self):
+        t = log(self.dir / "t/events.jsonl", [
+            {"type": "assistant.message", "data": {"outputTokens": 5, "model": "m"}},
+            {"type": "session.usage_checkpoint", "data": {"totalNanoAiu": 1200000000, "totalPremiumRequests": 3}},
+            {"type": "session.usage_checkpoint", "data": {"totalNanoAiu": 4560000000, "totalPremiumRequests": 7}}])
+        run(self.dir, {"sessionId": "s9", "transcriptPath": str(t)})
+        self.assertEqual(self.record("s9")["usage_checkpoint"],
+                         {"nano_aiu": 4560000000, "premium_requests": 7, "credits": 4.56, "verified": False,
+                          "source": "session.usage_checkpoint (undocumented)"})
+        t2 = log(self.dir / "t2/events.jsonl", [{"type": "assistant.message", "data": {"outputTokens": 5}}])
+        run(self.dir, {"sessionId": "s10", "transcriptPath": str(t2)})
+        self.assertNotIn("usage_checkpoint", self.record("s10"))
+
+    def test_activity_lists_what_the_agent_ran_redacted_and_capped(self):
+        events = [
+            {"type": "tool.execution_start", "timestamp": "2026-12-18T21:00:01Z",
+             "data": {"toolName": "bash", "arguments": {"command": "export GH_TOKEN=ghp_abcdefghijklmnop\ngit push"}}},
+            {"type": "tool.execution_start", "timestamp": "2026-12-18T21:00:02Z",
+             "data": {"toolName": "edit", "arguments": {"path": "src/holds/views.py", "new_str": "secret code body"}}},
+            {"type": "tool.execution_start", "timestamp": "2026-12-18T21:00:03Z",
+             "data": {"toolName": "github-mcp", "mcpToolName": "create_pull_request", "arguments": {"title": "x"}}}]
+        t = log(self.dir / "t/events.jsonl", events)
+        run(self.dir, {"sessionId": "s11", "transcriptPath": str(t)})
+        rec = self.record("s11")
+        self.assertEqual(rec["activity"], [
+            {"at": "2026-12-18T21:00:01Z", "tool": "bash", "detail": "export GH_TOKEN=*** git push"},
+            {"at": "2026-12-18T21:00:02Z", "tool": "edit", "detail": "src/holds/views.py"},
+            {"at": "2026-12-18T21:00:03Z", "tool": "create_pull_request"}])
+        self.assertEqual(rec["tool_counts"], {"bash": 1, "edit": 1, "create_pull_request": 1})
+        self.assertNotIn("secret code body", json.dumps(rec), "file contents are never copied")
+        many = [{"type": "tool.execution_start", "timestamp": f"t{i}", "data": {"toolName": "view",
+                                                                                 "arguments": {"path": f"f{i}"}}}
+                for i in range(350)]
+        log(t, many)
+        run(self.dir, {"sessionId": "s12", "transcriptPath": str(t)})
+        rec = self.record("s12")
+        self.assertEqual((len(rec["activity"]), rec["activity_truncated"], rec["activity"][-1]["detail"]),
+                         (300, 50, "f349"))
+
     def test_never_fails_the_session(self):
         r = run(self.dir, {"sessionId": "s4"}, {"COPILOT_HOME": str(self.dir / "empty")})
         self.assertEqual(r.returncode, 0)

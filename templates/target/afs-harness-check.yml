@@ -57,7 +57,8 @@ jobs:
         run: |
           # ADR-0021: the session hook commits one record per agent session. A PR may add records, never
           # change or delete one: they are the only trace of what sessions cost and which tools they ran.
-          changed=$(git diff --name-only --diff-filter=DMR "origin/${{{{ github.event.pull_request.base.ref }}}}...HEAD" -- .migration/costs/)
+          # Session records only: the daily report and billing files under it are rewritten by the costs workflow.
+          changed=$(git diff --name-only --diff-filter=DMR "origin/${{{{ github.event.pull_request.base.ref }}}}...HEAD" -- .migration/costs/ | grep -E '^\.migration/costs/[^/]+\.json$' || true)
           if [ -n "$changed" ]; then
             for f in $changed; do echo "::error file=$f::A session record was changed or deleted; records are append-only (ADR-0021)"; done
             exit 1

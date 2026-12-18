@@ -489,8 +489,33 @@ class RealProcessTest(unittest.TestCase):
         path, ws, logs = self.session_record(self.origin(), ["sh", "-c", "git branch --show-current > ran.txt"])
         self.assertEqual(aw.run_session(path), 0)
         self.assertEqual((ws / "ran.txt").read_text().strip(), "local/HM-07")
-        self.assertEqual(aw.read_json(logs / "result.json"), {"outcome": "ok"})
+        self.assertEqual(aw.read_json(logs / "result.json"), {"outcome": "ok", "finish": "no session record to commit"})
         self.assertIn("pid", aw.read_json(logs / "started.json"))
+
+    def test_the_session_commits_its_own_cost_record_after_the_agent_pushed(self):
+        src = self.origin()
+        bare = self.tmp / "origin.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(src), str(bare)], check=True)
+        agent = ("git -c user.email=a@a -c user.name=agent commit -q --allow-empty -m work && "
+                 "git push -q origin HEAD:refs/heads/local/HM-07 && "     # the agent pushes its work...
+                 "mkdir -p .migration/costs && echo '{\"session_id\": \"s1\"}' > .migration/costs/s1.json && "
+                 "echo scratch > notes.txt")                              # ...then the hook writes the record
+        path, ws, logs = self.session_record(bare, ["sh", "-c", agent])
+        aw.run_session(path)
+        result = aw.read_json(logs / "result.json")
+        self.assertEqual(result["outcome"], "ok")
+        self.assertEqual(result["finish"], "committed .migration/costs/s1.json to local/HM-07")
+        files = subprocess.run(["git", "--git-dir", str(bare), "show", "--name-only", "--format=%s", "local/HM-07"],
+                               capture_output=True, text=True).stdout.split()
+        self.assertIn(".migration/costs/s1.json", files)
+        self.assertNotIn("notes.txt", files, "only session records are committed")
+
+    def test_without_a_pushed_branch_the_record_stays_uncommitted(self):
+        agent = "mkdir -p .migration/costs && echo '{}' > .migration/costs/s1.json"
+        path, ws, logs = self.session_record(self.origin(), ["sh", "-c", agent])
+        aw.run_session(path)
+        self.assertEqual(aw.read_json(logs / "result.json")["finish"],
+                         "local/HM-07 isn't pushed; the session record stays uncommitted")
 
     def test_a_role_the_target_lacks_never_runs_the_agent(self):
         path, ws, logs = self.session_record(self.origin(), ["sh", "-c", "touch ran.txt"], role="afs-verifier")
@@ -514,7 +539,7 @@ class RealProcessTest(unittest.TestCase):
             if not w.procs.alive(rec["pid"], rec["start"]):
                 break
             _time.sleep(0.1)
-        self.assertEqual(aw.read_json(pathlib.Path(rec["logs"]) / "result.json"), {"outcome": "ok"})
+        self.assertEqual(aw.read_json(pathlib.Path(rec["logs"]) / "result.json")["outcome"], "ok")
         self.assertEqual((pathlib.Path(rec["workspace"]) / "agent.txt").read_text().strip(), "afs-migrator")
         t.branches.add("local/HM-07")
         t.open_pull("o/r", "local/HM-07", "main", "t", "b")

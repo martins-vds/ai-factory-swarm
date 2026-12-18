@@ -8,6 +8,11 @@ the session's event log, and writes `.migration/costs/<session-id>.json`:
   * per model: requests, input, output, cache_read, cache_write and reasoning tokens. Taken from the
     authoritative `session.shutdown` → `modelMetrics` when present, else summed from per-call
     `assistant.usage` events, else output tokens only from `assistant.message` (marked `partial`);
+  * `usage_checkpoint`: the session's last `session.usage_checkpoint` (`totalNanoAiu`, `totalPremiumRequests`),
+    with `credits` = nano AIU / 1e9 marked `verified: false`. GitHub doesn't document these fields, so the
+    credits count only once `afs-costs verify` matches them against the billing report (ADR-0082);
+  * `activity`: what the agent ran, from `tool.execution_start`: time, tool, and a short redacted detail (a
+    shell command's first 120 characters, or a file path), at most 300 entries, plus `tool_counts`;
   * `diagnostics`: which event types and usage fields the log actually had (phase 1 is also the spike
     that confirms the format on each surface).
 
@@ -37,6 +42,53 @@ import re
 import subprocess
 import sys
 import time
+
+ACTIVITY_MAX, DETAIL_MAX = 300, 120
+SECRETS = [  # ordered: credential-shaped values, then header schemes, then key=value / key: value
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|"
+                r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]+"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{6,}"), r"\1 ***"),
+    (re.compile(r"(?i)\b([A-Z0-9_]*(?:token|password|passwd|secret|api[_-]?key|credential)s?)\s*([=:])\s*"
+                r"(?!\*\*\*)[^\s'\"]+"), r"\1\2***"),
+    (re.compile(r"://[^/\s:@]+:[^/\s@]+@"), "://***@"),
+]
+
+
+def redact(text):
+    """One line, at most DETAIL_MAX characters, with anything shaped like a credential replaced by ***."""
+    text = " ".join(str(text).split())
+    for pattern, repl in SECRETS:
+        text = pattern.sub(repl, text)
+    return text[:DETAIL_MAX] + ("…" if len(text) > DETAIL_MAX else "")
+
+
+def activity(events):
+    """What the agent ran: (time, tool, detail) per tool call, capped to the last ACTIVITY_MAX, and counts."""
+    rows, counts = [], collections.Counter()
+    for e in events:
+        if e.get("type") != "tool.execution_start":
+            continue
+        d = e.get("data") or {}
+        tool = d.get("mcpToolName") or d.get("toolName") or "unknown"
+        args = d.get("arguments") if isinstance(d.get("arguments"), dict) else {}
+        detail = args.get("command") or args.get("path") or args.get("file_path") or args.get("pattern") or ""
+        counts[tool] += 1
+        rows.append({"at": e.get("timestamp"), "tool": tool, **({"detail": redact(detail)} if detail else {})})
+    return {"activity": rows[-ACTIVITY_MAX:], "activity_truncated": max(0, len(rows) - ACTIVITY_MAX),
+            "tool_counts": dict(counts.most_common())}
+
+
+def usage_checkpoint(events):
+    """The last usage checkpoint: undocumented fields, so its credits are unverified until afs-costs verify."""
+    points = [e.get("data") or {} for e in events if e.get("type") == "session.usage_checkpoint"]
+    if not points:
+        return {}
+    d = points[-1]
+    nano = d.get("totalNanoAiu")
+    return {"usage_checkpoint": {"nano_aiu": nano, "premium_requests": d.get("totalPremiumRequests"),
+                                 "credits": round(number(nano) / 1e9, 4) if nano is not None else None,
+                                 "verified": False, "source": "session.usage_checkpoint (undocumented)"}}
+
 
 USAGE_KEYS = {"inputTokens": "input", "outputTokens": "output", "cacheReadTokens": "cache_read",
               "cacheWriteTokens": "cache_write", "reasoningTokens": "reasoning"}
@@ -148,7 +200,8 @@ def summarize(log):
     window = {"started_at": min(stamps) if stamps else None, "ended_at": max(stamps) if stamps else None}
     tools = [{"tool": t, "exit": c, "count": n} for (t, c), n in sorted(ran.items())]
     return ({m: dict(c) for m, c in models.items()}, source,
-            {**extra, **window, "harness_tools": tools, **skill_use(events)},
+            {**extra, **window, "harness_tools": tools, **skill_use(events), **usage_checkpoint(events),
+             **activity(events)},
             {"event_types": dict(kinds.most_common()), "usage_fields": fields, "events": len(events),
              "data_keys": {k: sorted(v) for k, v in sorted(data_keys.items(), key=lambda kv: str(kv[0]))}})
 

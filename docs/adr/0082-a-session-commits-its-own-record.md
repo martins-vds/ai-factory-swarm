@@ -1,0 +1,51 @@
+# ADR-0082: A session commits its own record, and its credits count once the bill agrees
+
+- Status: Proposed (merging the harness PR that adds it accepts it)
+- Date: 2026-12-18
+- Source: operator design review, 2026-12-18 (the dashboard's sessions and their cost); extends ADR-0021, ADR-0080
+
+## Context
+The operator wants to see each finished session's cost and what it did, for cloud and local sessions alike.
+Four things stood in the way:
+- **No credits:** a cloud session's record (ADR-0021) holds output tokens only, flagged partial, so it can't be
+  priced. The same Copilot log does carry a `session.usage_checkpoint` event with `totalNanoAiu` and
+  `totalPremiumRequests`. GitHub doesn't document those fields.
+- **No record from local sessions:** the cost hook writes the record at `sessionEnd`, after the agent has pushed.
+  In the cloud, Copilot's final commit picks it up. Locally, nothing did.
+- **Local PRs went unchecked:** a local session's PR (`local/<ticket>`, opened under the operator's account) wasn't
+  recognised as an agent PR, so it skipped the return check altogether.
+- **Missing records went unnoticed:** nothing failed when a session left no record.
+
+## Decision
+1. **The record says what the session ran and what it reported.** `afs-cost-hook` also keeps:
+   - **`usage_checkpoint`:** the last checkpoint's `nano_aiu` and `premium_requests`, and `credits` = nano AIU /
+     1e9, marked `verified: false`;
+   - **`activity`:** one row per tool call (time, tool, and a short detail: a shell command's first 120
+     characters or a file path), at most 300 rows, with `tool_counts`. Details are redacted: token shapes,
+     `key=value` secrets, `Bearer …` and URL credentials become `***`. File contents are never copied.
+2. **The session commits its own record.** The local session wrapper (`afs-worker _session`) commits only the
+   new `.migration/costs/<session>.json` files to its branch as its last step, after the agent exits, and pushes
+   them. This mirrors Copilot's final commit in the cloud. The worker, the local orchestrator, doesn't touch the
+   branch.
+3. **A PR without a record fails.**
+   - `check_return_contract.py` treats `local/` branches as agent PRs.
+   - An agent PR must add at least one session record. A PR without one came from a session that didn't finish
+     its own work.
+4. **Credits count once the bill agrees.**
+   - `afs-costs verify`, run by the daily costs workflow after `fetch`, writes `billing/verdicts.json`, one verdict
+     per billed day.
+   - A day is verified when every session that day has a checkpoint, and their credits sum to within a tolerance
+     (default ±10%) of the day's agent-SKU credits.
+   - Until a day verifies, its sessions' credits show as unverified, next to their output tokens.
+   - Usage outside the harness on the same account makes the sum fall short. Such a day stays unverified, and
+     no verdict rounds a mismatch into a match.
+5. **The append-only check covers session records only.** "Session records are append-only" now looks at
+   top-level `.migration/costs/*.json` files only. The daily report and billing files under that folder are
+   rewritten by the costs workflow; checking them made every costs PR fail.
+
+## Consequences
+- Local and cloud sessions leave the same evidence in their PRs, and a session that doesn't is caught by CI.
+- The dashboard can show a finished session's credits, labelled unverified or verified, and what it ran.
+- A verdict needs the billing data, so `BILLING_READ_TOKEN` must be set (operator checklist). Without it, credits
+  stay unverified, honestly.
+- If GitHub changes or documents the checkpoint fields, the verdicts show whether the reading still holds.
