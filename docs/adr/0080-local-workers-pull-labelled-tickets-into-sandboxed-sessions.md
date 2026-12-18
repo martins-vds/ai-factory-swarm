@@ -19,7 +19,7 @@ Constraints from the operator:
   behind the same interface.
 - **Labels, not comments,** record the claim and its lease.
 - **Each session is sandboxed.** The operator prefers Copilot CLI's built-in local sandbox, which needs no
-  extra install. Docker Sandboxes (`sbx`, one microVM per session) are the stronger alternative.
+  extra install, and whose credential proxy lets the agent push and open its PR without seeing the token. Docker Sandboxes (`sbx`, one microVM per session) are the stronger alternative.
 - **At most 3 sessions at once** on one machine.
 
 ## Decision
@@ -68,19 +68,31 @@ Constraints from the operator:
        - **Scope:** the sandbox's defaults already fit: writable working directory, temp folders, caches and git
          metadata; the rest of the repo above it read-only; **no home directory**; outbound internet on, local
          network off.
-       - **Credentials:** with no home directory, sandboxed commands can't read the `gh` or git credentials
-         stored there, and git and `gh` auth stay disabled in the sandbox config.
+       - **Credentials:** the sandbox's credential proxy stays on (its defaults). Sandboxed git gets placeholder
+         credentials, and the proxy supplies the real ones only for the original host and repository path.
+         `gh` gets a placeholder `GH_TOKEN`, and the real token goes only to `github.com`, `api.github.com` and
+         `uploads.github.com`. The agent can push and open its PR but never sees the token. Outbound connections
+         stay allowed; any allow-list must include `github.com` and `api.github.com`.
+       - **No bypass:** the worker's settings turn off "Allow sandbox bypass". With nobody to approve, a blocked
+         command must fail, not wait to run outside the sandbox.
      - **`sbx`:** a Docker Sandboxes microVM with only the workspace mounted, and the model credential in the
        `sbx` secret store. It's for hosts where the stronger wall is wanted and `sbx` can be installed.
-   - **Credentials, either way:** the agent gets **no** token that can push or write to the tracker.
-6. **The worker, not the agent, delivers.** When the session ends, the worker:
-   - pushes `local/<ticket>` from the host;
-   - opens a PR that names the issue;
-   - swaps `afs:claimed` and its lease for `afs:delivered`.
+   - **Credentials with `sbx`:** git and `gh` credentials come from the `sbx` secret store, under the same rule:
+     the agent can use them but never sees them.
+6. **The agent delivers its work; the worker owns the labels and checks.** As in the cloud, the agent pushes
+   `local/<ticket>` and opens a PR naming the issue, through the sandbox's credential proxy. When the session ends,
+   the worker:
+   - **checks the labels:** the lease labels are only the ones the worker set. An agent that touched them, or any
+     other worker's, fails the ticket into `afs:handoff`, with the reason;
+   - **checks the PR:** exactly one PR came from this session, for this ticket's branch;
+   - **falls back:** if the session pushed a branch but opened no PR, it opens the PR itself so the ticket is
+     still delivered;
+   - **relabels:** it swaps `afs:claimed` and its lease for `afs:delivered`, or for `afs:handoff` when the session
+     ended in a handoff.
 
-   A session that ends in a handoff is delivered the same way, labelled `afs:handoff` instead. Re-dispatching
-   is the operator's or orchestrator's call (ADR-0008): they remove the label. A session that exceeds its
-   time limit is stopped, and its lease lapses. CI on the PR stays the authority, exactly as for cloud work.
+   Re-dispatching is the operator's or orchestrator's call (ADR-0008): they remove the label. A session that
+   exceeds its time limit is stopped, and its lease lapses. CI on the PR stays the authority, exactly as for cloud
+   work.
 7. **Provenance.** The PR body names the worker id, and the run journal records `worker: local:<worker-id>`.
    Evidence then shows where each ticket ran.
 8. **One tracker interface.** The worker talks to a target only through git (clone, push) and a small tracker
@@ -90,7 +102,10 @@ Constraints from the operator:
 ## Consequences
 - A ticket runs locally or in the cloud by a label. The return, gates, hooks and CI are the same either way.
 - Identity: for now the worker runs under the operator's account, so its PRs are authored by the operator and
-  need another approver (ADR-0031). A separate machine identity (bot account or GitHub App) would let the
+  need another approver (ADR-0031). Through the proxy, the agent's `gh` calls carry the operator's full access,
+  not only the target repo's; git is pinned to the target repository. The worker's label and PR checks catch
+  misuse after the fact. A fine-grained token limited to the target repository narrows it with no design
+  change. A separate machine identity (bot account or GitHub App) would let the
   operator approve local work. It's deferred, not rejected.
 - Labels are visible and cheap, but GitHub gives no compare-and-swap. The timeline rule in 3 makes a race
   resolve the same way for every worker. A partition can still let two sessions run briefly; the loser's work
