@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""afs-worker: a local worker that pulls labelled tickets into sandboxed agent sessions (ADR-0080).
+
+Usage (on the worker's own machine, e.g. WSL):
+  afs-worker check  [--config PATH]        # preflight only: sandbox prerequisites, agent CLI, gh auth
+  afs-worker once   [--config PATH]        # one poll: reap dead leases, claim and run what fits, then return
+  afs-worker run    [--config PATH]        # poll forever
+
+Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
+  worker_id: wsl-vinny-1          # [a-z0-9-], at most 20 characters
+  targets: [owner/repo, ...]
+  work_root: ~/afs-work           # each session gets a fresh clone under here
+  interval: 60                    # seconds between polls
+  max_parallel: 3                 # capped by each target profile's concurrency.max_parallel_workers
+  lease_minutes: 30
+  session_minutes: 120
+  sandbox: copilot                # copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)
+  agent_command: [copilot, --sandbox, "--agent={agent}", --allow-all-tools, --no-ask-user, "--log-dir={log_dir}",
+                  -p, "{prompt}"]
+
+The default agent command uses only options in GitHub's Copilot CLI command reference: `--sandbox` (the OS-level
+sandbox for this session only), `--agent=AGENT` (a custom agent), `--allow-all-tools` (required for non-interactive
+mode), `--no-ask-user` (no pausing for input), `--log-dir` and `-p`. `{agent}` is the ticket's declared role, which
+must exist as `.github/agents/<role>.agent.md` in the clone; `{log_dir}` is the session's own log folder.
+
+A ticket is an open issue labelled `afs:worker:local` without `afs:claimed`, `afs:delivered` or `afs:handoff`.
+The claim and the lease are labels: `afs:claimed` and `afs:lease:<worker-id>:<YYYYMMDDTHHMMZ>`. Among the lease
+labels on an issue, the earliest `labeled` event wins (ties: the lower worker id). The worker renews its lease
+add-before-remove, deletes lease labels it removes, and may clear any lease past its expiry. The agent pushes and
+opens its PR through the sandbox's credential proxy; the worker owns the labels and checks the session's result.
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+import yaml
+
+LOCAL, CLAIMED, DELIVERED, HANDOFF = "afs:worker:local", "afs:claimed", "afs:delivered", "afs:handoff"
+LEASE = re.compile(r"^afs:lease:([a-z0-9-]{1,20}):(\d{8}T\d{4}Z)$")
+WORKER_ID = re.compile(r"^[a-z0-9-]{1,20}$")
+TICKET = (re.compile(r"\*\*Ticket:\*\*\s*`([^`\s]+)`"),
+          re.compile(r"\*\*Role:\*\*\s*`afs-[a-z-]+`,\s*ticket\s*`([^`\s]+)`"))
+ROLE = re.compile(r"\*\*Role:\*\*\s*`(afs-[a-z-]+)`")
+BASE = re.compile(r"\*\*Base branch:\*\*\s*`([^`\s]+)`")
+STAMP = "%Y%m%dT%H%MZ"
+DEFAULTS = {"work_root": "~/afs-work", "interval": 60, "max_parallel": 3, "lease_minutes": 30,
+            "session_minutes": 120, "sandbox": "copilot",
+            "agent_command": ["copilot", "--sandbox", "--agent={agent}", "--allow-all-tools", "--no-ask-user",
+                              "--log-dir={log_dir}", "-p", "{prompt}"]}
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+# ---- leases -------------------------------------------------------------------------------------------------
+
+def lease_label(worker, expiry):
+    return f"afs:lease:{worker}:{expiry.strftime(STAMP)}"
+
+
+def parse_lease(name):
+    """(worker, expiry) for a lease label, else None."""
+    m = LEASE.match(name or "")
+    if not m:
+        return None
+    return m.group(1), dt.datetime.strptime(m.group(2), STAMP).replace(tzinfo=dt.timezone.utc)
+
+
+def winner(leases_on_issue, labeled_at):
+    """The lease label that holds the claim: the earliest `labeled` event, ties to the lower worker id.
+    `labeled_at` maps label name -> ISO time of its latest `labeled` event. A label with no event yet sorts last."""
+    present = [n for n in leases_on_issue if parse_lease(n)]
+    if not present:
+        return None
+    far = "9999-12-31T23:59:59Z"
+    return min(present, key=lambda n: (labeled_at.get(n, far), parse_lease(n)[0]))
+
+
+def parse_ticket(body):
+    """(ticket, role, base) the issue declares."""
+    body = body or ""
+    ticket = next((m.group(1) for m in (r.search(body) for r in TICKET) if m), None)
+    role = ROLE.search(body).group(1) if ROLE.search(body) else None
+    base = BASE.search(body).group(1) if BASE.search(body) else None
+    return ticket, role, base
+
+
+# ---- tracker (GitHub first; ADR-0080 decision 8) ---------------------------------------------------------------
+
+class GitHub:
+    """The only tracker calls the worker makes. Another tracker implements the same methods."""
+
+    def gh(self, path, method="GET", data=None):
+        cmd = ["gh", "api", path, "-X", method] + (["--input", "-"] if data is not None else [])
+        r = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, capture_output=True,
+                           text=True)
+        if r.returncode:
+            raise RuntimeError(f"gh api {method} {path}: {(r.stderr or r.stdout).strip()}")
+        return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def candidates(self, repo):
+        issues = self.gh(f"repos/{repo}/issues?labels={urllib.parse.quote(LOCAL)}&state=open&sort=created"
+                         "&direction=asc&per_page=100") or []
+        return [i for i in issues if "pull_request" not in i]
+
+    def issue(self, repo, number):
+        return self.gh(f"repos/{repo}/issues/{number}")
+
+    def labels(self, repo, number):
+        return [l["name"] for l in self.gh(f"repos/{repo}/issues/{number}/labels?per_page=100") or []]
+
+    def add_labels(self, repo, number, names):
+        self.gh(f"repos/{repo}/issues/{number}/labels", "POST", {"labels": list(names)})
+
+    def remove_label(self, repo, number, name, delete=False):
+        q = urllib.parse.quote(name, safe="")
+        try:
+            self.gh(f"repos/{repo}/issues/{number}/labels/{q}", "DELETE")
+        except RuntimeError:
+            pass                                       # already gone
+        if delete:
+            try:
+                self.gh(f"repos/{repo}/labels/{q}", "DELETE")
+            except RuntimeError:
+                pass
+
+    def labeled_at(self, repo, number):
+        """label name -> ISO time of its latest `labeled` event."""
+        out, page = {}, 1
+        while True:
+            events = self.gh(f"repos/{repo}/issues/{number}/timeline?per_page=100&page={page}") or []
+            for e in events:
+                if e.get("event") == "labeled" and e.get("label"):
+                    out[e["label"]["name"]] = e["created_at"]
+            if len(events) < 100:
+                return out
+            page += 1
+
+    def pulls_for(self, repo, branch):
+        owner = repo.split("/")[0]
+        return self.gh(f"repos/{repo}/pulls?head={owner}:{urllib.parse.quote(branch, safe='')}&state=all") or []
+
+    def branch_exists(self, repo, branch):
+        try:
+            self.gh(f"repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")
+            return True
+        except RuntimeError:
+            return False
+
+    def open_pull(self, repo, branch, base, title, body):
+        return self.gh(f"repos/{repo}/pulls", "POST", {"head": branch, "base": base, "title": title, "body": body})
+
+    def file_on_branch(self, repo, path, branch):
+        try:
+            self.gh(f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(branch, safe='')}")
+            return True
+        except RuntimeError:
+            return False
+
+    def max_parallel_workers(self, repo):
+        """The target profile's concurrency.max_parallel_workers, or None."""
+        try:
+            import base64
+            doc = self.gh(f"repos/{repo}/contents/.migration/profile.yaml")
+            prof = yaml.safe_load(base64.b64decode(doc["content"]).decode("utf-8")) or {}
+            return (prof.get("concurrency") or {}).get("max_parallel_workers")
+        except (RuntimeError, KeyError, ValueError, yaml.YAMLError):
+            return None
+
+    def default_branch(self, repo):
+        return self.gh(f"repos/{repo}")["default_branch"]
+
+
+# ---- preflight ------------------------------------------------------------------------------------------------
+
+def version_of(cmd):
+    try:
+        r = subprocess.run([cmd, "--version"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", r.stdout + r.stderr)
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def copilot_agents_dir():
+    return pathlib.Path(os.path.expanduser(os.environ.get("COPILOT_HOME") or "~/.copilot")) / "agents"
+
+
+def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None):
+    """Problems that stop this machine from claiming work. A machine that can't sandbox never claims."""
+    problems = []
+    agents_dir = agents_dir or copilot_agents_dir()
+    # Copilot CLI uses a user-level custom agent over a repository's when both have the same id, so a personal
+    # afs-* agent would silently replace the target's role.
+    shadows = sorted(f.name for f in agents_dir.glob("afs-*.md")) if agents_dir.is_dir() else []
+    if shadows:
+        problems.append(f"{agents_dir} has {', '.join(shadows)}: a user-level agent replaces the target's agent "
+                        "of the same id; move it out")
+    if not WORKER_ID.match(str(cfg.get("worker_id") or "")):
+        problems.append("worker_id must be 1-20 characters of [a-z0-9-]")
+    if not cfg.get("targets"):
+        problems.append("targets lists no owner/repo")
+    if cfg["sandbox"] == "copilot":
+        bwrap = version("bwrap") if which("bwrap") else None
+        if not bwrap or bwrap < (0, 5, 0):
+            problems.append("bubblewrap (bwrap) 0.5.0 or later is required by Copilot CLI's local sandbox on Linux")
+        if not which("slirp4netns"):
+            problems.append("slirp4netns is required for sandboxed outbound traffic (push, PR, packages)")
+    elif cfg["sandbox"] == "sbx":
+        if not which("sbx"):
+            problems.append("sandbox: sbx needs the Docker Sandboxes CLI (sbx) on the PATH")
+    else:
+        problems.append(f"unknown sandbox {cfg['sandbox']!r}: use copilot or sbx")
+    agent = (cfg.get("agent_command") or [None])[0]
+    if not agent or not which(agent):
+        problems.append(f"agent CLI {agent!r} isn't on the PATH")
+    if not which("gh"):
+        problems.append("gh (GitHub CLI) isn't on the PATH")
+    if not which("git"):
+        problems.append("git isn't on the PATH")
+    return problems
+
+
+def agent_problem(ws, role):
+    """The role the session runs as must be one of the target's own custom agents."""
+    if not role:
+        return "the ticket declares no role (**Role:** `afs-...`), so there is no agent to run"
+    if not (pathlib.Path(ws) / ".github" / "agents" / f"{role}.agent.md").is_file():
+        return f"the target has no .github/agents/{role}.agent.md, so there is no {role} agent to run"
+    return None
+
+
+# ---- the worker ----------------------------------------------------------------------------------------------
+
+class Worker:
+    def __init__(self, cfg, tracker=None, runner=None, clock=now, log=print, sleep=time.sleep):
+        self.cfg, self.t, self.clock, self.log, self.sleep = cfg, tracker or GitHub(), clock, log, sleep
+        self.runner = runner or self.run_agent
+        self.me = cfg["worker_id"]
+        self.active = {}                                  # (repo, number) -> thread
+        self.lock = threading.Lock()
+
+    # -- leases on one issue
+    def reap(self, repo, number, labels):
+        """Clear every lease past its expiry; drop `afs:claimed` when no lease is left. Returns the labels left."""
+        left = list(labels)
+        for name in labels:
+            lease = parse_lease(name)
+            if lease and lease[1] <= self.clock():
+                self.t.remove_label(repo, number, name, delete=True)
+                left.remove(name)
+                self.log(f"{repo}#{number}: cleared expired lease {name}")
+        if CLAIMED in left and not any(parse_lease(n) for n in left):
+            self.t.remove_label(repo, number, CLAIMED)
+            left.remove(CLAIMED)
+        return left
+
+    def claim(self, repo, number):
+        """Add the claim and our lease, then keep it only if our lease wins the timeline rule."""
+        mine = lease_label(self.me, self.clock() + dt.timedelta(minutes=self.cfg["lease_minutes"]))
+        self.t.add_labels(repo, number, [CLAIMED, mine])
+        for attempt in range(3):
+            labels = self.t.labels(repo, number)
+            at = self.t.labeled_at(repo, number)
+            leases = [n for n in labels if parse_lease(n)]
+            if all(n in at for n in leases):
+                break
+            self.sleep(2)                                 # the timeline can lag the label list
+        won = winner(leases, at) == mine
+        if not won:
+            self.t.remove_label(repo, number, mine, delete=True)
+            self.log(f"{repo}#{number}: lost the claim to {winner(leases, at)}")
+            return None
+        return mine
+
+    def renew(self, repo, number, current):
+        new = lease_label(self.me, self.clock() + dt.timedelta(minutes=self.cfg["lease_minutes"]))
+        if new == current:
+            return current
+        self.t.add_labels(repo, number, [new])            # add before remove: the issue always shows a lease
+        self.t.remove_label(repo, number, current, delete=True)
+        return new
+
+    # -- one session
+    def deliver(self, repo, number, lease, ticket, branch, base, outcome):
+        """After the session: check the labels and the PR, fall back to opening it, relabel."""
+        labels = self.t.labels(repo, number)
+        foreign = [n for n in labels if parse_lease(n) and n != lease]
+        problems = []
+        if lease not in labels:
+            problems.append("the worker's lease label was removed during the session")
+        if foreign:
+            problems.append("other lease labels appeared during the session: " + ", ".join(foreign))
+        pulls = [p for p in self.t.pulls_for(repo, branch)]
+        if len(pulls) > 1:
+            problems.append(f"the session opened {len(pulls)} PRs for {branch}")
+        handoff = self.t.branch_exists(repo, branch) and self.t.file_on_branch(
+            repo, f".migration/handoffs/{ticket}.md", branch)
+        if not pulls and self.t.branch_exists(repo, branch):
+            pr = self.t.open_pull(repo, branch, base, f"{ticket}: local session",
+                                  f"Ticket #{number} (`{ticket}`), worked locally by `{self.me}` (ADR-0080). "
+                                  f"The session pushed `{branch}` but opened no PR; the worker opened it.")
+            self.log(f"{repo}#{number}: opened PR #{pr['number']} for the session")
+            pulls = [pr]
+        if not pulls:
+            problems.append(f"the session pushed nothing ({outcome})")
+        final = HANDOFF if (problems or handoff or outcome != "ok") else DELIVERED
+        self.t.add_labels(repo, number, [final])
+        self.t.remove_label(repo, number, lease, delete=True)
+        self.t.remove_label(repo, number, CLAIMED)
+        for p in problems:
+            self.log(f"{repo}#{number}: {p}")
+        return final, problems
+
+    def session(self, repo, issue, lease):
+        number = issue["number"]
+        ticket, role, base = parse_ticket(issue.get("body"))
+        base = base or self.t.default_branch(repo)
+        branch = f"local/{ticket}"
+        stop = threading.Event()
+        holder = {"lease": lease}
+
+        def keep_alive():
+            every = self.cfg["lease_minutes"] * 60 / 3
+            while not stop.wait(every):
+                holder["lease"] = self.renew(repo, number, holder["lease"])
+
+        renewer = threading.Thread(target=keep_alive, daemon=True)
+        renewer.start()
+        try:
+            outcome = self.runner(repo, issue, ticket, role, base, branch)
+        except Exception as e:  # noqa: BLE001 (a crashed session is a handoff, not a crashed worker)
+            outcome = f"error: {e}"
+        finally:
+            stop.set()
+            renewer.join(timeout=5)
+        if outcome == "timeout":
+            self.log(f"{repo}#{number}: session exceeded {self.cfg['session_minutes']} min; its lease lapses")
+            return "lapsed", []
+        return self.deliver(repo, number, holder["lease"], ticket, branch, base, outcome)
+
+    def run_agent(self, repo, issue, ticket, role, base, branch):
+        """Fresh clone, the ticket's base, `local/<ticket>`, then the agent CLI in the sandbox, headless."""
+        root = pathlib.Path(os.path.expanduser(self.cfg["work_root"]))
+        ws = root / repo.replace("/", "__") / f"{ticket}-{self.clock().strftime('%Y%m%dT%H%M%S')}"
+        ws.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["gh", "repo", "clone", repo, str(ws), "--", "--quiet"], check=True)
+        subprocess.run(["git", "-C", str(ws), "checkout", "-q", base], check=True)
+        subprocess.run(["git", "-C", str(ws), "checkout", "-q", "-b", branch], check=True)
+        problem = agent_problem(ws, role)
+        if problem:
+            self.log(f"{repo}#{issue['number']}: {problem}")
+            return problem
+        logs = root / "logs" / ws.name
+        logs.mkdir(parents=True, exist_ok=True)
+        prompt = (f"{issue.get('body') or ''}\n\nWork on branch `{branch}` (base `{base}`). When done, push "
+                  f"`{branch}` and open a PR against `{base}` that names issue #{issue['number']}. Never change "
+                  "issue labels.")
+        cmd = [part.replace("{agent}", role).replace("{log_dir}", str(logs)).replace("{prompt}", prompt)
+               for part in self.cfg["agent_command"]]
+        if self.cfg["sandbox"] == "sbx":
+            cmd = ["sbx", "run", "--workspace", str(ws), "--"] + cmd
+        self.log(f"{repo}#{issue['number']}: session for {ticket} as {role}; log {logs / 'session.log'}")
+        try:
+            with open(logs / "session.log", "w", encoding="utf-8") as out:
+                r = subprocess.run(cmd, cwd=ws, timeout=self.cfg["session_minutes"] * 60,
+                                   stdout=out, stderr=subprocess.STDOUT)
+        except subprocess.TimeoutExpired:
+            return "timeout"
+        return "ok" if r.returncode == 0 else f"exit {r.returncode}"
+
+    # -- one poll
+    def capacity(self, repo):
+        cap = self.cfg["max_parallel"]
+        prof = self.t.max_parallel_workers(repo)
+        return min(cap, prof) if isinstance(prof, int) and prof > 0 else cap
+
+    def poll_once(self, wait=False):
+        started = []
+        with self.lock:
+            self.active = {k: th for k, th in self.active.items() if th.is_alive()}
+        for repo in self.cfg["targets"]:
+            for issue in self.t.candidates(repo):
+                with self.lock:
+                    running = sum(1 for (r, _) in self.active if r == repo)
+                    if len(self.active) >= self.cfg["max_parallel"] or running >= self.capacity(repo):
+                        break
+                    if (repo, issue["number"]) in self.active:
+                        continue
+                labels = self.reap(repo, issue["number"], [l["name"] for l in issue.get("labels") or []])
+                if any(l in labels for l in (CLAIMED, DELIVERED, HANDOFF)):
+                    continue
+                ticket, _, _ = parse_ticket(issue.get("body"))
+                if not ticket:
+                    self.log(f"{repo}#{issue['number']}: no declared ticket (**Ticket:** or **Role:** ..., ticket); "
+                             "skipped")
+                    continue
+                lease = self.claim(repo, issue["number"])
+                if not lease:
+                    continue
+                th = threading.Thread(target=self.session, args=(repo, issue, lease), daemon=True)
+                with self.lock:
+                    self.active[(repo, issue["number"])] = th
+                th.start()
+                started.append((repo, issue["number"]))
+        if wait:
+            for th in list(self.active.values()):
+                th.join()
+        return started
+
+
+def load_config(path):
+    p = pathlib.Path(os.path.expanduser(path))
+    cfg = dict(DEFAULTS)
+    cfg.update(yaml.safe_load(p.read_text(encoding="utf-8")) or {} if p.exists() else {})
+    return cfg
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("cmd", choices=["check", "once", "run"])
+    ap.add_argument("--config", default="~/.afs-worker/config.yaml")
+    a = ap.parse_args(argv)
+    cfg = load_config(a.config)
+    problems = preflight(cfg)
+    for p in problems:
+        print(f"afs-worker: {p}", file=sys.stderr)
+    print(f"AFS-RESULT gate=worker-preflight worker={cfg.get('worker_id')} problems={len(problems)}")
+    if problems or a.cmd == "check":
+        return 1 if problems else 0
+    w = Worker(cfg)
+    if a.cmd == "once":
+        w.poll_once(wait=True)
+        return 0
+    while True:
+        try:
+            w.poll_once()
+        except Exception as e:  # noqa: BLE001 (one bad poll doesn't stop the loop)
+            print(f"afs-worker: poll failed: {e}", file=sys.stderr)
+        time.sleep(cfg["interval"])
+
+
+if __name__ == "__main__":
+    import afs_trace
+    afs_trace.run(main)
