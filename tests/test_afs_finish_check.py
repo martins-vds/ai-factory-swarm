@@ -383,3 +383,34 @@ class FinishCheckTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IdentifyTicketTest(unittest.TestCase):
+    """Synthetic #208: HM-SIGNOFF added its return and edited HM-ACCEPT's; it was taken for HM-ACCEPT, so its own
+    return looked out of scope and the session deleted it, twice."""
+
+    def setUp(self):
+        import argparse
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("afs_finish_check", str(TOOL))
+        self.fc = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_finish_check", loader))
+        loader.exec_module(self.fc)
+        self.args = argparse.Namespace(ticket=None, role=None)
+        self.changed = [".migration/returns/HM-ACCEPT.afs-program-orchestrator.yaml",
+                        ".migration/returns/HM-SIGNOFF.afs-program-orchestrator.yaml"]
+        os.environ.pop("AFS_TICKET", None)
+        os.environ.pop("AFS_ROLE", None)
+
+    def test_the_ticket_the_issue_declares_wins(self):
+        prompt = "**Role:** `afs-program-orchestrator`, ticket `HM-SIGNOFF`. Edit HM-ACCEPT's return."
+        self.fc.added_paths = lambda: []
+        self.assertEqual(self.fc.identify(self.args, self.changed, prompt), ("HM-SIGNOFF", "afs-program-orchestrator"))
+        prompt = "**Ticket:** `HM-SIGNOFF`. **Role:** `afs-program-orchestrator`."
+        self.assertEqual(self.fc.identify(self.args, self.changed, prompt)[0], "HM-SIGNOFF")
+
+    def test_without_a_declaration_the_added_return_beats_a_modified_one(self):
+        self.fc.added_paths = lambda: [".migration/returns/HM-SIGNOFF.afs-program-orchestrator.yaml"]
+        self.assertEqual(self.fc.identify(self.args, self.changed, "")[0], "HM-SIGNOFF")
+        self.fc.added_paths = lambda: []
+        self.assertEqual(self.fc.identify(self.args, self.changed, "")[0], "HM-ACCEPT")   # the old order, unchanged
