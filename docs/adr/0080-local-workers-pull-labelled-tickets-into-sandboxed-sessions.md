@@ -1,4 +1,4 @@
-# ADR-0080: Local workers pull labelled tickets into Docker sandboxes
+# ADR-0080: Local workers pull labelled tickets into sandboxed sessions
 
 - Status: Proposed (merging the harness PR that adds it accepts it)
 - Date: 2026-12-18
@@ -18,7 +18,8 @@ Constraints from the operator:
   The worker learns everything it needs from the tracker. GitHub comes first; other trackers come later
   behind the same interface.
 - **Labels, not comments,** record the claim and its lease.
-- **Docker Sandboxes** isolate each session: one microVM per session, with only the workspace mounted.
+- **Each session is sandboxed.** The operator prefers Copilot CLI's built-in local sandbox, which needs no
+  extra install. Docker Sandboxes (`sbx`, one microVM per session) are the stronger alternative.
 - **At most 3 sessions at once** on one machine.
 
 ## Decision
@@ -48,14 +49,23 @@ Constraints from the operator:
 4. **Each session works in its own clean workspace.** The worker clones the target from the clone URL the
    tracker reports into a new per-ticket directory under its own work root. It checks out the ticket's base
    branch and creates `local/<ticket>`. It never touches any other checkout.
-5. **The session runs in a Docker sandbox, as the cloud agent would.**
-   - **Isolation:** `sbx` starts the agent CLI (default Copilot CLI, which shares the cloud agent's custom
-     agents and hook format) in its own microVM, with only the workspace mounted.
-   - **Prompt and role:** the issue body is the prompt; the role is the same `.github/agents/afs-*.agent.md`.
-   - **Hooks:** the target's `.github/hooks` run inside the session, so `afs-finish-check` (ADR-0034) and the
-     cost hook (ADR-0021) apply locally as they do in the cloud.
-   - **Credentials:** the model credential lives in the `sbx` secret store. The sandbox gets **no** token
-     that can push or write to the tracker.
+5. **The session runs sandboxed, as the cloud agent would.**
+   - **Agent and role:** the worker starts the agent CLI (default Copilot CLI, which shares the cloud agent's
+     custom agents and hook format) in the workspace. The issue body is the prompt; the role is the same
+     `.github/agents/afs-*.agent.md`.
+   - **Hooks:** the target's `.github/hooks` run, so `afs-finish-check` (ADR-0034) and the cost hook (ADR-0021)
+     apply locally as they do in the cloud.
+   - **Isolation backend (`sandbox`), one of two:**
+     - **`copilot` (default):** Copilot CLI's own local sandbox, run through Microsoft's MXC. On Linux and WSL it
+       uses bubblewrap 0.5 or later, plus slirp4netns, `unshare`/`nsenter` 2.35+, iptables and `/dev/net/tun`
+       for outbound traffic.
+       - **Fail closed:** the worker sets `sandbox.enabled` and **`sandbox.failIfUnavailable`**. A host that
+         can't enforce the sandbox then refuses to run the session, never running it unsandboxed.
+       - **Scope:** writes are limited to the workspace, and network to the hosts the session needs.
+       - **Credentials:** git and `gh` auth stay disabled inside the sandbox.
+     - **`sbx`:** a Docker Sandboxes microVM with only the workspace mounted, and the model credential in the
+       `sbx` secret store. It's for hosts where the stronger wall is wanted and `sbx` can be installed.
+   - **Credentials, either way:** the agent gets **no** token that can push or write to the tracker.
 6. **The worker, not the agent, delivers.** When the session ends, the worker:
    - pushes `local/<ticket>` from the host;
    - opens a PR that names the issue;
@@ -80,6 +90,12 @@ Constraints from the operator:
   is discarded when it sees it lost on its next renewal.
 - Polling adds up to `interval` seconds of latency and uses API quota. At the default interval, three targets
   stay well inside GitHub's rate limit.
-- Proven by drills before use: two workers racing for one ticket, a lease expiring after a killed worker, a
+- The `copilot` backend is a lighter wall than a microVM. Copilot's own file tools run inside the CLI process
+  and check the sandbox policy only on a best-effort basis, so the backstop is the fail-closed setting, no push
+  credential in the session, and CI on the PR. Hosts that need more use `sbx`.
+- Unknowns to settle first, by drill: GitHub's docs don't mention WSL or headless (`-p`) runs with the sandbox
+  on.
+- Proven by drills before use: the `copilot` sandbox starting headless on WSL and failing closed when
+  bubblewrap is missing; two workers racing for one ticket, a lease expiring after a killed worker, a
   missing return fixed by the stop hook inside the sandbox, a handoff delivered and labelled. Then one
   synthetic ticket runs end to end on the operator's WSL machine.
