@@ -3,7 +3,8 @@
 
 A slice's acceptance return records the human side-by-side check as `human_check: passed`: the Program
 Orchestrator's `acceptance` block (ADR-0050), or a retired Slice Coordinator's return.
-An agent can write that line, so the line alone proves nothing. The sign-off is the approver's own
+An agent can write that line, so the line alone proves nothing. The approvers are read from the profile before
+the change, so a PR can't add the approver who signs it off. The sign-off is the approver's own
 action: an **approving review**, by a login listed in the profile's `signoff.approvers`, on the exact
 head commit of the PR that sets `passed`. A later push makes the approval stale, so the human signs
 off on exactly what lands.
@@ -205,7 +206,9 @@ def main(argv=None):
     if not files:
         print("no new human sign-off in this change")
         return 1 if overdue else 0
-    logins = approvers(PROFILE.read_text(encoding="utf-8") if PROFILE.exists() else "")
+    # Approvers come from the profile **before** the change (the PR's merge-base, or the push's `before`): a change
+    # that adds an approver can't count that approver's review on itself.
+    logins = approvers(git("show", f"{old}:{PROFILE.as_posix()}"))
     if not logins:
         print(f"::error::{', '.join(files)} records a human sign-off, but the profile's signoff.approvers lists "
               "nobody. Name who may sign off slices (ADR-0031).")

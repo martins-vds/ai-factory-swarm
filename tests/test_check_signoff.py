@@ -116,8 +116,24 @@ class SignoffTest(unittest.TestCase):
         comment_after = [review("alice", "APPROVED", head), review("alice", "COMMENTED", head)]
         self.assertEqual(self.run_check(self.pr_args(), comment_after), 0, "a comment doesn't withdraw it")
 
+    def test_a_pr_cannot_add_the_approver_who_signs_it_off(self):
+        """Approvers come from the profile before the change: mallory added in this PR doesn't count here."""
+        self.write(".migration/profile.yaml", "signoff:\n  approvers: [alice, mallory]\n")
+        self.sign()
+        self.assertEqual(self.run_check(self.pr_args(), [review("mallory", "APPROVED", self.rev())]), 1)
+        self.assertEqual(self.run_check(self.pr_args(), [review("alice", "APPROVED", self.rev())]), 0)
+
+    def test_an_approver_added_on_main_counts_on_the_next_pr(self):
+        self.write(".migration/profile.yaml", "signoff:\n  approvers: [alice, bob]\n")
+        self.commit("add bob on main")
+        self.base = self.rev()
+        self.sign()
+        self.assertEqual(self.run_check(self.pr_args(), [review("bob", "APPROVED", self.rev())]), 0)
+
     def test_no_approvers_configured_fails_and_names_the_setting(self):
         self.write(".migration/profile.yaml", "graph: {}\n")
+        self.commit("no approvers on main")
+        self.base = self.rev()
         self.sign()
         self.assertEqual(self.run_check(self.pr_args(), [review("alice", "APPROVED", self.rev())]), 1)
 
