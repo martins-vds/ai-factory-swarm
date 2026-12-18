@@ -143,6 +143,7 @@ humans, and approved for cutover.
 | 78 | A spec sets up its own starting state: `given.requests` through the public API, or fixtures under `.migration/spec/`; never files the build writes. `afs-run`'s fingerprint counts the spec and characterization harness as code | [0078](adr/0078-a-spec-sets-up-its-own-starting-state.md) |
 | 79 | A setup request carries its own clock: a spec places a record on a past day through the public API; a capability not built yet can't use fixtures, which would guess the build's schema | [0079](adr/0079-a-setup-request-carries-its-own-clock.md) |
 | 80 | Local workers pull labelled tickets into sandboxed sessions: `afs-worker` polls for `afs:worker:local`, claims with `afs:claimed` and an `afs:lease:<worker>:<expiry>` label, runs the session in Copilot CLI's local sandbox (fail closed; `sbx` optional), where the agent pushes and opens its PR through the credential proxy; the worker owns the labels and checks them | [0080](adr/0080-local-workers-pull-labelled-tickets-into-sandboxed-sessions.md) |
+| 81 | The local worker is a controller loop: labels are the desired state, session records and their process groups the actual state; each level-triggered pass reconciles them (cancel, stop on a lost lease or deadline, adopt after a restart, deliver), and sessions outlive the worker | [0081](adr/0081-the-local-worker-is-a-controller-loop.md) |
 
 ---
 

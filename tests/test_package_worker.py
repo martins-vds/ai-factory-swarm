@@ -113,7 +113,17 @@ class InstallTest(unittest.TestCase):
         r = self.sh("start")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("preflight failed", r.stderr)
-        self.assertIn("worker:  stopped", self.sh("status").stdout)
+        status = self.sh("status").stdout
+        self.assertIn("worker:  stopped", status)
+        self.assertIn("sessions: 0 of 3", status)
+        r = self.sh("drain")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("(draining)", self.sh("status").stdout)
+        r = self.sh("stop")
+        self.assertIn("sessions keep running", r.stdout)
+        r = self.sh("stop", "--session", "HM-07")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no session matches 'HM-07'; held: none", r.stderr)
 
         # setup again keeps the venv when its Python already matches
         (self.tmp / "uv.log").write_text("")
