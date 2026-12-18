@@ -17,8 +17,11 @@
 #   afs-worker check                 preflight only; claims nothing
 #   afs-worker once                  one poll: claim what fits, run those sessions, wait, exit
 #   afs-worker run                   poll in the foreground until Ctrl-C
-#   afs-worker start | stop          the same loop in the background (stop also ends its running sessions)
-#   afs-worker status | logs         is it running; follow its log
+#   afs-worker start                 the controller loop in the background (log: ~/.afs-worker/worker.log)
+#   afs-worker stop [--sessions]     stop the loop; sessions keep running and a start within lease_minutes
+#                                    adopts them. --sessions also stops every session and hands its ticket off
+#   afs-worker drain                 claim nothing new; the loop exits once its sessions end
+#   afs-worker status | logs         the loop and the sessions it holds; follow its log
 #   afs-worker update [VERSION]      download a release (latest by default), verify its checksum, install it
 #   afs-worker version
 #
@@ -34,6 +37,7 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VENV="$AFS_HOME/venv"
 PIDFILE="$AFS_HOME/worker.pid"
 LOGFILE="$AFS_HOME/worker.log"
+STATE="$(dirname "$CONFIG")/sessions"
 FILES=(afs-worker afs_trace.py afs-worker.sh requirements.txt VERSION README.md)
 
 die() { echo "afs-worker: $*" >&2; exit 1; }
@@ -77,6 +81,11 @@ cmd_setup() {
   echo "config: $CONFIG; next: afs-worker check"
 }
 
+py() {
+  [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
+  "$VENV/bin/python" "$HERE/afs-worker" "$@" --config "$CONFIG"
+}
+
 worker() {
   [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
   local cmd="$1"; shift
@@ -87,20 +96,41 @@ cmd_start() {
   running && die "already running (pid $(cat "$PIDFILE"))"
   [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
   "$VENV/bin/python" "$HERE/afs-worker" check --config "$CONFIG" || die "preflight failed; not starting"
-  # setsid: the worker leads its own process group, so stop can end its sessions with it.
+  rm -f "$STATE/draining"
+  # Sessions run in process groups of their own, so they outlive this loop; a restart adopts them.
   setsid nohup "$VENV/bin/python" "$HERE/afs-worker" run --config "$CONFIG" >>"$LOGFILE" 2>&1 < /dev/null &
   echo $! > "$PIDFILE"
   echo "started (pid $!); log: $LOGFILE"
 }
 
 cmd_stop() {
-  running || { rm -f "$PIDFILE"; echo "not running"; return 0; }
-  local pid; pid="$(cat "$PIDFILE")"
-  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid"
-  for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  kill -0 "$pid" 2>/dev/null && kill -KILL -- "-$pid" 2>/dev/null || true
+  local sessions=""
+  [[ "${1:-}" == --sessions ]] && sessions=1
+  if running; then
+    local pid; pid="$(cat "$PIDFILE")"
+    kill -TERM "$pid"
+    for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+    echo "stopped the loop"
+  else
+    echo "the loop isn't running"
+  fi
   rm -f "$PIDFILE"
-  echo "stopped; the leases of any sessions it ended lapse on their own"
+  if [[ -n "$sessions" ]]; then
+    py abort
+    echo "stopped every session and handed its ticket off"
+  else
+    echo "sessions keep running; afs-worker start within lease_minutes adopts them (stop --sessions ends them)"
+  fi
+}
+
+cmd_drain() {
+  py drain
+  running || { echo "the loop isn't running"; return 0; }
+  local pid; pid="$(cat "$PIDFILE")"
+  while kill -0 "$pid" 2>/dev/null; do sleep 15; done
+  rm -f "$PIDFILE"
+  echo "drained and stopped"
 }
 
 cmd_status() {
@@ -108,6 +138,8 @@ cmd_status() {
   echo "config:  $CONFIG"
   echo "venv:    $VENV"
   if running; then echo "worker:  running (pid $(cat "$PIDFILE"))"; else echo "worker:  stopped"; fi
+  [[ -x "$VENV/bin/python" ]] && py status
+  return 0
 }
 
 cmd_update() {
@@ -136,11 +168,12 @@ case "${1:-help}" in
   configure) shift; worker configure "$@" ;;
   check|once|run) worker "$1" ;;
   start) cmd_start ;;
-  stop) cmd_stop ;;
+  stop) shift; cmd_stop "$@" ;;
+  drain) cmd_drain ;;
   status) cmd_status ;;
   logs) touch "$LOGFILE"; exec tail -n 100 -f "$LOGFILE" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

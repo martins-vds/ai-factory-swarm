@@ -102,7 +102,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `afs-mutation`: mutation testing on changed code
 - `afs-test-health`: how much the tests lean on mocks and internals, and how often production changes edit existing tests (report-only; test-trust plan)
 - `afs-refactor-ticket`: plans a periodic behaviour-preserving refactor of the slice that has gone longest without one (the module with the most private helpers); the monthly AFS refactor workflow proposes it as a PR, and the tests it had to change show on the dashboard (ADR-0072)
-- `afs-worker`: a local worker polls for `afs:worker:local` tickets, claims them with lease labels and runs each in Copilot CLI's local sandbox; ships as a release archive run in its own uv venv, never installed in targets (ADR-0080, docs/local-workers.md)
+- `afs-worker`: a local worker, a controller loop that reconciles `afs:worker:local` tickets (desired state, lease labels) with its session records and processes (actual state), running each session in Copilot CLI's local sandbox (ADR-0081); ships as a release archive run in its own uv venv, never installed in targets (ADR-0080, docs/local-workers.md)
   - `afs-worker.sh` installs, sets up (uv venv, pinned Python, every setting as an option or a prompt), runs, stops and updates it; `afs-worker.requirements.txt` ships with it
 - `package_worker.py`: builds the reproducible afs-worker release archive and its SHA-256; the afs-worker release workflow runs it on an `afs-worker-v*` tag
 - `afs-flaky`: turns flaky runs (failed, then passed on the same code: `afs-run`'s records and CI re-runs) into one `afs-flaky` issue per test, from the AFS flaky tests workflow (ADR-0070)

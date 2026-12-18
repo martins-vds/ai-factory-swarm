@@ -2,7 +2,10 @@
 import datetime as dt
 import importlib.machinery
 import importlib.util
+import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -29,10 +32,18 @@ class FakeTracker:
 
     def candidates(self, repo):
         return [{"number": n, "body": i["body"], "labels": [{"name": l} for l in i["labels"]]}
-                for n, i in sorted(self.issues.items()) if aw.LOCAL in i["labels"]]
+                for n, i in sorted(self.issues.items()) if aw.LOCAL in i["labels"] and i.get("state", "open") == "open"]
 
     def labels(self, repo, n):
         return list(self.issues[n]["labels"])
+
+    def issue(self, repo, n):
+        i = self.issues[n]
+        return {"number": n, "state": i.get("state", "open"), "body": i["body"],
+                "labels": [{"name": l} for l in i["labels"]]}
+
+    def clone_command(self, repo, path):
+        return ["true"]
 
     def add_labels(self, repo, n, names):
         self.calls.append(("add", n, tuple(names)))
@@ -86,9 +97,38 @@ def config(**over):
     return cfg
 
 
-def worker(tracker, clock, runner, worker_id="wsl-a", **over):
-    return aw.Worker(config(worker_id=worker_id, **over), tracker=tracker, runner=runner, clock=clock,
-                     log=lambda *_: None, sleep=lambda *_: None)
+class FakeProcs:
+    """A process table: launch gives (pid, start); end() makes a session exit, writing its result as run_session does."""
+
+    def __init__(self):
+        self.running, self.next, self.launched, self.stopped = {}, 100, [], []
+
+    def launch(self, argv, cwd, log):
+        pid, self.next = self.next, self.next + 1
+        self.running[pid] = f"t{pid}"
+        self.launched.append(argv)
+        return pid, self.running[pid]
+
+    def alive(self, pid, start):
+        return start is not None and self.running.get(pid) == start
+
+    def stop(self, pid, start, grace=10):
+        if self.alive(pid, start):
+            del self.running[pid]
+            self.stopped.append(pid)
+
+    def end(self, rec, outcome="ok"):
+        self.running.pop(rec["pid"], None)
+        if outcome is not None:
+            aw.write_json(pathlib.Path(rec["logs"]) / "result.json", {"outcome": outcome})
+
+
+def worker(tracker, clock, procs=None, worker_id="wsl-a", tmp=None, **over):
+    import tempfile
+    tmp = pathlib.Path(tmp or tempfile.mkdtemp())
+    return aw.Worker(config(worker_id=worker_id, work_root=str(tmp / "work"), state_dir=str(tmp / "sessions"), **over),
+                     tracker=tracker, procs=procs or FakeProcs(), clock=clock, log=lambda *_: None,
+                     sleep=lambda *_: None)
 
 
 class LeaseTest(unittest.TestCase):
@@ -119,8 +159,7 @@ class ClaimTest(unittest.TestCase):
         self.t.add_issue(7)
 
     def test_two_workers_racing_for_one_ticket_resolve_the_same_way(self):
-        a = worker(self.t, self.clock, runner=None, worker_id="wsl-a")
-        b = worker(self.t, self.clock, runner=None, worker_id="wsl-b")
+        a = worker(self.t, self.clock, worker_id="wsl-a")
         lease_b = aw.lease_label("wsl-b", T0 + dt.timedelta(minutes=30))
         self.t.add_labels("o/r", 7, [aw.CLAIMED, lease_b])          # b got there first
         self.clock.t = T0 + dt.timedelta(seconds=1)
@@ -131,19 +170,18 @@ class ClaimTest(unittest.TestCase):
     def test_a_lease_past_its_expiry_is_cleared_and_the_ticket_is_free_again(self):
         dead = aw.lease_label("wsl-dead", T0 - dt.timedelta(minutes=1))
         self.t.add_labels("o/r", 7, [aw.CLAIMED, dead])
-        w = worker(self.t, self.clock, runner=None)
-        left = w.reap("o/r", 7, self.t.labels("o/r", 7))
-        self.assertEqual(left, [aw.LOCAL])
+        w = worker(self.t, self.clock)
+        self.assertEqual(w.reap("o/r", 7, self.t.labels("o/r", 7)), [aw.LOCAL])
         self.assertIn(dead, self.t.deleted_labels, "a removed lease label is deleted from the repo")
 
     def test_a_live_lease_is_left_alone(self):
         live = aw.lease_label("wsl-b", T0 + dt.timedelta(minutes=10))
         self.t.add_labels("o/r", 7, [aw.CLAIMED, live])
-        w = worker(self.t, self.clock, runner=None)
+        w = worker(self.t, self.clock)
         self.assertEqual(sorted(w.reap("o/r", 7, self.t.labels("o/r", 7))), sorted([aw.LOCAL, aw.CLAIMED, live]))
 
     def test_renewal_adds_the_new_lease_before_removing_the_old(self):
-        w = worker(self.t, self.clock, runner=None)
+        w = worker(self.t, self.clock)
         old = w.claim("o/r", 7)
         self.clock.t = T0 + dt.timedelta(minutes=10)
         self.t.calls.clear()
@@ -152,86 +190,291 @@ class ClaimTest(unittest.TestCase):
         self.assertEqual([l for l in self.t.labels("o/r", 7) if aw.parse_lease(l)], [new])
 
 
-class DeliveryTest(unittest.TestCase):
+class ControllerTest(unittest.TestCase):
+    """ADR-0081: each pass converges the actual state (records, processes) to the desired state (labels)."""
+
     def setUp(self):
+        import tempfile
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.clock = Clock(T0)
         self.t = FakeTracker(self.clock)
+        self.procs = FakeProcs()
         self.t.add_issue(7)
+        self.w = self.new_worker()
 
-    def run_session(self, runner):
-        w = worker(self.t, self.clock, runner=runner)
-        lease = w.claim("o/r", 7)
-        issue = self.t.candidates("o/r")[0]
-        return w.session("o/r", issue, lease)
+    def new_worker(self, **over):
+        return worker(self.t, self.clock, procs=self.procs, tmp=self.tmp, **over)
 
-    def pushed_and_opened(self, *a):
+    def rec(self, n=7):
+        return self.w.records.get("o/r", n)
+
+    def leases(self, n=7):
+        return [l for l in self.t.labels("o/r", n) if aw.parse_lease(l)]
+
+    def push_and_open(self):
         self.t.branches.add("local/HM-07")
         self.t.open_pull("o/r", "local/HM-07", "main", "t", "b")
-        return "ok"
 
-    def test_a_session_that_pushes_and_opens_its_pr_is_delivered(self):
-        final, problems = self.run_session(self.pushed_and_opened)
-        self.assertEqual((final, problems), (aw.DELIVERED, []))
+    def test_a_pass_admits_up_to_capacity_and_skips_claimed_finished_or_undeclared_tickets(self):
+        for n in range(1, 6):
+            self.t.add_issue(n)
+        self.t.issues[2]["labels"].append(aw.DELIVERED)
+        self.t.issues[3]["labels"].append(aw.HANDOFF)
+        self.t.add_issue(9, body="no ticket header here")
+        w = self.new_worker(max_parallel=2)
+        self.assertEqual([n for _, n in w.tick()], [1, 4])
+        self.assertEqual(sorted(r["number"] for r in w.records.all()), [1, 4])
+        self.assertEqual(w.tick(), [], "at capacity, a later pass admits nothing")
+        argv = self.procs.launched[0]
+        self.assertEqual(argv[-2], "_session")
+        rec = w.records.get("o/r", 1)
+        self.assertEqual(argv[-1], str(w.records.path("o/r", 1)))
+        self.assertIn("--agent=afs-migrator", rec["command"])
+        self.assertEqual((rec["phase"], rec["branch"], rec["base"]), ("running", "local/HM-07", "main"))
+
+    def test_a_session_that_pushes_and_opens_its_pr_is_delivered_and_forgotten(self):
+        self.w.tick()
+        self.push_and_open()
+        self.procs.end(self.rec())
+        self.w.tick()
         labels = self.t.labels("o/r", 7)
         self.assertIn(aw.DELIVERED, labels)
         self.assertNotIn(aw.CLAIMED, labels)
-        self.assertFalse([l for l in labels if aw.parse_lease(l)])
+        self.assertEqual(self.leases(), [])
+        self.assertIsNone(self.rec())
 
     def test_a_pushed_branch_without_a_pr_gets_one_from_the_worker(self):
-        def pushed_only(*a):
-            self.t.branches.add("local/HM-07")
-            return "ok"
-        final, problems = self.run_session(pushed_only)
-        self.assertEqual(final, aw.DELIVERED)
+        self.w.tick()
+        self.t.branches.add("local/HM-07")
+        self.procs.end(self.rec())
+        self.w.tick()
+        self.assertIn(aw.DELIVERED, self.t.labels("o/r", 7))
         self.assertEqual(len(self.t.pulls["local/HM-07"]), 1)
 
-    def test_an_agent_that_touches_the_lease_labels_fails_into_handoff(self):
-        def meddler(*a):
-            self.pushed_and_opened()
-            for l in [l for l in self.t.labels("o/r", 7) if aw.parse_lease(l)]:
-                self.t.remove_label("o/r", 7, l)
-            return "ok"
-        final, problems = self.run_session(meddler)
-        self.assertEqual(final, aw.HANDOFF)
-        self.assertIn("lease label was removed", problems[0])
-
-    def test_a_session_ending_in_a_handoff_is_labelled_handoff(self):
-        def handed_off(*a):
-            self.pushed_and_opened()
-            self.t.files.add(("local/HM-07", ".migration/handoffs/HM-07.md"))
-            return "ok"
-        self.assertEqual(self.run_session(handed_off)[0], aw.HANDOFF)
-
-    def test_a_session_that_pushes_nothing_or_crashes_is_a_handoff_not_a_dead_worker(self):
-        self.assertEqual(self.run_session(lambda *a: "exit 2")[0], aw.HANDOFF)
+    def test_a_handoff_file_or_a_failed_exit_is_a_handoff(self):
+        self.w.tick()
+        self.push_and_open()
+        self.t.files.add(("local/HM-07", ".migration/handoffs/HM-07.md"))
+        self.procs.end(self.rec())
+        self.w.tick()
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
         self.t.add_issue(8)
-        self.t.issues.pop(7)
+        self.w.tick()
+        self.procs.end(self.rec(8), "exit 2")
+        self.w.tick()
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 8))
 
-        def crash(*a):
-            raise RuntimeError("clone failed")
-        w = worker(self.t, self.clock, runner=crash)
-        lease = w.claim("o/r", 8)
-        final, problems = w.session("o/r", self.t.candidates("o/r")[0], lease)
-        self.assertEqual(final, aw.HANDOFF)
+    def test_a_session_gone_without_a_result_is_lost_and_handed_off(self):
+        self.w.tick()
+        self.procs.end(self.rec(), outcome=None)          # killed, or the machine restarted
+        self.w.tick()
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+        self.assertIsNone(self.rec())
 
-    def test_a_timed_out_session_leaves_its_lease_to_lapse(self):
-        self.assertEqual(self.run_session(lambda *a: "timeout"), ("lapsed", []))
+    def test_the_lease_is_renewed_each_third_and_the_record_follows(self):
+        self.w.tick()
+        first = self.rec()["lease"]
+        self.clock.t = T0 + dt.timedelta(minutes=5)
+        self.w.tick()
+        self.assertEqual(self.rec()["lease"], first, "not due yet")
+        self.clock.t = T0 + dt.timedelta(minutes=11)
+        self.t.calls.clear()
+        self.w.tick()
+        self.assertNotEqual(self.rec()["lease"], first)
+        self.assertEqual(self.leases(), [self.rec()["lease"]])
+        self.assertEqual([c[0] for c in self.t.calls if c[0] in ("add", "remove")], ["add", "remove"])
+
+    def test_a_session_past_its_deadline_is_stopped_and_handed_off(self):
+        w = self.new_worker(session_minutes=20, lease_minutes=60)
+        w.tick()
+        pid = self.rec()["pid"]
+        self.clock.t = T0 + dt.timedelta(minutes=21)
+        w.tick()
+        self.assertIn(pid, self.procs.stopped)
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+        self.assertIsNone(self.rec())
+
+    def test_closing_the_issue_or_removing_the_local_label_cancels_the_session(self):
+        self.w.tick()
+        pid = self.rec()["pid"]
+        self.t.issues[7]["state"] = "closed"
+        self.w.tick()
+        self.assertIn(pid, self.procs.stopped)
+        self.assertIsNone(self.rec())
+        self.assertEqual(self.leases(), [])
+        self.assertNotIn(aw.HANDOFF, self.t.labels("o/r", 7), "a cancel isn't a handoff")
+        self.t.add_issue(8)
+        self.w.tick()
+        pid = self.rec(8)["pid"]
+        self.t.remove_label("o/r", 8, aw.LOCAL)
+        self.w.tick()
+        self.assertIn(pid, self.procs.stopped)
+        self.assertIsNone(self.rec(8))
+
+    def test_a_lease_removed_during_the_session_stops_it_and_hands_off(self):
+        self.w.tick()
+        pid = self.rec()["pid"]
+        self.t.remove_label("o/r", 7, self.rec()["lease"])
+        self.w.tick()
+        self.assertIn(pid, self.procs.stopped)
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+
+    def test_a_restarted_worker_adopts_running_sessions_without_relaunching(self):
+        self.w.tick()
+        launched = len(self.procs.launched)
+        restarted = self.new_worker()                     # same records, the session still running
+        self.clock.t = T0 + dt.timedelta(minutes=11)
+        restarted.tick()
+        self.assertEqual(len(self.procs.launched), launched)
+        self.assertNotEqual(restarted.records.get("o/r", 7)["lease"], aw.lease_label("wsl-a", T0 + dt.timedelta(
+            minutes=30)), "the adopted session's lease is renewed")
+        self.push_and_open()
+        self.procs.end(restarted.records.get("o/r", 7))
+        restarted.tick()
+        self.assertIn(aw.DELIVERED, self.t.labels("o/r", 7))
+
+    def test_a_worker_that_died_after_launching_but_before_recording_adopts_the_session(self):
+        self.w.tick()
+        rec = self.rec()
+        aw.write_json(pathlib.Path(rec["logs"]) / "started.json", {"pid": rec["pid"], "start": rec["start"]})
+        rec.update(phase="claimed")
+        rec.pop("pid")
+        self.w.records.save(rec)
+        launched = len(self.procs.launched)
+        self.assertEqual(self.w.reconcile(rec), "running")
+        self.assertEqual(len(self.procs.launched), launched)
+        self.assertEqual(self.rec()["phase"], "running")
+
+    def test_a_lease_of_ours_without_a_record_is_released_and_others_are_left_alone(self):
+        mine = aw.lease_label("wsl-a", T0 + dt.timedelta(minutes=20))
+        theirs = aw.lease_label("wsl-b", T0 + dt.timedelta(minutes=20))
+        self.t.add_issue(8)
+        self.t.add_labels("o/r", 7, [aw.CLAIMED, mine])
+        self.t.add_labels("o/r", 8, [aw.CLAIMED, theirs])
+        self.w.tick(admit=False)
+        self.assertEqual(self.leases(7), [])
+        self.assertNotIn(aw.CLAIMED, self.t.labels("o/r", 7))
+        self.assertEqual(self.leases(8), [theirs])
+
+    def test_draining_admits_nothing_and_run_stops_once_idle(self):
+        self.w.tick()
+        (self.w.records.root / "draining").touch()
+        self.t.add_issue(8)
+        self.assertEqual(self.w.tick(), [])
+        self.push_and_open()
+        self.procs.end(self.rec())
+        self.assertEqual(self.w.run(), 0)
+        self.assertFalse((self.w.records.root / "draining").exists())
+        self.assertIsNone(self.rec(8))
+
+    def test_once_admits_then_reconciles_until_its_sessions_end(self):
+        def sleep(_):
+            for r in w.records.all():
+                self.procs.end(r, "exit 1")
+        w = worker(self.t, self.clock, procs=self.procs, tmp=self.tmp)
+        w.sleep = sleep
+        self.assertEqual(w.once(), [("o/r", 7)])
+        self.assertEqual(w.records.all(), [])
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+
+    def test_abort_stops_every_session_and_hands_it_off(self):
+        self.w.tick()
+        pid = self.rec()["pid"]
+        self.w.abort()
+        self.assertIn(pid, self.procs.stopped)
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+        self.assertEqual(self.w.records.all(), [])
+
+    def test_one_record_failing_to_reconcile_never_stops_the_others(self):
+        self.t.add_issue(8)
+        self.w.tick()
+        broken = self.t.issue
+
+        def issue(repo, n):
+            if n == 7:
+                raise RuntimeError("API down")
+            return broken(repo, n)
+        self.t.issue = issue
+        self.procs.end(self.rec(8), "exit 1")
+        self.w.tick()
+        self.assertIsNotNone(self.rec(7), "kept for the next pass")
+        self.assertIsNone(self.rec(8))
 
 
-class PollTest(unittest.TestCase):
-    def test_a_poll_starts_at_most_max_parallel_and_skips_claimed_or_finished_tickets(self):
+@unittest.skipUnless(pathlib.Path("/proc/self/stat").exists() and shutil.which("git"), "needs Linux /proc and git")
+class RealProcessTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+
+    def test_stop_ends_the_whole_process_group_and_a_reused_pid_is_not_the_session(self):
+        procs = aw.Procs()
+        pid, start = procs.launch(["sh", "-c", "sleep 60 & sleep 60; wait"], cwd=str(self.tmp),
+                                  log=str(self.tmp / "log"))
+        self.assertTrue(procs.alive(pid, start))
+        self.assertFalse(procs.alive(pid, "not-its-start-time"))
+        procs.stop(pid, start, grace=2)
+        self.assertFalse(procs.alive(pid, start))
+        r = subprocess.run(["pgrep", "-g", str(pid)], capture_output=True)
+        self.assertNotEqual(r.returncode, 0, "nothing is left in the session's process group")
+
+    def origin(self, agents=("afs-migrator",)):
+        src = self.tmp / "src"
+        (src / ".github/agents").mkdir(parents=True)
+        for a in agents:
+            (src / f".github/agents/{a}.agent.md").write_text("x")
+        g = ["git", "-C", str(src), "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
+        subprocess.run(g + ["add", "."], check=True)
+        subprocess.run(g + ["commit", "-qm", "init"], check=True)
+        return src
+
+    def session_record(self, src, command, role="afs-migrator"):
+        ws, logs = self.tmp / "ws", self.tmp / "logs"
+        logs.mkdir()
+        rec = {"repo": "o/r", "number": 7, "ticket": "HM-07", "role": role, "base": "main", "branch": "local/HM-07",
+               "workspace": str(ws), "logs": str(logs), "clone": ["git", "clone", "-q", str(src), str(ws)],
+               "command": command}
+        path = self.tmp / "rec.json"
+        path.write_text(json.dumps(rec))
+        return path, ws, logs
+
+    def test_the_session_process_clones_branches_runs_the_agent_and_records_its_result(self):
+        path, ws, logs = self.session_record(self.origin(), ["sh", "-c", "git branch --show-current > ran.txt"])
+        self.assertEqual(aw.run_session(path), 0)
+        self.assertEqual((ws / "ran.txt").read_text().strip(), "local/HM-07")
+        self.assertEqual(aw.read_json(logs / "result.json"), {"outcome": "ok"})
+        self.assertIn("pid", aw.read_json(logs / "started.json"))
+
+    def test_a_role_the_target_lacks_never_runs_the_agent(self):
+        path, ws, logs = self.session_record(self.origin(), ["sh", "-c", "touch ran.txt"], role="afs-verifier")
+        aw.run_session(path)
+        self.assertFalse((ws / "ran.txt").exists())
+        self.assertIn("no .github/agents/afs-verifier.agent.md", aw.read_json(logs / "result.json")["outcome"])
+
+    def test_the_controller_runs_a_real_session_end_to_end(self):
+        src = self.origin()
         clock = Clock(T0)
         t = FakeTracker(clock)
-        for n in range(1, 6):
-            t.add_issue(n)
-        t.issues[2]["labels"].append(aw.DELIVERED)
-        t.issues[3]["labels"].append(aw.HANDOFF)
-        t.add_issue(9, body="no ticket header here")
-        done = []
-        w = worker(t, clock, runner=lambda repo, issue, *a: done.append(issue["number"]) or "exit 1", max_parallel=2)
-        started = w.poll_once(wait=True)
-        self.assertEqual([n for _, n in started], [1, 4])
-        self.assertEqual(sorted(done), [1, 4])
+        t.add_issue(7)
+        t.clone_command = lambda repo, ws: ["git", "clone", "-q", str(src), str(ws)]
+        w = worker(t, clock, procs=aw.Procs(), tmp=self.tmp,
+                   agent_command=["sh", "-c", "echo {agent} > agent.txt"])
+        w.self_cmd = [sys.executable, str(ROOT / "tools/afs-worker")]
+        w.tick()
+        rec = w.records.get("o/r", 7)
+        import time as _time
+        for _ in range(100):
+            if not w.procs.alive(rec["pid"], rec["start"]):
+                break
+            _time.sleep(0.1)
+        self.assertEqual(aw.read_json(pathlib.Path(rec["logs"]) / "result.json"), {"outcome": "ok"})
+        self.assertEqual((pathlib.Path(rec["workspace"]) / "agent.txt").read_text().strip(), "afs-migrator")
+        t.branches.add("local/HM-07")
+        t.open_pull("o/r", "local/HM-07", "main", "t", "b")
+        w.tick()
+        self.assertIn(aw.DELIVERED, t.labels("o/r", 7))
+        self.assertEqual(w.records.all(), [])
 
 
 class PreflightTest(unittest.TestCase):

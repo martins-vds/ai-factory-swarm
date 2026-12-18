@@ -107,14 +107,17 @@ version differs.
 | Command | What it does |
 |---|---|
 | `afs-worker check` | Preflight: config, sandbox prerequisites, CLIs, no shadowing `afs-*` agents. Claims nothing. |
-| `afs-worker once` | One poll: claim what fits, run those sessions, wait for them, exit. Use it for drills. |
-| `afs-worker run` | Poll every `interval` seconds in the foreground until Ctrl-C. |
-| `afs-worker start` / `stop` | The same loop in the background (log: `~/.afs-worker/worker.log`). `start` refuses if `check` fails. `stop` also ends its running sessions; their leases lapse and the tickets free up after `lease_minutes`. |
-| `afs-worker status` / `logs` | Whether it's running, which version, which config; follow the log. |
+| `afs-worker once` | Admit what fits once, then reconcile until those sessions end. Use it for drills. |
+| `afs-worker run` | The controller loop in the foreground, until Ctrl-C. |
+| `afs-worker start` | The controller loop in the background (log: `~/.afs-worker/worker.log`). It refuses if `check` fails. |
+| `afs-worker stop` | Stops the loop only. Sessions keep running, and a `start` within `lease_minutes` adopts them, so an `update` loses no work. |
+| `afs-worker stop --sessions` | Also stops every session now and hands its ticket off. |
+| `afs-worker drain` | Claims nothing new; the loop exits once its sessions end (before a reboot, say). |
+| `afs-worker status` / `logs` | The loop, the sessions it holds (ticket, pid, lease, deadline, log); follow the log. |
 | `afs-worker update [X.Y.Z]` | Download a release (latest by default), verify its checksum, install it, and restart if it was running. |
 
 Each session writes its own log to `~/afs-work/logs/<ticket>-<time>/`. That folder holds `session.log` (the
-agent's output) and Copilot's own logs (`--log-dir`).
+agent's output), Copilot's own logs (`--log-dir`), and `started.json` and `result.json`, which the controller reads.
 
 ## The agent command
 
@@ -134,17 +137,29 @@ copilot --sandbox --agent=<role> --allow-all-tools --no-ask-user --log-dir=<sess
 
 `agent_command` in the config can override it. Keep `{agent}`, `{log_dir}` and `{prompt}`.
 
-## What it does with a ticket
+## How it works: a controller loop (ADR-0081)
 
-1. **Lists** open issues labelled `afs:worker:local` without `afs:claimed`, `afs:delivered` or `afs:handoff`, and
-   clears any lease past its expiry.
-2. **Claims** with `afs:claimed` plus `afs:lease:<worker-id>:<expiry>`. If another worker's lease was labelled
-   first, it backs off.
-3. **Clones** the target into a fresh folder, checks out the ticket's base branch, and creates `local/<ticket>`.
-4. **Runs** the agent in the sandbox, headless, and renews the lease every third of `lease_minutes`.
-5. **Checks and relabels.** It checks that the lease labels weren't touched and that exactly one PR came from the
-   branch. It opens the PR itself if the agent pushed but opened none, then labels the issue `afs:delivered`, or
-   `afs:handoff` if anything is off or the session handed off.
+GitHub's labels are the **desired state**. The session records in `~/.afs-worker/sessions/` and their processes are
+the **actual state**. Every `interval` seconds, one pass compares the two and acts on each difference. A pass
+that fails partway is finished by the next one, and so is a worker that crashed.
+
+1. **For each session it holds:**
+   - **Issue closed, or `afs:worker:local` removed:** stop the session and release the claim. Removing the label
+     is the way to cancel.
+   - **Its lease label gone:** stop the session; `afs:handoff`.
+   - **Running:** renew the lease each third of `lease_minutes`. Past `session_minutes`, stop the session's whole
+     process tree; `afs:handoff`.
+   - **Ended:** check that the lease labels weren't touched and that exactly one PR came from `local/<ticket>`. If
+     the agent pushed but opened no PR, open it. Then label `afs:delivered`, or `afs:handoff` if anything is
+     off, the session handed off, or it ended without a result (killed, or the machine restarted).
+2. **Releases** any lease of its own that has no session record.
+3. **Admits** new tickets up to capacity. A ticket qualifies if it's labelled `afs:worker:local` without
+   `afs:claimed`, `afs:delivered` or `afs:handoff`. Expired leases are cleared first. It claims with `afs:claimed`
+   plus `afs:lease:<worker-id>:<expiry>`, and backs off if another worker's lease was labelled first.
+
+Each session is its own process group. It clones the target into a fresh folder, checks out the ticket's base,
+creates `local/<ticket>` and runs the agent in the sandbox. It isn't a child that dies with the worker. A restarted
+worker finds it by its record (pid and start time) and keeps supervising it.
 
 ## Releasing (maintainers)
 

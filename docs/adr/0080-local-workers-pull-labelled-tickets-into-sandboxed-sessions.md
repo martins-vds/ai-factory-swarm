@@ -1,6 +1,6 @@
 # ADR-0080: Local workers pull labelled tickets into sandboxed sessions
 
-- Status: Proposed (merging the harness PR that adds it accepts it)
+- Status: Accepted; the session lifecycle (decisions 5 and 6) is amended by ADR-0081
 - Date: 2026-12-18
 - Source: operator design review, 2026-12-18 (local agents on WSL); ADR-0008, ADR-0021, ADR-0034
 
@@ -98,7 +98,7 @@ Constraints from the operator:
      ended in a handoff.
 
    Re-dispatching is the operator's or orchestrator's call (ADR-0008): they remove the label. A session that
-   exceeds its time limit is stopped, and its lease lapses. CI on the PR stays the authority, exactly as for cloud
+   exceeds its time limit is stopped, and its lease lapses (amended by ADR-0081: it is handed off). CI on the PR stays the authority, exactly as for cloud
    work.
 7. **Provenance.** The PR body names the worker id, and the run journal records `worker: local:<worker-id>`.
    Evidence then shows where each ticket ran.
