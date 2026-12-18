@@ -5,7 +5,7 @@ Usage (on the worker's own machine, e.g. WSL):
   afs-worker check  [--config PATH]        # preflight only: sandbox prerequisites, agent CLI, gh auth
   afs-worker once   [--config PATH]        # admit what fits once, then reconcile until those sessions end
   afs-worker run    [--config PATH]        # the controller loop, until stopped (or drained)
-  afs-worker status | drain | abort        # sessions held; stop claiming and exit when idle; stop all now
+  afs-worker status | drain | abort [SESSION]  # sessions held; stop claiming, exit when idle; stop one or all now
 
 The worker is a controller loop (ADR-0081): GitHub's labels are the desired state, the session records under
 <config dir>/sessions and their process groups the actual state, and each pass reconciles the two.
@@ -34,6 +34,8 @@ add-before-remove, deletes lease labels it removes, and may clear any lease past
 opens its PR through the sandbox's credential proxy; the worker owns the labels and checks the session's result.
 """
 import argparse
+import contextlib
+import fcntl
 import datetime as dt
 import json
 import os
@@ -339,6 +341,28 @@ class Records:
     def drop(self, rec):
         self.path(rec["repo"], rec["number"]).unlink(missing_ok=True)
 
+    @contextlib.contextmanager
+    def locked(self, rec):
+        """Hold one record while acting on it, so the loop and an operator command never act on it at once. Yields
+        the record as it is now, or None if it was dropped meanwhile."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with open(self.path(rec["repo"], rec["number"]).with_suffix(".lock"), "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield self.get(rec["repo"], rec["number"])
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+    def find(self, which):
+        """The records `which` names: a ticket (HM-07), owner/repo#7, #7 or 7. Raises ValueError unless exactly one."""
+        w = str(which).strip()
+        hits = [r for r in self.all() if w in (r.get("ticket"), f"{r['repo']}#{r['number']}", f"#{r['number']}",
+                                               str(r["number"]))]
+        if len(hits) != 1:
+            held = ", ".join(f"{r.get('ticket')} ({r['repo']}#{r['number']})" for r in self.all()) or "none"
+            raise ValueError(f"{'no' if not hits else 'more than one'} session matches {w!r}; held: {held}")
+        return hits[0]
+
 
 def write_json(path, data):
     path = pathlib.Path(path)
@@ -593,11 +617,13 @@ class Worker:
 
     def tick(self, admit=True):
         """One reconcile pass. Returns the tickets admitted on this pass."""
-        for rec in self.records.all():
+        for listed in self.records.all():
             try:
-                self.reconcile(rec)
+                with self.records.locked(listed) as rec:
+                    if rec:                               # an operator command may have ended it meanwhile
+                        self.reconcile(rec)
             except Exception as e:  # noqa: BLE001 (the next pass retries; one record never stops the others)
-                self.log(f"{rec.get('repo')}#{rec.get('number')}: reconcile failed, retrying next pass: {e}")
+                self.log(f"{listed.get('repo')}#{listed.get('number')}: reconcile failed, retrying next pass: {e}")
         started = []
         for repo in self.cfg["targets"]:
             try:
@@ -626,13 +652,20 @@ class Worker:
                 return 0
             self.sleep(self.cfg["interval"])
 
-    def abort(self):
-        """Stop every session now and hand its ticket off."""
-        for rec in self.records.all():
-            if rec.get("phase") == "running":
-                self.procs.stop(rec.get("pid"), rec.get("start"))
-            self.release(rec["repo"], rec["number"], rec["lease"], HANDOFF, ["stopped by the operator (abort)"])
-            self.records.drop(rec)
+    def abort(self, which=None):
+        """Stop sessions now and hand their tickets off: the one `which` names, or every session."""
+        targets = [self.records.find(which)] if which else self.records.all()
+        stopped = []
+        for listed in targets:
+            with self.records.locked(listed) as rec:
+                if not rec:
+                    continue
+                if rec.get("phase") == "running":
+                    self.procs.stop(rec.get("pid"), rec.get("start"))
+                self.release(rec["repo"], rec["number"], rec["lease"], HANDOFF, ["stopped by the operator"])
+                self.records.drop(rec)
+                stopped.append(rec)
+        return stopped
 
 
 def load_config(path):
@@ -822,7 +855,13 @@ def main(argv=None):
         print("draining: no new claims; the running worker stops once its sessions end")
         return 0
     if a.cmd == "abort":
-        Worker(cfg).abort()
+        try:
+            stopped = Worker(cfg).abort(a.record)
+        except ValueError as e:
+            print(f"afs-worker: {e}", file=sys.stderr)
+            return 1
+        for r in stopped:
+            print(f"stopped {r['ticket']} ({r['repo']}#{r['number']}); handed off")
         return 0
     problems = preflight(cfg)
     for p in problems:

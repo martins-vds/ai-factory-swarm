@@ -111,6 +111,7 @@ version differs.
 | `afs-worker run` | The controller loop in the foreground, until Ctrl-C. |
 | `afs-worker start` | The controller loop in the background (log: `~/.afs-worker/worker.log`). It refuses if `check` fails. |
 | `afs-worker stop` | Stops the loop only. Sessions keep running, and a `start` within `lease_minutes` adopts them, so an `update` loses no work. |
+| `afs-worker stop --session HM-07` | Stops one session (by ticket, `owner/repo#7` or `#7`) and hands its ticket off. The loop and the other sessions carry on. |
 | `afs-worker stop --sessions` | Also stops every session now and hands its ticket off. |
 | `afs-worker drain` | Claims nothing new; the loop exits once its sessions end (before a reboot, say). |
 | `afs-worker status` / `logs` | The loop, the sessions it holds (ticket, pid, lease, deadline, log); follow the log. |
@@ -123,8 +124,19 @@ agent's output), Copilot's own logs (`--log-dir`), and `started.json` and `resul
 
 `--session-minutes unlimited` (or `session_minutes: unlimited` in the config) removes the time limit. A session
 then runs until it ends by itself, and its lease is renewed all that time. A session stuck without exiting then
-holds its ticket until you end it. You can remove the `afs:worker:local` label (a cancel), or run
-`afs-worker stop --sessions` (a handoff). `afs-worker status` shows each session's start, and `deadline none`.
+holds its ticket until you end it (see "Stopping one session"). `afs-worker status` shows each session's start, and `deadline none`.
+
+## Stopping one session
+
+Two ways, and neither touches the other sessions:
+- **From the machine:** `afs-worker stop --session HM-07`. It accepts the ticket, `owner/repo#7` or `#7`, as
+  `afs-worker status` lists them. It stops that session's whole process tree right away and labels the ticket
+  `afs:handoff`: the work needs a human's look.
+- **From anywhere:** remove the `afs:worker:local` label from the issue, or close it. The next pass (within
+  `interval` seconds) stops the session and releases the claim, with no handoff. That's a cancel.
+
+The command and the loop lock each session record while acting on it, so they never act on the same session at
+once.
 
 ## The agent command
 

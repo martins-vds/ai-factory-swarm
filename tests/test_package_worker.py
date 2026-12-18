@@ -121,6 +121,9 @@ class InstallTest(unittest.TestCase):
         self.assertIn("(draining)", self.sh("status").stdout)
         r = self.sh("stop")
         self.assertIn("sessions keep running", r.stdout)
+        r = self.sh("stop", "--session", "HM-07")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no session matches 'HM-07'; held: none", r.stderr)
 
         # setup again keeps the venv when its Python already matches
         (self.tmp / "uv.log").write_text("")

@@ -20,6 +20,8 @@
 #   afs-worker start                 the controller loop in the background (log: ~/.afs-worker/worker.log)
 #   afs-worker stop [--sessions]     stop the loop; sessions keep running and a start within lease_minutes
 #                                    adopts them. --sessions also stops every session and hands its ticket off
+#   afs-worker stop --session S      stop one session (ticket HM-07, owner/repo#7 or #7) and hand it off;
+#                                    the loop and the other sessions carry on
 #   afs-worker drain                 claim nothing new; the loop exits once its sessions end
 #   afs-worker status | logs         the loop and the sessions it holds; follow its log
 #   afs-worker update [VERSION]      download a release (latest by default), verify its checksum, install it
@@ -105,6 +107,13 @@ cmd_start() {
 
 cmd_stop() {
   local sessions=""
+  if [[ "${1:-}" == --session ]]; then
+    [[ -n "${2:-}" ]] || die "--session needs a ticket, owner/repo#N or #N (see: afs-worker status)"
+    py abort "$2"
+    return
+  fi
+  [[ "${1:-}" == --session=* ]] && { py abort "${1#*=}"; return; }
+  [[ -z "${1:-}" || "$1" == --sessions ]] || die "unknown option '$1'; see: afs-worker help"
   [[ "${1:-}" == --sessions ]] && sessions=1
   if running; then
     local pid; pid="$(cat "$PIDFILE")"
@@ -174,6 +183,6 @@ case "${1:-help}" in
   logs) touch "$LOGFILE"; exec tail -n 100 -f "$LOGFILE" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

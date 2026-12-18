@@ -58,7 +58,12 @@ the result and relabel the issue. The question is how the worker supervises robu
 7. **Operator controls:**
    - **`stop`:** stops only the loop. Sessions keep running, and a `start` within `lease_minutes` adopts them, so
      an upgrade loses no work.
+   - **`stop --session <ticket|owner/repo#n|#n>` (`abort <session>`):** stops one session's process tree and hands
+     its ticket off; the loop and the other sessions carry on. Removing the issue's `afs:worker:local` label is the
+     remote equivalent, as a cancel.
    - **`stop --sessions` (`abort`):** stops every session and hands its ticket off.
+   - **Locking:** the loop and these commands hold a per-record lock while acting, and re-read the record under
+     it, so they never act on one session at once.
    - **`drain`:** claims nothing new, and the loop exits once its sessions end.
    - **`status`:** lists the sessions held.
 

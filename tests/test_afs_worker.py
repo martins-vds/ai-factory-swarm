@@ -400,6 +400,37 @@ class ControllerTest(unittest.TestCase):
         self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
         self.assertEqual(self.w.records.all(), [])
 
+    def test_stopping_one_session_hands_it_off_and_leaves_the_others_running(self):
+        self.t.add_issue(8, body=BODY.replace("HM-07", "HM-08"))
+        self.t.add_issue(9, body=BODY.replace("HM-07", "HM-09"))
+        self.w.tick()
+        pids = {n: self.rec(n)["pid"] for n in (7, 8, 9)}
+        self.assertEqual([r["ticket"] for r in self.w.abort("HM-08")], ["HM-08"])
+        self.assertEqual(self.procs.stopped, [pids[8]])
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 8))
+        self.assertEqual(self.leases(8), [])
+        self.assertIsNone(self.rec(8))
+        for n in (7, 9):
+            self.assertEqual(self.rec(n)["phase"], "running")
+            self.assertNotIn(aw.HANDOFF, self.t.labels("o/r", n))
+        self.w.tick()
+        self.assertEqual(self.procs.stopped, [pids[8]], "the loop carries on with the others")
+        # other ways to name a session, and names that don't pick exactly one
+        self.assertEqual([r["number"] for r in self.w.abort("o/r#9")], [9])
+        self.assertEqual([r["number"] for r in self.w.abort("#7")], [7])
+        with self.assertRaises(ValueError) as e:
+            self.w.abort("HM-99")
+        self.assertIn("no session matches", str(e.exception))
+
+    def test_a_record_an_operator_ended_mid_pass_is_skipped(self):
+        self.w.tick()
+        listed = self.rec()
+        self.w.abort("HM-07")
+        with self.w.records.locked(listed) as now_:
+            self.assertIsNone(now_)
+        self.w.tick()                                     # nothing to reconcile, nothing relaunched
+        self.assertEqual(len(self.procs.launched), 1)
+
     def test_one_record_failing_to_reconcile_never_stops_the_others(self):
         self.t.add_issue(8)
         self.w.tick()
