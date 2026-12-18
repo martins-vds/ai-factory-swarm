@@ -1,0 +1,11 @@
+# AFS local worker config (ADR-0080). Set worker_id and targets, then run: afs-worker check
+worker_id: ""                     # [a-z0-9-], at most 20 characters; it appears in lease labels
+targets: []                       # e.g. [martins-vds/ai-factory-synthetic-target]
+work_root: ~/afs-work             # each session gets a fresh clone here; session logs go to <work_root>/logs
+interval: 60                      # seconds between polls
+max_parallel: 3                   # also capped by each target's concurrency.max_parallel_workers
+lease_minutes: 30
+session_minutes: 120
+sandbox: copilot                  # copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)
+# Leave agent_command unset to use the documented default:
+#   copilot --sandbox --agent={agent} --allow-all-tools --no-ask-user --log-dir={log_dir} -p {prompt}

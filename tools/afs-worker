@@ -15,7 +15,13 @@ Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
   lease_minutes: 30
   session_minutes: 120
   sandbox: copilot                # copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)
-  agent_command: [copilot, --sandbox, --agent, "{agent}", --allow-all-tools, -p, "{prompt}"]
+  agent_command: [copilot, --sandbox, "--agent={agent}", --allow-all-tools, --no-ask-user, "--log-dir={log_dir}",
+                  -p, "{prompt}"]
+
+The default agent command uses only options in GitHub's Copilot CLI command reference: `--sandbox` (the OS-level
+sandbox for this session only), `--agent=AGENT` (a custom agent), `--allow-all-tools` (required for non-interactive
+mode), `--no-ask-user` (no pausing for input), `--log-dir` and `-p`. `{agent}` is the ticket's declared role, which
+must exist as `.github/agents/<role>.agent.md` in the clone; `{log_dir}` is the session's own log folder.
 
 A ticket is an open issue labelled `afs:worker:local` without `afs:claimed`, `afs:delivered` or `afs:handoff`.
 The claim and the lease are labels: `afs:claimed` and `afs:lease:<worker-id>:<YYYYMMDDTHHMMZ>`. Among the lease
@@ -48,7 +54,8 @@ BASE = re.compile(r"\*\*Base branch:\*\*\s*`([^`\s]+)`")
 STAMP = "%Y%m%dT%H%MZ"
 DEFAULTS = {"work_root": "~/afs-work", "interval": 60, "max_parallel": 3, "lease_minutes": 30,
             "session_minutes": 120, "sandbox": "copilot",
-            "agent_command": ["copilot", "--sandbox", "--agent", "{agent}", "--allow-all-tools", "-p", "{prompt}"]}
+            "agent_command": ["copilot", "--sandbox", "--agent={agent}", "--allow-all-tools", "--no-ask-user",
+                              "--log-dir={log_dir}", "-p", "{prompt}"]}
 
 
 def now():
@@ -185,9 +192,20 @@ def version_of(cmd):
     return tuple(int(x or 0) for x in m.groups()) if m else None
 
 
-def preflight(cfg, which=shutil.which, version=version_of):
+def copilot_agents_dir():
+    return pathlib.Path(os.path.expanduser(os.environ.get("COPILOT_HOME") or "~/.copilot")) / "agents"
+
+
+def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None):
     """Problems that stop this machine from claiming work. A machine that can't sandbox never claims."""
     problems = []
+    agents_dir = agents_dir or copilot_agents_dir()
+    # Copilot CLI uses a user-level custom agent over a repository's when both have the same id, so a personal
+    # afs-* agent would silently replace the target's role.
+    shadows = sorted(f.name for f in agents_dir.glob("afs-*.md")) if agents_dir.is_dir() else []
+    if shadows:
+        problems.append(f"{agents_dir} has {', '.join(shadows)}: a user-level agent replaces the target's agent "
+                        "of the same id; move it out")
     if not WORKER_ID.match(str(cfg.get("worker_id") or "")):
         problems.append("worker_id must be 1-20 characters of [a-z0-9-]")
     if not cfg.get("targets"):
@@ -211,6 +229,15 @@ def preflight(cfg, which=shutil.which, version=version_of):
     if not which("git"):
         problems.append("git isn't on the PATH")
     return problems
+
+
+def agent_problem(ws, role):
+    """The role the session runs as must be one of the target's own custom agents."""
+    if not role:
+        return "the ticket declares no role (**Role:** `afs-...`), so there is no agent to run"
+    if not (pathlib.Path(ws) / ".github" / "agents" / f"{role}.agent.md").is_file():
+        return f"the target has no .github/agents/{role}.agent.md, so there is no {role} agent to run"
+    return None
 
 
 # ---- the worker ----------------------------------------------------------------------------------------------
@@ -330,14 +357,24 @@ class Worker:
         subprocess.run(["gh", "repo", "clone", repo, str(ws), "--", "--quiet"], check=True)
         subprocess.run(["git", "-C", str(ws), "checkout", "-q", base], check=True)
         subprocess.run(["git", "-C", str(ws), "checkout", "-q", "-b", branch], check=True)
+        problem = agent_problem(ws, role)
+        if problem:
+            self.log(f"{repo}#{issue['number']}: {problem}")
+            return problem
+        logs = root / "logs" / ws.name
+        logs.mkdir(parents=True, exist_ok=True)
         prompt = (f"{issue.get('body') or ''}\n\nWork on branch `{branch}` (base `{base}`). When done, push "
                   f"`{branch}` and open a PR against `{base}` that names issue #{issue['number']}. Never change "
                   "issue labels.")
-        cmd = [part.replace("{agent}", role or "").replace("{prompt}", prompt) for part in self.cfg["agent_command"]]
+        cmd = [part.replace("{agent}", role).replace("{log_dir}", str(logs)).replace("{prompt}", prompt)
+               for part in self.cfg["agent_command"]]
         if self.cfg["sandbox"] == "sbx":
             cmd = ["sbx", "run", "--workspace", str(ws), "--"] + cmd
+        self.log(f"{repo}#{issue['number']}: session for {ticket} as {role}; log {logs / 'session.log'}")
         try:
-            r = subprocess.run(cmd, cwd=ws, timeout=self.cfg["session_minutes"] * 60)
+            with open(logs / "session.log", "w", encoding="utf-8") as out:
+                r = subprocess.run(cmd, cwd=ws, timeout=self.cfg["session_minutes"] * 60,
+                                   stdout=out, stderr=subprocess.STDOUT)
         except subprocess.TimeoutExpired:
             return "timeout"
         return "ok" if r.returncode == 0 else f"exit {r.returncode}"

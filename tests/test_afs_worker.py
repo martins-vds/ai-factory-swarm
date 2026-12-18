@@ -235,11 +235,45 @@ class PollTest(unittest.TestCase):
 
 
 class PreflightTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.none = self.tmp / "no-agents"
+
+    def test_a_personal_afs_agent_that_would_replace_the_targets_agent_stops_the_machine(self):
+        # Copilot CLI uses a user-level agent over the repository's when the ids match.
+        which = lambda c: c
+        agents = self.tmp / "agents"
+        agents.mkdir()
+        (agents / "my-helper.agent.md").write_text("x")
+        self.assertEqual(aw.preflight(config(), which=which, version=lambda c: (0, 11, 1), agents_dir=agents), [])
+        (agents / "afs-migrator.agent.md").write_text("x")
+        problems = aw.preflight(config(), which=which, version=lambda c: (0, 11, 1), agents_dir=agents)
+        self.assertTrue(any("afs-migrator.agent.md" in p for p in problems))
+
+    def test_the_session_runs_only_as_one_of_the_targets_own_agents(self):
+        ws = self.tmp / "clone"
+        (ws / ".github/agents").mkdir(parents=True)
+        (ws / ".github/agents/afs-migrator.agent.md").write_text("x")
+        self.assertIsNone(aw.agent_problem(ws, "afs-migrator"))
+        self.assertIn("no .github/agents/afs-verifier.agent.md", aw.agent_problem(ws, "afs-verifier"))
+        self.assertIn("declares no role", aw.agent_problem(ws, None))
+
+    def test_the_default_command_uses_only_documented_copilot_options(self):
+        # GitHub's Copilot CLI command reference: --sandbox, --agent=AGENT, --allow-all-tools, --no-ask-user,
+        # --log-dir=DIRECTORY, -p PROMPT. An undocumented option here would be an assumption.
+        documented = {"--sandbox", "--agent", "--allow-all-tools", "--no-ask-user", "--log-dir", "-p"}
+        cmd = aw.DEFAULTS["agent_command"]
+        self.assertEqual(cmd[0], "copilot")
+        options = {part.split("=")[0] for part in cmd[1:] if part.startswith("-")}
+        self.assertEqual(options, documented)
+        self.assertEqual(cmd[-2:], ["-p", "{prompt}"])
+
     def test_a_machine_that_cannot_sandbox_never_claims(self):
         cfg = config()
         present = {"bwrap", "slirp4netns", "copilot", "gh", "git"}
         which = lambda c: c if c in present else None
-        self.assertEqual(aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1)), [])
+        self.assertEqual(aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), agents_dir=self.none), [])
         self.assertTrue(any("bubblewrap" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 4, 0))))
         present.discard("slirp4netns")
         self.assertTrue(any("slirp4netns" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1))))

@@ -59,12 +59,18 @@ Constraints from the operator:
      - **`copilot` (default):** Copilot CLI's own local sandbox, run through Microsoft's MXC. On Linux and WSL it
        uses bubblewrap 0.5 or later, plus slirp4netns, `unshare`/`nsenter` 2.35+, iptables and `/dev/net/tun`
        for outbound traffic.
-       - **Invocation:** each session runs headless with the workspace as its working directory:
-         `copilot --sandbox -p "<issue body>"` (with the role's custom agent).
-       - **Fail closed:** the worker also sets `sandbox.enabled` and **`sandbox.failIfUnavailable`** in the
-         worker's own Copilot settings. A host that can't enforce the sandbox then refuses to run the session,
-         never running it unsandboxed. Before claiming anything, the worker checks once that `bwrap` (0.5+) and
-         `slirp4netns` are present and refuses to start without them.
+       - **Invocation:** each session runs headless with the workspace as its working directory, using only
+         options in GitHub's Copilot CLI command reference: `copilot --sandbox --agent=<role> --allow-all-tools
+         --no-ask-user --log-dir=<session logs> -p "<issue body>"`. `--sandbox` turns the sandbox on for that
+         session whatever the saved setting; `--allow-all-tools` is required for non-interactive runs and is
+         acceptable only because the sandbox bounds it; `--no-ask-user` stops the agent pausing for input nobody
+         will give. `<role>` must be one of the target's `.github/agents/<role>.agent.md`, or the session hands
+         off without running. Copilot CLI prefers a user-level agent (`~/.copilot/agents`) over a repository's
+         with the same id, so the worker refuses to start while any `afs-*` agent is there.
+       - **Fail closed:** before claiming anything, the worker checks that `bwrap` (0.5+) and `slirp4netns` are
+         present and refuses to start without them. (Correction: an earlier draft had the worker set
+         `sandbox.failIfUnavailable`. GitHub documents that key only as an enterprise-managed setting, so the
+         worker doesn't rely on it; the preflight is the check.)
        - **Scope:** the sandbox's defaults already fit: writable working directory, temp folders, caches and git
          metadata; the rest of the repo above it read-only; **no home directory**; outbound internet on, local
          network off.
@@ -73,7 +79,8 @@ Constraints from the operator:
          `gh` gets a placeholder `GH_TOKEN`, and the real token goes only to `github.com`, `api.github.com` and
          `uploads.github.com`. The agent can push and open its PR but never sees the token. Outbound connections
          stay allowed; any allow-list must include `github.com` and `api.github.com`.
-       - **No bypass:** the worker's settings turn off "Allow sandbox bypass". With nobody to approve, a blocked
+       - **No bypass:** the operator turns off "Allow sandbox bypass" once in `/sandbox config` (bypass requests
+         are on by default, and an approved bypass skips credential masking). With nobody to approve, a blocked
          command must fail, not wait to run outside the sandbox.
      - **`sbx`:** a Docker Sandboxes microVM with only the workspace mounted, and the model credential in the
        `sbx` secret store. It's for hosts where the stronger wall is wanted and `sbx` can be installed.
@@ -98,6 +105,12 @@ Constraints from the operator:
 8. **One tracker interface.** The worker talks to a target only through git (clone, push) and a small tracker
    adapter: list labelled issues, add or remove labels, read the timeline, open a PR. GitHub is the first
    adapter; another tracker needs only those calls.
+
+**Distribution.** The worker ships as a release archive, not as a harness checkout: a tag `afs-worker-vX.Y.Z`
+publishes `afs-worker-X.Y.Z.tar.gz` and its SHA-256 (`tools/package_worker.py`, reproducible). A worker machine
+installs it with the bundled `afs-worker.sh`, which runs the worker in its own uv virtual environment with a
+pinned Python (3.12, as CI), so the machine's own Python doesn't matter. `afs-worker update` downloads a
+release, verifies its checksum and switches to it. Setup and running: `docs/local-workers.md`.
 
 ## Consequences
 - A ticket runs locally or in the cloud by a label. The return, gates, hooks and CI are the same either way.
