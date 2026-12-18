@@ -294,6 +294,21 @@ class ControllerTest(unittest.TestCase):
         self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
         self.assertIsNone(self.rec())
 
+    def test_an_unlimited_session_has_no_deadline_and_keeps_its_lease(self):
+        w = self.new_worker(session_minutes="unlimited")
+        w.tick()
+        self.assertIsNone(self.rec()["deadline"])
+        for hours in (3, 10, 48):
+            self.clock.t = T0 + dt.timedelta(hours=hours)
+            w.tick()
+            self.assertEqual(self.rec()["phase"], "running")
+            self.assertEqual(self.leases(), [self.rec()["lease"]], "the lease is renewed for as long as it runs")
+        self.assertEqual(self.procs.stopped, [])
+        self.push_and_open()
+        self.procs.end(self.rec())
+        w.tick()
+        self.assertIn(aw.DELIVERED, self.t.labels("o/r", 7))
+
     def test_closing_the_issue_or_removing_the_local_label_cancels_the_session(self):
         self.w.tick()
         pid = self.rec()["pid"]
@@ -567,6 +582,21 @@ class ConfigureTest(unittest.TestCase):
         cfg, _, _ = self.run_configure({"interval": "30"})
         self.assertEqual((cfg["worker_id"], cfg["targets"], cfg["max_parallel"], cfg["work_root"], cfg["sandbox"],
                           cfg["interval"]), ("wsl-a", ["o/r", "o/s"], 2, "/srv/afs", "sbx", 30))
+
+    def test_the_session_limit_is_minutes_or_unlimited(self):
+        for given, want in [("unlimited", "unlimited"), ("Unlimited", "unlimited"), ("0", "unlimited"),
+                            ("none", "unlimited"), ("240", 240)]:
+            cfg, _, _ = self.run_configure({"session_minutes": given})
+            self.assertEqual(cfg["session_minutes"], want)
+            self.assertEqual(aw.load_config(str(self.path))["session_minutes"], want)
+        with self.assertRaises(SystemExit) as e:
+            self.run_configure({"session_minutes": "forever"})
+        self.assertIn("or unlimited", str(e.exception))
+        self.assertIsNone(aw.deadline_for({"session_minutes": "unlimited"}, T0))
+        self.assertEqual(aw.deadline_for({"session_minutes": 30}, T0), T0 + dt.timedelta(minutes=30))
+        bad = aw.preflight(config(session_minutes="forever"), which=lambda c: c, version=lambda c: (0, 11, 1),
+                           agents_dir=self.path.parent / "none")
+        self.assertTrue(any("session_minutes" in p for p in bad))
 
     def test_an_invalid_given_setting_stops_with_what_to_use(self):
         for given, words in [({"worker_id": "My Box"}, "1-20 characters"), ({"targets": ["nope"]}, "OWNER/REPO"),

@@ -17,7 +17,7 @@ Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
   interval: 60                    # seconds between polls
   max_parallel: 3                 # capped by each target profile's concurrency.max_parallel_workers
   lease_minutes: 30
-  session_minutes: 120
+  session_minutes: 120             # or unlimited
   sandbox: copilot                # copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)
   agent_command: [copilot, --sandbox, "--agent={agent}", --allow-all-tools, --no-ask-user, "--log-dir={log_dir}",
                   -p, "{prompt}"]
@@ -219,6 +219,10 @@ def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None):
         problems.append("worker_id must be 1-20 characters of [a-z0-9-]")
     if not cfg.get("targets"):
         problems.append("targets lists no owner/repo")
+    try:
+        _session_minutes(cfg.get("session_minutes"))
+    except ValueError as e:
+        problems.append(f"session_minutes is {cfg.get('session_minutes')!r}: use {e}")
     if cfg["sandbox"] == "copilot":
         bwrap = version("bwrap") if which("bwrap") else None
         if not bwrap or bwrap < (0, 5, 0):
@@ -502,7 +506,7 @@ class Worker:
             else:
                 return self.launch(rec)
         if self.procs.alive(rec["pid"], rec["start"]):
-            if self.clock() >= dt.datetime.fromisoformat(rec["deadline"]):
+            if rec.get("deadline") and self.clock() >= dt.datetime.fromisoformat(rec["deadline"]):
                 self.procs.stop(rec["pid"], rec["start"])
                 return self.deliver(rec, "timeout",
                                     [f"the session exceeded session_minutes ({self.cfg['session_minutes']}); "
@@ -530,7 +534,7 @@ class Worker:
         if self.cfg["sandbox"] == "sbx":
             command = ["sbx", "run", "--workspace", str(ws), "--"] + command
         rec.update(workspace=str(ws), logs=str(logs), command=command, clone=self.t.clone_command(rec["repo"], ws),
-                   deadline=(self.clock() + dt.timedelta(minutes=self.cfg["session_minutes"])).isoformat())
+                   deadline=(d.isoformat() if (d := deadline_for(self.cfg, self.clock())) else None))
         self.records.save(rec)                            # write-ahead: what is about to run
         pid, start = self.procs.launch(self.self_cmd + ["_session", str(self.records.path(rec["repo"], rec["number"]))],
                                        cwd=str(root), log=str(logs / "session.log"))
@@ -684,6 +688,26 @@ def _sandbox(text):
     return v
 
 
+UNLIMITED = "unlimited"
+
+
+def _session_minutes(text):
+    """Minutes (at least 5), or `unlimited` (also `0` or `none`): the session runs until it ends by itself."""
+    v = str(text).strip().lower()
+    if v in (UNLIMITED, "none", "0"):
+        return UNLIMITED
+    try:
+        return _int(5)(v)
+    except ValueError:
+        raise ValueError("a whole number of minutes of at least 5, or unlimited") from None
+
+
+def deadline_for(cfg, start):
+    """When a session started at `start` must stop, or None when sessions are unlimited."""
+    limit = _session_minutes(cfg["session_minutes"])
+    return None if limit == UNLIMITED else start + dt.timedelta(minutes=limit)
+
+
 def _path(text):
     v = str(text).strip()
     if not v:
@@ -699,7 +723,8 @@ SETTINGS = [
     ("max_parallel", "Most sessions at once", _int(1), "also capped by each target's concurrency.max_parallel_workers"),
     ("interval", "Seconds between polls", _int(10), "how often it looks for tickets"),
     ("lease_minutes", "Lease minutes", _int(6), "a claim lapses this long after its last renewal"),
-    ("session_minutes", "Session time limit (minutes)", _int(5), "a longer session is stopped; its lease lapses"),
+    ("session_minutes", "Session time limit (minutes, or unlimited)", _session_minutes,
+     "a longer session is stopped and handed off; unlimited: it runs until it ends"),
     ("sandbox", "Sandbox (copilot or sbx)", _sandbox, "copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)"),
 ]
 
@@ -822,7 +847,7 @@ def status(cfg, procs=None):
         lease = parse_lease(r.get("lease") or "")
         print(f"  {r['repo']}#{r['number']} {r['ticket']} as {r.get('role')}: "
               f"{'running pid ' + str(r['pid']) if alive else r.get('phase')}"
-              f"; lease to {lease[1].strftime('%H:%MZ') if lease else '?'}; deadline {r.get('deadline', '?')}"
+              f"; lease to {lease[1].strftime('%H:%MZ') if lease else '?'}; deadline {r.get('deadline') or 'none'}"
               f"; log {r.get('logs', '?')}")
     return 0
 

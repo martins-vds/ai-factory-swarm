@@ -81,7 +81,7 @@ its configured value, or takes the default.
 | Most sessions at once (also capped by the target's `concurrency.max_parallel_workers`) | `--max-parallel` | 3 |
 | Seconds between polls | `--interval` | 60 |
 | Lease minutes | `--lease-minutes` | 30 |
-| Session time limit, minutes | `--session-minutes` | 120 |
+| Session time limit: minutes, or `unlimited` | `--session-minutes` | 120 |
 | Sandbox: `copilot` or `sbx` | `--sandbox` | `copilot` |
 
 ```bash
@@ -119,6 +119,13 @@ version differs.
 Each session writes its own log to `~/afs-work/logs/<ticket>-<time>/`. That folder holds `session.log` (the
 agent's output), Copilot's own logs (`--log-dir`), and `started.json` and `result.json`, which the controller reads.
 
+### Unlimited sessions
+
+`--session-minutes unlimited` (or `session_minutes: unlimited` in the config) removes the time limit. A session
+then runs until it ends by itself, and its lease is renewed all that time. A session stuck without exiting then
+holds its ticket until you end it. You can remove the `afs:worker:local` label (a cancel), or run
+`afs-worker stop --sessions` (a handoff). `afs-worker status` shows each session's start, and `deadline none`.
+
 ## The agent command
 
 The default uses only options in GitHub's Copilot CLI command reference:
@@ -147,7 +154,8 @@ that fails partway is finished by the next one, and so is a worker that crashed.
    - **Issue closed, or `afs:worker:local` removed:** stop the session and release the claim. Removing the label
      is the way to cancel.
    - **Its lease label gone:** stop the session; `afs:handoff`.
-   - **Running:** renew the lease each third of `lease_minutes`. Past `session_minutes`, stop the session's whole
+   - **Running:** renew the lease each third of `lease_minutes`, for as long as it runs. Past `session_minutes`
+     (unless it is `unlimited`), stop the session's whole
      process tree; `afs:handoff`.
    - **Ended:** check that the lease labels weren't touched and that exactly one PR came from `local/<ticket>`. If
      the agent pushed but opened no PR, open it. Then label `afs:delivered`, or `afs:handoff` if anything is

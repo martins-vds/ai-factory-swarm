@@ -46,7 +46,7 @@ the result and relabel the issue. The question is how the worker supervises robu
    | Issue closed, or `afs:worker:local` removed | Desired state is "no session": stop the process group, release the lease and claim, forget the record. This is a **cancel**, not a handoff: removing the label is the operator's kill switch. |
    | Our lease label gone | Stop the session; `afs:handoff` with the reason. |
    | Claimed but not launched | Adopt it if `started.json` names a live process (the worker died between launching and recording). Otherwise launch. |
-   | Running, past its deadline | Stop the whole process group (TERM, then KILL after a grace period); `afs:handoff`. This **changes ADR-0080**, where the lease lapsed and the ticket could be retried forever. A ticket that runs out of time is now a human's call. |
+   | Running, past its deadline (if it has one: `session_minutes: unlimited` gives none) | Stop the whole process group (TERM, then KILL after a grace period); `afs:handoff`. This **changes ADR-0080**, where the lease lapsed and the ticket could be retried forever. A ticket that runs out of time is now a human's call. |
    | Running | Renew the lease when two-thirds of it remains, add-before-remove (ADR-0080). |
    | Ended with `result.json` | ADR-0080's delivery checks: lease intact, exactly one PR, the worker opens the PR if the agent only pushed, the handoff file. Then relabel and forget the record. |
    | Ended without a result | The session was killed, or the machine restarted. `afs:handoff`, reason "lost". |
@@ -71,7 +71,10 @@ the result and relabel the issue. The question is how the worker supervises robu
 - **Timeouts:** these end the whole process tree.
 - **Simpler worker:** one single-threaded loop with no threads. It is tested deterministically against an
   in-memory tracker and process table, plus real-process tests for process groups and the session launcher.
-- **Not detected:** a session that hangs without exiting is caught only by its deadline. A stall rule ("no log output
+- **Unlimited sessions:** a local machine can let a session run as long as it needs, with
+  `session_minutes: unlimited`. Its lease is renewed throughout. A session stuck without exiting then holds its
+  ticket until the operator removes the label or runs `stop --sessions`.
+- **Not detected:** a session that hangs without exiting is caught only by its deadline, when it has one. A stall rule ("no log output
   for N minutes") can come later if hangs show up in practice.
 - **No mid-session steering:** `copilot -p` runs to completion. A handed-off ticket gets a fresh session, not a
   resumed one, as in the cloud.
