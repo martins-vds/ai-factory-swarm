@@ -59,10 +59,17 @@ Constraints from the operator:
      - **`copilot` (default):** Copilot CLI's own local sandbox, run through Microsoft's MXC. On Linux and WSL it
        uses bubblewrap 0.5 or later, plus slirp4netns, `unshare`/`nsenter` 2.35+, iptables and `/dev/net/tun`
        for outbound traffic.
-       - **Fail closed:** the worker sets `sandbox.enabled` and **`sandbox.failIfUnavailable`**. A host that
-         can't enforce the sandbox then refuses to run the session, never running it unsandboxed.
-       - **Scope:** writes are limited to the workspace, and network to the hosts the session needs.
-       - **Credentials:** git and `gh` auth stay disabled inside the sandbox.
+       - **Invocation:** each session runs headless with the workspace as its working directory:
+         `copilot --sandbox -p "<issue body>"` (with the role's custom agent).
+       - **Fail closed:** the worker also sets `sandbox.enabled` and **`sandbox.failIfUnavailable`** in the
+         worker's own Copilot settings. A host that can't enforce the sandbox then refuses to run the session,
+         never running it unsandboxed. Before claiming anything, the worker checks once that `bwrap` (0.5+) and
+         `slirp4netns` are present and refuses to start without them.
+       - **Scope:** the sandbox's defaults already fit: writable working directory, temp folders, caches and git
+         metadata; the rest of the repo above it read-only; **no home directory**; outbound internet on, local
+         network off.
+       - **Credentials:** with no home directory, sandboxed commands can't read the `gh` or git credentials
+         stored there, and git and `gh` auth stay disabled in the sandbox config.
      - **`sbx`:** a Docker Sandboxes microVM with only the workspace mounted, and the model credential in the
        `sbx` secret store. It's for hosts where the stronger wall is wanted and `sbx` can be installed.
    - **Credentials, either way:** the agent gets **no** token that can push or write to the tracker.
@@ -93,9 +100,9 @@ Constraints from the operator:
 - The `copilot` backend is a lighter wall than a microVM. Copilot's own file tools run inside the CLI process
   and check the sandbox policy only on a best-effort basis, so the backstop is the fail-closed setting, no push
   credential in the session, and CI on the PR. Hosts that need more use `sbx`.
-- Unknowns to settle first, by drill: GitHub's docs don't mention WSL or headless (`-p`) runs with the sandbox
-  on.
-- Proven by drills before use: the `copilot` sandbox starting headless on WSL and failing closed when
+- An unknown to settle first, by drill: GitHub's docs don't mention WSL. Headless runs are documented
+  (`copilot --sandbox -p`).
+- Proven by drills before use: the `copilot` sandbox starting headless on WSL, and failing closed when
   bubblewrap is missing; two workers racing for one ticket, a lease expiring after a killed worker, a
   missing return fixed by the stop hook inside the sandbox, a handoff delivered and labelled. Then one
   synthetic ticket runs end to end on the operator's WSL machine.
