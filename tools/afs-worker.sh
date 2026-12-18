@@ -4,10 +4,16 @@
 # Ships in the afs-worker release archive next to the worker. The worker runs in its own uv virtual
 # environment with a pinned Python, so nothing depends on the Python installed on the machine.
 #
-#   ./afs-worker.sh install          from an extracted release: copy it under ~/.afs-worker, link
+#   ./afs-worker.sh install [SETTINGS]  from an extracted release: copy it under ~/.afs-worker, link
 #                                    ~/.local/bin/afs-worker, then set up
-#   afs-worker setup                 uv: install the pinned Python, (re)create the venv, install requirements;
-#                                    write a starter config if there is none
+#   afs-worker setup [SETTINGS]      uv: install the pinned Python, (re)create the venv, install requirements;
+#                                    then configure
+#   afs-worker configure [SETTINGS]  write the config: every setting, given, asked for or defaulted
+#     SETTINGS: --worker-id ID --target OWNER/REPO (repeatable) --work-root DIR --max-parallel N --interval SEC
+#               --lease-minutes N --session-minutes N --sandbox copilot|sbx, and --unattended | --interactive.
+#     A setting not given is asked for when stdin is a terminal (Enter keeps the value in brackets: the
+#     configured one, else the default). Unattended, it keeps the configured value or takes the default.
+#     The default worker id is this machine's hostname, made valid.
 #   afs-worker check                 preflight only; claims nothing
 #   afs-worker once                  one poll: claim what fits, run those sessions, wait, exit
 #   afs-worker run                   poll in the foreground until Ctrl-C
@@ -28,7 +34,7 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 VENV="$AFS_HOME/venv"
 PIDFILE="$AFS_HOME/worker.pid"
 LOGFILE="$AFS_HOME/worker.log"
-FILES=(afs-worker afs_trace.py afs-worker.sh requirements.txt config.example.yaml VERSION README.md)
+FILES=(afs-worker afs_trace.py afs-worker.sh requirements.txt VERSION README.md)
 
 die() { echo "afs-worker: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 isn't on the PATH. $2"; }
@@ -40,6 +46,7 @@ running() {
 
 cmd_install() {
   local v dest
+  local opts=("$@")
   v="$(version)"
   [[ "$v" != dev ]] || die "install runs from an extracted release archive (it has a VERSION file)"
   dest="$AFS_HOME/releases/$v"
@@ -52,7 +59,7 @@ cmd_install() {
   ln -sfn "$AFS_HOME/current/afs-worker.sh" "$HOME/.local/bin/afs-worker"
   echo "afs-worker $v installed in $dest; command: $HOME/.local/bin/afs-worker"
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "note: add ~/.local/bin to your PATH";; esac
-  "$dest/afs-worker.sh" setup
+  "$dest/afs-worker.sh" setup "${opts[@]}"
 }
 
 cmd_setup() {
@@ -65,16 +72,15 @@ cmd_setup() {
     uv venv --clear --python "$PY_VERSION" "$VENV"
   fi
   uv pip install --python "$VENV/bin/python" -r "$HERE/requirements.txt"
-  if [[ ! -f "$CONFIG" ]]; then
-    cp "$HERE/config.example.yaml" "$CONFIG"
-    echo "wrote $CONFIG: set worker_id and targets, then run: afs-worker check"
-  fi
   echo "venv: $VENV (Python $("$VENV/bin/python" -V | cut -d' ' -f2))"
+  "$VENV/bin/python" "$HERE/afs-worker" configure --config "$CONFIG" "$@"
+  echo "config: $CONFIG; next: afs-worker check"
 }
 
 worker() {
   [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
-  exec "$VENV/bin/python" "$HERE/afs-worker" "$1" --config "$CONFIG"
+  local cmd="$1"; shift
+  exec "$VENV/bin/python" "$HERE/afs-worker" "$cmd" --config "$CONFIG" "$@"
 }
 
 cmd_start() {
@@ -119,14 +125,15 @@ cmd_update() {
   (cd "$tmp" && sha256sum -c ./*.sha256) || die "checksum mismatch for $tag; nothing installed"
   tar -xzf "$tmp"/afs-worker-*.tar.gz -C "$tmp"
   running && { was_running=1; cmd_stop; }
-  "$tmp"/afs-worker-*/afs-worker.sh install
+  "$tmp"/afs-worker-*/afs-worker.sh install --unattended
   [[ -n "$was_running" ]] && "$AFS_HOME/current/afs-worker.sh" start
   return 0
 }
 
 case "${1:-help}" in
-  install) cmd_install ;;
-  setup) cmd_setup ;;
+  install) shift; cmd_install "$@" ;;
+  setup) shift; cmd_setup "$@" ;;
+  configure) shift; worker configure "$@" ;;
   check|once|run) worker "$1" ;;
   start) cmd_start ;;
   stop) cmd_stop ;;
@@ -134,6 +141,6 @@ case "${1:-help}" in
   logs) touch "$LOGFILE"; exec tail -n 100 -f "$LOGFILE" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

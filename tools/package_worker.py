@@ -23,7 +23,6 @@ CONTENTS = {
     "afs_trace.py": "tools/afs_trace.py",
     "afs-worker.sh": "tools/afs-worker.sh",
     "requirements.txt": "tools/afs-worker.requirements.txt",
-    "config.example.yaml": "tools/afs-worker.config.example.yaml",
     "README.md": "docs/local-workers.md",
 }
 EXECUTABLE = {"afs-worker", "afs-worker.sh"}

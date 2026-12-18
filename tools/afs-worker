@@ -36,6 +36,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -426,11 +427,151 @@ def load_config(path):
     return cfg
 
 
+# ---- configure ------------------------------------------------------------------------------------------------
+
+TARGET = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def default_worker_id(hostname=None):
+    """This machine's hostname, lowercased and made a valid worker id: DESKTOP-AB12CD_Vinny -> desktop-ab12cd-vinny."""
+    h = re.sub(r"[^a-z0-9-]+", "-", (hostname if hostname is not None else socket.gethostname()).lower())
+    h = re.sub(r"-+", "-", h).strip("-")[:20].rstrip("-")
+    return h or "afs-worker"
+
+
+def _int(low):
+    def check(text):
+        try:
+            v = int(str(text).strip())
+        except ValueError:
+            raise ValueError(f"a whole number of at least {low}") from None
+        if v < low:
+            raise ValueError(f"a whole number of at least {low}")
+        return v
+    return check
+
+
+def _worker_id(text):
+    v = str(text).strip()
+    if not WORKER_ID.match(v):
+        raise ValueError("1-20 characters of a-z, 0-9 and - (it appears in lease labels)")
+    return v
+
+
+def _targets(value):
+    items = value if isinstance(value, list) else [t for t in str(value).replace(" ", "").split(",") if t]
+    bad = [t for t in items if not TARGET.match(t)]
+    if bad:
+        raise ValueError(f"OWNER/REPO, comma-separated ({', '.join(bad)} isn't)")
+    return items
+
+
+def _sandbox(text):
+    v = str(text).strip()
+    if v not in ("copilot", "sbx"):
+        raise ValueError("copilot (Copilot CLI's local sandbox) or sbx (Docker Sandboxes)")
+    return v
+
+
+def _path(text):
+    v = str(text).strip()
+    if not v:
+        raise ValueError("a folder path")
+    return v
+
+
+# key, prompt, parse, comment. Each is a setup option --<key with dashes> (targets: --target, repeatable).
+SETTINGS = [
+    ("worker_id", "Worker ID", _worker_id, "[a-z0-9-], at most 20 characters; it appears in lease labels"),
+    ("targets", "Target repositories (OWNER/REPO, comma-separated)", _targets, "repositories whose tickets it works"),
+    ("work_root", "Work folder", _path, "a fresh clone per session; session logs in <work_root>/logs"),
+    ("max_parallel", "Most sessions at once", _int(1), "also capped by each target's concurrency.max_parallel_workers"),
+    ("interval", "Seconds between polls", _int(10), "how often it looks for tickets"),
+    ("lease_minutes", "Lease minutes", _int(6), "a claim lapses this long after its last renewal"),
+    ("session_minutes", "Session time limit (minutes)", _int(5), "a longer session is stopped; its lease lapses"),
+    ("sandbox", "Sandbox (copilot or sbx)", _sandbox, "copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)"),
+]
+
+
+def show(value):
+    return ", ".join(value) if isinstance(value, list) else str(value)
+
+
+def configure(path, given, interactive, ask=None, say=None, hostname=None):
+    """Settle every setting: a given value wins; otherwise ask (Enter keeps the value in brackets) or, unattended,
+    keep the configured value or the default. Writes the config and returns it."""
+    p = pathlib.Path(os.path.expanduser(path))
+    current = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
+    defaults = dict(DEFAULTS, worker_id=default_worker_id(hostname), targets=[])
+    ask = ask or (lambda q: (sys.stderr.write(q), sys.stderr.flush(), sys.stdin.readline())[2])
+    say = say or (lambda m: print(m, file=sys.stderr))
+    out = {}
+    for key, prompt, parse, _ in SETTINGS:
+        fallback = current.get(key, defaults[key])
+        if given.get(key) is not None:
+            try:
+                out[key] = parse(given[key])
+            except ValueError as e:
+                raise SystemExit(f"afs-worker: --{key.replace('_', '-')}: use {e}")
+            continue
+        if not interactive:
+            try:
+                out[key] = parse(fallback)
+            except ValueError as e:
+                raise SystemExit(f"afs-worker: {key} in {p} is {fallback!r}; use {e}, or pass --{key.replace('_', '-')}")
+            continue
+        while True:
+            answer = (ask(f"{prompt} [{show(fallback) or 'none'}]: ") or "").strip()
+            try:
+                out[key] = parse(answer) if answer else parse(fallback)
+                break
+            except ValueError as e:
+                say(f"  use {e}")
+    if "agent_command" in current:
+        out["agent_command"] = current["agent_command"]
+    lines = ["# AFS local worker config (ADR-0080), written by `afs-worker setup`; rerun it to change a setting."]
+    for key, _, _, comment in SETTINGS:
+        lines.append(f"{key}: {json.dumps(out[key])}  # {comment}")
+    if "agent_command" in out:
+        lines.append("agent_command: " + json.dumps(out["agent_command"]))
+    else:
+        lines.append("# agent_command: unset, so the documented default runs:")
+        lines.append("#   copilot --sandbox --agent={agent} --allow-all-tools --no-ask-user --log-dir={log_dir} -p {prompt}")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    tmp.chmod(0o600)
+    tmp.replace(p)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["check", "once", "run"])
+    ap.add_argument("cmd", choices=["check", "once", "run", "configure"])
     ap.add_argument("--config", default="~/.afs-worker/config.yaml")
+    opts = ap.add_argument_group("configure", "each setting; a missing one is asked for, or unattended keeps "
+                                              "its configured value or the default")
+    for key, prompt, _, _ in SETTINGS:
+        if key == "targets":
+            opts.add_argument("--target", dest="targets", action="append", metavar="OWNER/REPO",
+                              help="a target repository (repeat for more)")
+        else:
+            opts.add_argument(f"--{key.replace('_', '-')}", dest=key, metavar="VALUE", help=prompt)
+    mode = opts.add_mutually_exclusive_group()
+    mode.add_argument("--unattended", action="store_true", help="never prompt")
+    mode.add_argument("--interactive", action="store_true", help="prompt even when stdin isn't a terminal")
     a = ap.parse_args(argv)
+    given = {key: getattr(a, key) for key, *_ in SETTINGS}
+    if a.cmd == "configure":
+        interactive = a.interactive or (not a.unattended and sys.stdin.isatty())
+        cfg = configure(a.config, given, interactive)
+        for key, *_ in SETTINGS:
+            print(f"{key}: {show(cfg[key]) or 'none'}")
+        if not cfg["targets"]:
+            print("note: no targets yet; rerun afs-worker setup --target OWNER/REPO", file=sys.stderr)
+        return 0
+    if any(v is not None for v in given.values()) or a.unattended or a.interactive:
+        ap.error("setting options go with configure (or afs-worker setup)")
     cfg = load_config(a.config)
     problems = preflight(cfg)
     for p in problems:
