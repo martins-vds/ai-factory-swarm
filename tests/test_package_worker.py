@@ -21,6 +21,15 @@ if [[ "$1" == venv ]]; then "{sys.executable}" -m venv --system-site-packages "$
 """
 
 
+def _worker_id_default():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("afs_worker_pkgtest", str(ROOT / "tools/afs-worker"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_worker_pkgtest", loader))
+    loader.exec_module(mod)
+    return mod.default_worker_id()
+
+
 class ArchiveTest(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
@@ -38,8 +47,6 @@ class ArchiveTest(unittest.TestCase):
         self.assertEqual(modes["afs-worker-0.1.0/README.md"], 0o644)
         # the wrapper's install copies exactly these files
         wrapper = (ROOT / "tools/afs-worker.sh").read_text()
-        self.assertIn("FILES=(" + " ".join(["afs-worker", "afs_trace.py", "afs-worker.sh", "requirements.txt",
-                                            "config.example.yaml", "VERSION", "README.md"]) + ")", wrapper)
         self.assertEqual(set(pw.CONTENTS) | {"VERSION"},
                          set(wrapper.split("FILES=(")[1].split(")")[0].split()))
 
@@ -75,12 +82,17 @@ class InstallTest(unittest.TestCase):
         with tarfile.open(pw.build("0.1.0", self.tmp / "dist")) as tar:
             tar.extractall(self.tmp / "x", filter="data")
 
-    def sh(self, *args, script=None):
+    def sh(self, *args, script=None, answers=""):
         script = script or str(self.home / ".local/bin/afs-worker")
-        return subprocess.run(["bash", script, *args], env=self.env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(["bash", script, *args], env=self.env, capture_output=True, text=True, timeout=120,
+                              input=answers)
+
+    def config(self):
+        import yaml
+        return yaml.safe_load((self.home / ".afs-worker/config.yaml").read_text())
 
     def test_install_sets_up_a_uv_venv_with_the_pinned_python_and_a_starter_config(self):
-        r = self.sh("install", script=str(self.tmp / "x/afs-worker-0.1.0/afs-worker.sh"))
+        r = self.sh("install", "--unattended", script=str(self.tmp / "x/afs-worker-0.1.0/afs-worker.sh"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         afs = self.home / ".afs-worker"
         self.assertEqual(os.readlink(afs / "current"), str(afs / "releases/0.1.0"))
@@ -93,10 +105,11 @@ class InstallTest(unittest.TestCase):
         self.assertTrue((afs / "config.yaml").exists())
         self.assertEqual(self.sh("version").stdout.strip(), "0.1.0")
 
-        # the starter config names no worker or targets, so preflight refuses and start never launches
+        # unattended without settings: the hostname's worker id, and no targets yet, so preflight refuses
+        self.assertEqual(self.config()["worker_id"], _worker_id_default())
         r = self.sh("check")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("worker_id", r.stderr)
+        self.assertIn("targets", r.stderr)
         r = self.sh("start")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("preflight failed", r.stderr)
@@ -106,6 +119,25 @@ class InstallTest(unittest.TestCase):
         (self.tmp / "uv.log").write_text("")
         self.assertEqual(self.sh("setup").returncode, 0)
         self.assertNotIn("uv venv", (self.tmp / "uv.log").read_text())
+
+    def test_install_passes_settings_through_and_asks_for_the_rest_when_interactive(self):
+        r = self.sh("install", "--interactive", "--worker-id", "wsl-a", "--target", "o/r",
+                    script=str(self.tmp / "x/afs-worker-0.1.0/afs-worker.sh"), answers="/srv/afs\n2\n\n\n\n\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Work folder [~/afs-work]: ", r.stderr)
+        self.assertNotIn("Worker ID", r.stderr)
+        cfg = self.config()
+        self.assertEqual((cfg["worker_id"], cfg["targets"], cfg["work_root"], cfg["max_parallel"]),
+                         ("wsl-a", ["o/r"], "/srv/afs", 2))
+        # configure alone changes one setting and keeps the rest
+        r = self.sh("configure", "--unattended", "--interval", "30")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.config()["interval"], self.config()["worker_id"]), (30, "wsl-a"))
+
+    def test_an_invalid_setting_fails_the_install(self):
+        r = self.sh("install", "--worker-id", "My Box", script=str(self.tmp / "x/afs-worker-0.1.0/afs-worker.sh"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("1-20 characters", r.stderr)
 
     def test_without_uv_setup_says_how_to_get_it(self):
         self.env["PATH"] = "/usr/bin:/bin"

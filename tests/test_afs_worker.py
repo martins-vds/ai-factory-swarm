@@ -281,5 +281,91 @@ class PreflightTest(unittest.TestCase):
                                                                   version=lambda c: (0, 11, 1))))
 
 
+class ConfigureTest(unittest.TestCase):
+    """Setup settles every setting: given wins; else asked (Enter keeps the bracketed value) or, unattended, kept
+    or defaulted. The default worker id is the hostname, made valid."""
+
+    def setUp(self):
+        import tempfile
+        self.path = pathlib.Path(tempfile.mkdtemp()) / "config.yaml"
+
+    def run_configure(self, given=None, answers=None, hostname="DESKTOP-AB12CD_Vinny.Home.Example"):
+        asked, said = [], []
+        replies = list(answers or [])
+
+        def ask(q):
+            asked.append(q)
+            return replies.pop(0) if replies else ""
+        cfg = aw.configure(self.path, given or {}, interactive=answers is not None, ask=ask, say=said.append,
+                           hostname=hostname)
+        return cfg, asked, said
+
+    def test_the_default_worker_id_is_the_hostname_made_valid(self):
+        self.assertEqual(aw.default_worker_id("DESKTOP-AB12CD_Vinny.Home.Example"), "desktop-ab12cd-vinny")
+        self.assertEqual(aw.default_worker_id("--Lab__Box--"), "lab-box")
+        self.assertEqual(aw.default_worker_id("___"), "afs-worker")
+        self.assertTrue(aw.WORKER_ID.match(aw.default_worker_id()))
+
+    def test_unattended_without_settings_takes_every_default_and_writes_a_loadable_config(self):
+        cfg, asked, _ = self.run_configure()
+        self.assertEqual(asked, [])
+        self.assertEqual(cfg["worker_id"], "desktop-ab12cd-vinny")
+        self.assertEqual(cfg["targets"], [])
+        for key in ("work_root", "max_parallel", "interval", "lease_minutes", "session_minutes", "sandbox"):
+            self.assertEqual(cfg[key], aw.DEFAULTS[key])
+        loaded = aw.load_config(str(self.path))
+        self.assertEqual({k: loaded[k] for k in cfg}, cfg)
+        self.assertEqual(loaded["agent_command"], aw.DEFAULTS["agent_command"])
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_given_settings_win_and_a_later_unattended_run_keeps_them(self):
+        self.run_configure({"worker_id": "wsl-a", "targets": ["o/r", "o/s"], "max_parallel": "2",
+                            "work_root": "/srv/afs", "sandbox": "sbx"})
+        cfg, _, _ = self.run_configure({"interval": "30"})
+        self.assertEqual((cfg["worker_id"], cfg["targets"], cfg["max_parallel"], cfg["work_root"], cfg["sandbox"],
+                          cfg["interval"]), ("wsl-a", ["o/r", "o/s"], 2, "/srv/afs", "sbx", 30))
+
+    def test_an_invalid_given_setting_stops_with_what_to_use(self):
+        for given, words in [({"worker_id": "My Box"}, "1-20 characters"), ({"targets": ["nope"]}, "OWNER/REPO"),
+                             ({"max_parallel": "0"}, "at least 1"), ({"lease_minutes": "2"}, "at least 6"),
+                             ({"sandbox": "docker"}, "copilot")]:
+            with self.assertRaises(SystemExit) as e:
+                self.run_configure(given)
+            self.assertIn(words, str(e.exception))
+
+    def test_interactive_enter_keeps_each_bracketed_value(self):
+        cfg, asked, _ = self.run_configure(answers=[])
+        self.assertEqual(len(asked), len(aw.SETTINGS))
+        self.assertEqual(asked[0], "Worker ID [desktop-ab12cd-vinny]: ")
+        self.assertIn("[none]", asked[1])
+        self.assertEqual(cfg["worker_id"], "desktop-ab12cd-vinny")
+        # rerun: the brackets now show what's configured
+        self.run_configure({"worker_id": "wsl-b", "targets": ["o/r"]})
+        cfg, asked, _ = self.run_configure(answers=[])
+        self.assertEqual(asked[0], "Worker ID [wsl-b]: ")
+        self.assertIn("[o/r]", asked[1])
+        self.assertEqual((cfg["worker_id"], cfg["targets"]), ("wsl-b", ["o/r"]))
+
+    def test_interactive_asks_again_until_an_answer_is_valid_and_skips_what_was_given(self):
+        cfg, asked, said = self.run_configure(
+            {"sandbox": "copilot"},
+            answers=["My Box", "wsl-vinny-1", "nope", "martins-vds/a, martins-vds/b", "", "five", "2"])
+        self.assertEqual(cfg["worker_id"], "wsl-vinny-1")
+        self.assertEqual(cfg["targets"], ["martins-vds/a", "martins-vds/b"])
+        self.assertEqual(cfg["max_parallel"], 2)
+        self.assertEqual(len(said), 3)
+        self.assertFalse(any(q.startswith("Sandbox") for q in asked))
+
+    def test_a_hand_set_agent_command_survives_reconfiguring(self):
+        self.path.write_text('worker_id: wsl-a\nagent_command: [mycli, "{prompt}"]\n')
+        cfg, _, _ = self.run_configure()
+        self.assertEqual(cfg["agent_command"], ["mycli", "{prompt}"])
+        self.assertEqual(aw.load_config(str(self.path))["agent_command"], ["mycli", "{prompt}"])
+
+    def test_setting_options_belong_to_configure(self):
+        with self.assertRaises(SystemExit):
+            aw.main(["check", "--config", str(self.path), "--worker-id", "wsl-a"])
+
+
 if __name__ == "__main__":
     unittest.main()

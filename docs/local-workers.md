@@ -10,7 +10,6 @@ The archive holds:
 - `afs-worker` (the worker) and `afs_trace.py`;
 - `afs-worker.sh` (install, setup, run, update);
 - `requirements.txt` (pinned);
-- `config.example.yaml`;
 - `VERSION`;
 - this page, as `README.md`.
 
@@ -64,24 +63,44 @@ gh release download --repo martins-vds/ai-factory-swarm --pattern 'afs-worker-*.
 `install` does the following:
 - copies the release to `~/.afs-worker/releases/<version>` and points `~/.afs-worker/current` at it;
 - links `~/.local/bin/afs-worker`;
-- runs `setup`: `uv python install 3.12`, a venv at `~/.afs-worker/venv` on that Python, the pinned requirements,
-  and a starter `~/.afs-worker/config.yaml`.
-
-To use another Python, set `AFS_WORKER_PYTHON=3.13` and rerun `afs-worker setup`; the venv is rebuilt when its
-version differs.
+- runs `setup`, which runs `uv python install 3.12`, builds a venv at `~/.afs-worker/venv` on that Python, installs
+  the pinned requirements, then configures.
 
 ## Configure
 
-Edit `~/.afs-worker/config.yaml`. The worker never reads its config from a checkout.
+Setup writes `~/.afs-worker/config.yaml`, the way a GitHub runner's `config.sh` takes its settings: each setting
+can be given as an option. A setting not given is asked for when you install at a terminal; Enter takes the
+value in brackets. A silent install (`--unattended`, or no terminal) never asks. Every setting not given then keeps
+its configured value, or takes the default.
 
-```yaml
-worker_id: wsl-vinny-1            # [a-z0-9-], at most 20 characters: appears in lease labels
-targets: [martins-vds/ai-factory-synthetic-target]
-work_root: ~/afs-work             # fresh clone per session; session logs in ~/afs-work/logs/
-max_parallel: 3                   # also capped by each target's concurrency.max_parallel_workers
+| Setting | Option | Default |
+|---|---|---|
+| Worker ID (appears in lease labels; `[a-z0-9-]`, at most 20) | `--worker-id` | this machine's hostname, made valid (`DESKTOP-AB12CD` → `desktop-ab12cd`) |
+| Target repositories | `--target OWNER/REPO` (repeat) | none: `check` refuses until there is one |
+| Work folder (fresh clone per session; logs in `<it>/logs`) | `--work-root` | `~/afs-work` |
+| Most sessions at once (also capped by the target's `concurrency.max_parallel_workers`) | `--max-parallel` | 3 |
+| Seconds between polls | `--interval` | 60 |
+| Lease minutes | `--lease-minutes` | 30 |
+| Session time limit, minutes | `--session-minutes` | 120 |
+| Sandbox: `copilot` or `sbx` | `--sandbox` | `copilot` |
+
+```bash
+# interactive: asks for each setting
+/tmp/afsw/afs-worker-*/afs-worker.sh install
+
+# silent: what's given, defaults for the rest
+/tmp/afsw/afs-worker-*/afs-worker.sh install --unattended \
+  --worker-id wsl-vinny-1 --target martins-vds/ai-factory-synthetic-target
+
+# later: change one setting, keep the rest
+afs-worker configure --unattended --max-parallel 2
 ```
 
-The rest have defaults: `interval` 60 s, `lease_minutes` 30, `session_minutes` 120, `sandbox: copilot`.
+A bad value given as an option stops the install and says what to use. A bad answer at a prompt is asked again.
+`update` reinstalls silently, so it keeps your settings. The worker never reads its config from a checkout.
+
+To use another Python, set `AFS_WORKER_PYTHON=3.13` and rerun `afs-worker setup`; the venv is rebuilt when its
+version differs.
 
 ## Run
 
