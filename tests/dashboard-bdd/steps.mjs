@@ -24,7 +24,8 @@ After(async function () {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
     }
-    if (this.dir) await rm(this.dir, { recursive: true, force: true });
+    // A generator child can still be writing as the scenario ends (CI: ENOTEMPTY): retry the removal.
+    if (this.dir) await rm(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 async function open(world, includeLive = false) {
