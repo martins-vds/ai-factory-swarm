@@ -94,8 +94,10 @@ OPERATOR_CHECKLIST = [
     "Workflow permissions: allow GitHub Actions to create and approve pull requests",
     "Copilot coding agent enabled for this repository",
     "Copilot PR workflow runs: keep Require approval for workflow runs on (ADR-0039 default) and approve each push "
-    "after checking its .github/ changes; turning it off needs ADR-0039's mitigations (one AFS_STACK_TOKEN per repo, "
+    "after checking its .github/ changes; turning it off needs ADR-0039's mitigations (the AFS GitHub App installed only on targets, "
     "main protected, read-only default workflow permissions)",
+    "Stack refresh (ADR-0038, ADR-0084): the AFS GitHub App installed on this repository, with repository variable "
+    "AFS_APP_CLIENT_ID and secret AFS_APP_PRIVATE_KEY (docs/operator-setup.md); without them the AFS stack refresh fails",
     "Public repo, or an Actions budget (Copilot sessions and CI use Actions minutes)",
     "Private source only: SOURCE_READ_TOKEN secret in Actions and in the `copilot` environment",
     "Dispatcher (L0 or you) has gh logged in as a user with write access",

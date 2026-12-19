@@ -15,7 +15,7 @@ Turning approval off means:
 - **Workflows from the agent's branch run with the repository's secrets.** For a pull request from a
   branch in the same repository, GitHub runs the workflow files *from that branch*. If a session adds or
   edits a workflow, that edit runs before anyone has read it, and it can read every Actions secret: on a
-  target that's `AFS_STACK_TOKEN` (write access), and `SOURCE_READ_TOKEN` and `BILLING_READ_TOKEN`
+  target that's `AFS_APP_PRIVATE_KEY` (the stack refresh app's key, ADR-0084; `AFS_STACK_TOKEN` where still used), and `SOURCE_READ_TOKEN` and `BILLING_READ_TOKEN`
   where they're set.
 - **The agent can be steered.** A session follows what it reads: issue text, legacy code, documents,
   web pages. Text written to steer it (prompt injection) could ask it to add a step that sends a secret
@@ -60,9 +60,10 @@ clicks. It holds no secrets, its default workflow permissions are read-only, a r
 CODEOWNERS covers `.github/` and `.migration/harness/`. No target repository is affected.
 
 ## Mitigations (always, and required before turning approval off)
-1. **One `AFS_STACK_TOKEN` per repository.** A fine-grained token for that repository only, with Contents
-   and Pull requests read and write. A secret leaked from one target then can't write to another.
-   Give it an expiry.
+1. **The stack refresh app, installed only on targets** (ADR-0084, replacing one `AFS_STACK_TOKEN` per
+   repository). It has only Contents, Pull requests and Workflows, and each run's token covers only its own
+   repository. The private key can mint tokens for every repository the app is installed on, so install it on
+   targets only. Use one app per target where a key leaked from one target must not reach another.
 2. **Protect the default branch.** A ruleset on `main` requiring a pull request (and passing checks)
    means even a leaked write token can't change `main` directly. Stack refresh only pushes to PR
    branches, so it keeps working.

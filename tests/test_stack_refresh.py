@@ -140,7 +140,15 @@ class StackRefreshTest(unittest.TestCase):
 class TemplateTest(unittest.TestCase):
     def test_the_workflow_requires_a_token_that_starts_ci(self):
         text = (ROOT / "templates/target/afs-stack-refresh.yml").read_text()
-        self.assertIn("secrets.AFS_STACK_TOKEN", text)
+        # ADR-0084: a token from the AFS GitHub App, for this repository only, with just what a refresh needs
+        self.assertIn("actions/create-github-app-token@v3", text)
+        self.assertIn("client-id: ${{{{ vars.AFS_APP_CLIENT_ID }}}}", text)
+        self.assertIn("private-key: ${{{{ secrets.AFS_APP_PRIVATE_KEY }}}}", text)
+        for permission in ("contents", "pull-requests", "workflows"):
+            self.assertIn(f"permission-{permission}: write", text)
+        self.assertNotIn("owner:", text, "no owner or repositories: the token covers this repository only")
+        self.assertNotIn("repositories:", text)
+        self.assertIn("steps.app.outputs.token || secrets.AFS_STACK_TOKEN", text, "the personal token is the fallback")
         self.assertIn("stack_refresh.py", text)
         self.assertNotIn("github.token", text, "a GITHUB_TOKEN push starts no CI on the refreshed PRs")
         self.assertIn('"afs-stack-refresh.yml"', (ROOT / "tools/bootstrap.py").read_text())

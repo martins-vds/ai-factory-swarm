@@ -146,6 +146,7 @@ humans, and approved for cutover.
 | 81 | The local worker is a controller loop: labels are the desired state, session records and their process groups the actual state; each level-triggered pass reconciles them (cancel, stop on a lost lease or deadline, adopt after a restart, deliver), and sessions outlive the worker | [0081](adr/0081-the-local-worker-is-a-controller-loop.md) |
 | 82 | A session commits its own record: the cost hook keeps the usage checkpoint (unverified credits) and a redacted tool-activity list; the local session wrapper commits the record as its last step; an agent PR (`copilot/` or `local/`) without a record fails; `afs-costs verify` verifies a day's credits against the bill | [0082](adr/0082-a-session-commits-its-own-record.md) |
 | 83 | The dashboard shows what waits on the operator and what the agents do: Needs (with handed-off tickets) and one list of cloud and local sessions (local ones from the worker's labels), a 24h timeline, per-session events, activity and cost (finished sessions only, credits labelled unverified until the bill agrees); the eval sections leave the canvas | [0083](adr/0083-the-dashboard-shows-what-waits-and-what-agents-do.md) |
+| 84 | The stack refresh pushes with a GitHub App token: minted per run by `actions/create-github-app-token@v3`, scoped to the repository, with Contents, Pull requests and Workflows write; `AFS_STACK_TOKEN` is the fallback; setup in docs/operator-setup.md | [0084](adr/0084-the-stack-refresh-pushes-as-a-github-app.md) |
 
 ---
 

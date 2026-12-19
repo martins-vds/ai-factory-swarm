@@ -15,6 +15,7 @@ list, and the setup PR repeats it as a checklist.
 | 5 | **Public repo or Actions budget** | Settings → Billing (account or org) | Copilot sessions and CI consume Actions minutes on private repos | Jobs "not started because recent account payments have failed or your spending limit needs to be increased" |
 | 6 | `SOURCE_READ_TOKEN` secret, **private sources only**: a fine-grained PAT with Contents: Read-only on the source repo only | Settings → Secrets and variables → Actions, **and** Settings → Environments → `copilot` | Remote sessions and workflows check out the pinned source | `.source/` missing; `afs-setup-check` stops |
 | 7 | A user token for the **dispatcher** (L0 or you): `gh` logged in as a user with write access | Where the Program Orchestrator runs | Assigning issues to Copilot with a custom agent, opening quirk and gap issues, blocking edges, merges. Remote sessions cannot do these | Tickets are never dispatched; quirk drafts stay in PRs (CI fails on them) |
+| 7a | **AFS GitHub App** on the repository (ADR-0084): repository variable `AFS_APP_CLIENT_ID` and secret `AFS_APP_PRIVATE_KEY`. One app serves every target. See [The AFS GitHub App](#the-afs-github-app-stack-refresh) | Settings → Secrets and variables → Actions (Variables tab and Secrets tab) | **AFS stack refresh** merges `main` into stacked PRs, and its pushes must start CI. A push with the workflow's own token starts none | **AFS stack refresh** fails with "No push credential", and stacked PRs go stale until someone merges `main` into them by hand |
 | 8 | **Copilot firewall lets setup steps pull the compose images** (ADR-0016): if blocked, add the registry (e.g. `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`) to the allowlist | Settings → Copilot → Coding agent → Firewall | Setup steps start the target's test services with `afs-services up` | `afs-setup-check` reports `services DOWN`; agents stop instead of testing |
 | 9 | **Graph first** (ADR-0020): after the setup PR merges, run **AFS understand (code graphs)** with `side=source` on `main`, review its PR (the graph gate and the list of entry points that reach data), and merge it | Actions → AFS understand → Run workflow | Analysis and planning query the graph; a graph that can't reach the data hides capabilities | Planner and Analyst stop at setup; CI fails on slice anchors that reach no data |
 | 10 | *(Optional, cost tracking)* **`BILLING_READ_TOKEN` secret** for the account that **pays** for Copilot, named in profile `costs.billing` (see below) | Settings → Secrets and variables → Actions | The daily **AFS costs** workflow records billed AI credits and Actions minutes and attributes them to sessions (ADR-0021) | The workflow only warns; session records still hold tokens, but no billed credits |
@@ -27,13 +28,67 @@ synthetic target two Bootstrapper sessions ended with nothing done this way. Fix
 clone; dispatch sessions once it is on the default branch.
 
 **Securing a target (ADR-0039).**
-1. Give each repository its own `AFS_STACK_TOKEN`: a fine-grained token for that repository only, with an expiry.
+1. Install the AFS GitHub App on target repositories only, with only Contents, Pull requests and Workflows (ADR-0084).
 2. Protect `main` with a ruleset that requires a pull request and the status check **Migrator work is verified before it merges** (ADR-0040). Without it as a required check, unverified migrator work shows red but can still merge.
 3. Set default workflow permissions to read-only. Harness workflows declare what they need.
 4. Add a CODEOWNERS entry for `.github/` and `.migration/harness/`.
 5. Keep `SOURCE_READ_TOKEN` and `BILLING_READ_TOKEN` read-only, and only where needed.
 
 The dispatcher never approves workflow runs for you.
+
+## The AFS GitHub App (stack refresh)
+
+**Why.** When `main` moves, **AFS stack refresh** (ADR-0038) merges it into every stacked PR, such as a Verifier
+PR on a Migrator PR, so their checks test current code. GitHub starts no workflow run for a push made with the
+workflow's own `GITHUB_TOKEN`, so a refreshed PR's checks would never re-run. The refresh therefore pushes with a
+token from a GitHub App you own. The workflow mints it for each run: it lasts an hour, covers only the repository
+the run is in, and has only the permissions below. Nothing expires on you, unlike a personal token (ADR-0084).
+Stacks can come from cloud or local sessions alike, so this is needed either way.
+
+**Create the app (once).**
+1. On github.com: your profile picture → **Settings** → **Developer settings** → **GitHub Apps** → **New GitHub
+   App**.
+2. **GitHub App name:** for example `afs-stack-refresh-<your login>` (names are global). **Homepage URL:** this
+   repository's URL.
+3. **Webhook:** clear **Active**. The app receives no events; the workflow only borrows its identity.
+4. **Repository permissions**, and nothing else:
+   - **Contents: Read and write:** push the merge commits.
+   - **Pull requests: Read and write:** read the stack, and comment on a PR when a merge conflicts.
+   - **Workflows: Read and write:** merging `main` often brings workflow-file changes (harness rollouts), and
+     GitHub refuses those from an app without this permission.
+   - **Metadata: Read-only** is added automatically.
+5. **Where can this GitHub App be installed?** **Only on this account.**
+6. **Create GitHub App**. On its **General** page, note the **Client ID**. Under **Private keys**, choose
+   **Generate a private key**; a `.pem` file downloads.
+
+**Install it on the targets.** On the app's page, choose **Install App** → your account → **Only select
+repositories**, and pick the target repositories, such as the pilot and synthetic targets. Don't choose **All
+repositories**, and don't install it on the harness or eval repositories.
+
+**Give each target the credentials.** In each target repository:
+
+```bash
+gh variable set AFS_APP_CLIENT_ID --repo OWNER/TARGET --body "<Client ID>"
+gh secret set AFS_APP_PRIVATE_KEY --repo OWNER/TARGET < path/to/the-app.private-key.pem
+```
+
+Or use **Settings → Secrets and variables → Actions**: the **Variables** tab for `AFS_APP_CLIENT_ID`, and the
+**Secrets** tab for `AFS_APP_PRIVATE_KEY`, pasting the whole `.pem` file including its BEGIN and END lines.
+Then delete the downloaded `.pem`, or keep it in a password manager.
+
+**Check it.** **Actions → AFS stack refresh → Run workflow.** The log says "Pushing with a token from the AFS
+GitHub App". With no stacked PRs, it reports none and passes. When it's green, delete the old `AFS_STACK_TOKEN`
+secret if the repository has one. The workflow still uses that secret, with a warning, when the app isn't set up.
+
+**Keep it safe.**
+- **The private key is the credential.** Anyone holding it can mint tokens for every repository the app is
+  installed on. So install it only on targets.
+- **Protect `main`** with a ruleset that requires a pull request (ADR-0039). The refresh only pushes to PR
+  branches, so even a leaked key can't change `main`.
+- **Stricter isolation:** create one app per target repository, so a key leaked from one target can't touch
+  another.
+- **Rotate the key:** generate a new private key, update `AFS_APP_PRIVATE_KEY` in each target, then delete the old
+  key on the app's page. The client ID doesn't change.
 
 ## Slice completion and ticket reconciliation
 
