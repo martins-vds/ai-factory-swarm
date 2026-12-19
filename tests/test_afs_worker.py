@@ -555,6 +555,46 @@ class GitHubTrackerTest(unittest.TestCase):
                          ["git", "clone", "--quiet", "https://github.com/o/r.git", "/w/x"])
 
 
+class AuthTest(unittest.TestCase):
+    """Installing needs no sign-in; check names each one working needs."""
+
+    def runner(self, gh_ok=True, cred_out="protocol=https\nhost=github.com\nusername=x\npassword=t\n"):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw.get("env", {}).get("GIT_TERMINAL_PROMPT")))
+            ok = gh_ok if cmd[0] == "gh" else bool(cred_out)
+            return subprocess.CompletedProcess(cmd, 0 if ok else 1, stdout=cred_out if cmd[0] == "git" else "", stderr="")
+        return run, calls
+
+    def test_signed_in_everywhere_is_fine_and_git_is_never_allowed_to_prompt(self):
+        run, calls = self.runner()
+        self.assertEqual(aw.auth_problems(run=run, env={}, which=lambda c: c), [])
+        self.assertEqual(calls[1], (["git", "credential", "fill"], "0"))
+
+    def test_each_missing_sign_in_is_named_with_its_command(self):
+        run, _ = self.runner(gh_ok=False, cred_out="")
+        problems = aw.auth_problems(run=run, env={}, which=lambda c: c)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("run gh auth login", problems[0])
+        self.assertIn("run gh auth setup-git", problems[1])
+
+    def test_a_classic_pat_that_copilot_would_use_first_is_a_problem(self):
+        run, _ = self.runner()
+        bad = aw.auth_problems(run=run, env={"GH_TOKEN": "ghp_abc"}, which=lambda c: c)
+        self.assertTrue(any("GH_TOKEN holds a classic PAT" in p for p in bad))
+        # Copilot CLI reads COPILOT_GITHUB_TOKEN first: a fine-grained token there wins over a classic one later
+        self.assertEqual(aw.auth_problems(run=run, env={"COPILOT_GITHUB_TOKEN": "github_pat_x", "GITHUB_TOKEN": "ghp_y"},
+                                          which=lambda c: c), [])
+
+    def test_preflight_reports_sign_ins_once_the_tools_are_there(self):
+        cfg = config()
+        which = lambda c: c
+        problems = aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), agents_dir=pathlib.Path("/nonexistent"),
+                                auth=lambda: ["gh isn't signed in to github.com: run gh auth login"])
+        self.assertEqual(problems, ["gh isn't signed in to github.com: run gh auth login"])
+
+
 class PreflightTest(unittest.TestCase):
     def setUp(self):
         import tempfile
@@ -567,9 +607,9 @@ class PreflightTest(unittest.TestCase):
         agents = self.tmp / "agents"
         agents.mkdir()
         (agents / "my-helper.agent.md").write_text("x")
-        self.assertEqual(aw.preflight(config(), which=which, version=lambda c: (0, 11, 1), agents_dir=agents), [])
+        self.assertEqual(aw.preflight(config(), which=which, version=lambda c: (0, 11, 1), agents_dir=agents, auth=lambda: []), [])
         (agents / "afs-migrator.agent.md").write_text("x")
-        problems = aw.preflight(config(), which=which, version=lambda c: (0, 11, 1), agents_dir=agents)
+        problems = aw.preflight(config(), which=which, version=lambda c: (0, 11, 1), agents_dir=agents, auth=lambda: [])
         self.assertTrue(any("afs-migrator.agent.md" in p for p in problems))
 
     def test_the_session_runs_only_as_one_of_the_targets_own_agents(self):
@@ -594,12 +634,12 @@ class PreflightTest(unittest.TestCase):
         cfg = config()
         present = {"bwrap", "slirp4netns", "copilot", "gh", "git"}
         which = lambda c: c if c in present else None
-        self.assertEqual(aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), agents_dir=self.none), [])
-        self.assertTrue(any("bubblewrap" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 4, 0))))
+        self.assertEqual(aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), agents_dir=self.none, auth=lambda: []), [])
+        self.assertTrue(any("bubblewrap" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 4, 0), auth=lambda: [])))
         present.discard("slirp4netns")
-        self.assertTrue(any("slirp4netns" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1))))
+        self.assertTrue(any("slirp4netns" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), auth=lambda: [])))
         self.assertTrue(any("worker_id" in p for p in aw.preflight(config(worker_id="Bad ID"), which=which,
-                                                                  version=lambda c: (0, 11, 1))))
+                                                                  version=lambda c: (0, 11, 1), auth=lambda: [])))
 
 
 class ConfigureTest(unittest.TestCase):
@@ -658,7 +698,7 @@ class ConfigureTest(unittest.TestCase):
         self.assertIsNone(aw.deadline_for({"session_minutes": "unlimited"}, T0))
         self.assertEqual(aw.deadline_for({"session_minutes": 30}, T0), T0 + dt.timedelta(minutes=30))
         bad = aw.preflight(config(session_minutes="forever"), which=lambda c: c, version=lambda c: (0, 11, 1),
-                           agents_dir=self.path.parent / "none")
+                           agents_dir=self.path.parent / "none", auth=lambda: [])
         self.assertTrue(any("session_minutes" in p for p in bad))
 
     def test_an_invalid_given_setting_stops_with_what_to_use(self):

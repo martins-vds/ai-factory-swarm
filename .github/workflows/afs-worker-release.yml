@@ -22,5 +22,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \
-            --notes "AFS local worker. Install: see README.md in the archive (docs/local-workers.md)."
+          gh release create "$GITHUB_REF_NAME" dist/* tools/install-afs-worker.sh --title "$GITHUB_REF_NAME" \
+            --notes "AFS local worker. Install: download install-afs-worker.sh and run it (docs/local-workers.md)."

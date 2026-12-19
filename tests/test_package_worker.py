@@ -83,7 +83,7 @@ class InstallTest(unittest.TestCase):
             tar.extractall(self.tmp / "x", filter="data")
 
     def sh(self, *args, script=None, answers=""):
-        script = script or str(self.home / ".local/bin/afs-worker")
+        script = script or str(self.home / ".afs-worker/bin/afs-worker")
         return subprocess.run(["bash", script, *args], env=self.env, capture_output=True, text=True, timeout=120,
                               input=answers)
 
@@ -96,7 +96,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         afs = self.home / ".afs-worker"
         self.assertEqual(os.readlink(afs / "current"), str(afs / "releases/0.1.0"))
-        self.assertTrue((self.home / ".local/bin/afs-worker").exists())
+        self.assertTrue((self.home / ".afs-worker/bin/afs-worker").exists())
         uv = (self.tmp / "uv.log").read_text()
         self.assertIn(f"uv python install {PY}", uv)
         self.assertIn(f"uv venv --clear --python {PY} {afs / 'venv'}", uv)
@@ -157,6 +157,140 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("uv isn't on the PATH", r.stderr)
 
+
+FAKE_CURL = r"""#!/usr/bin/env bash
+# curl -fsSL [-o DEST] URL: the releases API lists FAKE_TAGS; a release download copies from FAKE_RELEASE.
+dest=""; url=""
+while (($#)); do case "$1" in -o) dest="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+echo "curl $url" >> "$NET_LOG"
+case "$url" in
+  https://api.github.com/repos/*/releases*)
+    printf '[{"tag_name": "other-v9.9.9"}'; for t in $FAKE_TAGS; do printf ', {"tag_name": "%s"}' "$t"; done; echo ']' ;;
+  https://github.com/*/releases/download/*)
+    [[ -z "$FAKE_CURL_DOWN" ]] || exit 22
+    tag="$(echo "$url" | sed 's#.*/download/\([^/]*\)/.*#\1#')"; file="${url##*/}"
+    [[ " $FAKE_TAGS " == *" $tag "* && -f "$FAKE_RELEASE/$file" ]] || exit 22
+    cp "$FAKE_RELEASE/$file" "$dest" ;;
+  *) exit 22 ;;
+esac
+"""
+
+FAKE_GH = """#!/usr/bin/env bash
+# gh release download TAG --repo R --pattern FILE --clobber: the fallback for a private --repo
+echo "gh $*" >> "$NET_LOG"
+[[ "$1 $2" == "release download" ]] || exit 2
+while (($#)); do [[ "$1" == --pattern ]] && file="$2"; shift; done
+cp "$FAKE_RELEASE/$file" .
+"""
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("sha256sum"), "needs bash and sha256sum")
+class InstallerTest(unittest.TestCase):
+    """tools/install-afs-worker.sh, piped into bash as `curl ... | bash -s -- ARGS` would: a verified install on the
+    PATH, with no gh needed for the public repository."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        # gh is a logging stand-in: the public install must never call it (it needs only curl, tar and sha256sum)
+        for name, text in (("uv", FAKE_UV), ("curl", FAKE_CURL), ("gh", FAKE_GH)):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        self.release = self.tmp / "release"
+        pw.build("0.1.0", self.release)
+        self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}", "UV_LOG": str(self.tmp / "uv.log"),
+                    "NET_LOG": str(self.tmp / "net.log"), "FAKE_RELEASE": str(self.release),
+                    "FAKE_TAGS": "afs-worker-v0.1.0 afs-worker-v0.0.9", "FAKE_CURL_DOWN": "",
+                    "AFS_WORKER_PYTHON": PY, "COPILOT_HOME": str(self.tmp / "copilot")}
+
+    def install(self, *args, ok=True):
+        script = (ROOT / "tools/install-afs-worker.sh").read_text()
+        r = subprocess.run(["bash", "-s", "--", *args], env=self.env, input=script, capture_output=True, text=True,
+                           timeout=120)
+        if ok:
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r
+
+    def bashrc(self):
+        return (self.home / ".bashrc").read_text()
+
+    def net(self):
+        return (self.tmp / "net.log").read_text()
+
+    def test_piped_into_bash_a_tag_and_a_folder_give_a_verified_install_on_the_path(self):
+        (self.home / ".bashrc").write_text("alias ll='ls -l'\n")
+        target = self.tmp / "tools/afs"
+        r = self.install("--tag", "0.1.0", "--dir", str(target), "--unattended", "--worker-id", "wsl-a",
+                         "--target", "o/r")
+        self.assertIn("curl https://github.com/martins-vds/ai-factory-swarm/releases/download/afs-worker-v0.1.0/"
+                      "afs-worker-0.1.0.tar.gz", self.net())
+        self.assertTrue((target / "bin/afs-worker").exists())
+        self.assertTrue((target / "releases/0.1.0/afs-worker").exists())
+        self.assertIn('worker_id: "wsl-a"', (target / "config.yaml").read_text())
+        self.assertIn(f'export PATH="{target}/bin:$PATH"', self.bashrc())
+        self.assertIn("alias ll='ls -l'", self.bashrc(), "the rest of .bashrc is kept")
+        self.assertIn("Fix what check reported", r.stdout, "check ran to the end (here it finds no sandbox)")
+        self.assertNotIn("gh release", self.net(), "a public install downloads without gh, so needs no sign-in")
+        self.assertIn("gh auth status", self.net(), "check then names the sign-ins working needs")
+        status = subprocess.run([str(target / "bin/afs-worker"), "status"], env=self.env, capture_output=True,
+                                text=True).stdout
+        self.assertIn(f"config:  {target}/config.yaml", status, "the installed command finds its own folder")
+
+    def test_the_latest_release_is_the_default_and_a_reinstall_keeps_one_path_block(self):
+        self.install("--dir", str(self.tmp / "a"), "--unattended")
+        self.assertIn("releases/download/afs-worker-v0.1.0/", self.net(), "the newest afs-worker tag, not other-v*")
+        self.install("--dir", str(self.tmp / "b"), "--unattended")
+        text = self.bashrc()
+        self.assertEqual(text.count("# >>> afs-worker >>>"), 1)
+        self.assertIn(f"{self.tmp}/b/bin", text)
+        self.assertNotIn(f"{self.tmp}/a/bin", text)
+
+    def test_no_path_leaves_bashrc_alone_and_help_works_through_a_pipe(self):
+        self.install("--dir", str(self.tmp / "a"), "--no-path", "--unattended")
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertIn("bash -s -- [--tag TAG]", self.install("--help").stdout)
+
+    def test_a_private_repo_falls_back_to_gh(self):
+        self.env["FAKE_CURL_DOWN"] = "1"
+        self.install("--tag", "v0.1.0", "--dir", str(self.tmp / "a"), "--unattended")
+        self.assertIn("gh release download afs-worker-v0.1.0", self.net())
+        self.assertTrue((self.tmp / "a/bin/afs-worker").exists())
+
+    def test_a_release_from_before_this_installer_still_lands_in_the_folder_and_on_the_path(self):
+        # afs-worker 0.1.0's wrapper links ~/.local/bin and knows its folder only from AFS_WORKER_HOME
+        old_root = self.tmp / "old"
+        for name, src in pw.CONTENTS.items():
+            (old_root / src).parent.mkdir(parents=True, exist_ok=True)
+            (old_root / src).write_bytes((ROOT / src).read_bytes())
+        wrapper = subprocess.run(["git", "-C", str(ROOT), "show", "f5f1821:tools/afs-worker.sh"], capture_output=True,
+                                 text=True)
+        if wrapper.returncode:
+            self.skipTest("the 0.1.0 wrapper isn't in this checkout's history")
+        (old_root / "tools/afs-worker.sh").write_text(wrapper.stdout)
+        shutil.rmtree(self.release)
+        pw.build("0.1.0", self.release, root=old_root)
+        target = self.tmp / "custom"
+        r = self.install("--tag", "0.1.0", "--dir", str(target), "--unattended", "--worker-id", "wsl-a")
+        self.assertNotIn("No such file", r.stdout + r.stderr)
+        self.assertTrue((target / "bin/afs-worker").exists())
+        self.assertIn(f'export AFS_WORKER_HOME="{target}"', self.bashrc())
+        env = {**self.env, "AFS_WORKER_HOME": str(target)}          # what a new shell gets from .bashrc
+        status = subprocess.run([str(target / "bin/afs-worker"), "status"], env=env, capture_output=True,
+                                text=True).stdout
+        self.assertIn(f"config:  {target}/config.yaml", status)
+
+    def test_a_bad_checksum_or_tag_installs_nothing(self):
+        (self.release / "afs-worker-0.1.0.tar.gz.sha256").write_text("0" * 64 + "  afs-worker-0.1.0.tar.gz\n")
+        r = self.install("--tag", "0.1.0", "--dir", str(self.tmp / "a"), "--unattended", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("checksum mismatch", r.stderr)
+        self.assertFalse((self.tmp / "a/bin").exists())
+        r = self.install("--tag", "latest", "--dir", str(self.tmp / "a"), ok=False)
+        self.assertIn("isn't afs-worker-vX.Y.Z", r.stderr)
 
 if __name__ == "__main__":
     unittest.main()

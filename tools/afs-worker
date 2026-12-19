@@ -209,7 +209,48 @@ def copilot_agents_dir():
     return pathlib.Path(os.path.expanduser(os.environ.get("COPILOT_HOME") or "~/.copilot")) / "agents"
 
 
-def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None):
+COPILOT_TOKEN_VARS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+
+
+def auth_problems(run=subprocess.run, env=None, which=shutil.which):
+    """The sign-ins the worker needs, by name. Installing needs none; working does:
+    - gh, for the tracker: claim, lease and relabel are writes (`gh auth login`);
+    - git, for the session's clone and its final push (`gh auth setup-git`);
+    - Copilot CLI uses COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN before its own login and gh's token, and doesn't
+      accept classic PATs (ghp_), so a classic PAT in one of those variables would fail every session (GitHub's
+      Copilot CLI authentication docs). With none set, it uses `copilot login`, else gh's token.
+    Whether the account has a Copilot plan isn't checked here: only a session can tell."""
+    env = os.environ if env is None else env
+    problems = []
+    quiet = {"capture_output": True, "text": True, "timeout": 30}
+    if which("gh"):
+        try:
+            signed_in = run(["gh", "auth", "status", "--hostname", "github.com"], **quiet).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            signed_in = False
+        if not signed_in:
+            problems.append("gh isn't signed in to github.com: run gh auth login")
+    try:
+        cred = run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\n\n",
+                   env={**env, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""},
+                   capture_output=True, text=True, timeout=30)
+        has_cred = cred.returncode == 0 and "password=" in cred.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        has_cred = False
+    if not has_cred:
+        problems.append("git has no credentials for github.com (the session's clone and final push): "
+                        "run gh auth setup-git")
+    for var in COPILOT_TOKEN_VARS:
+        if (env.get(var) or "").startswith("ghp_"):
+            problems.append(f"{var} holds a classic PAT (ghp_), which Copilot CLI doesn't accept and uses before your "
+                            "login: unset it, or use a fine-grained PAT")
+            break
+        if env.get(var):
+            break                                     # the variable Copilot CLI will use; later ones are ignored
+    return problems
+
+
+def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None, auth=None):
     """Problems that stop this machine from claiming work. A machine that can't sandbox never claims."""
     problems = []
     agents_dir = agents_dir or copilot_agents_dir()
@@ -245,6 +286,8 @@ def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None):
         problems.append("gh (GitHub CLI) isn't on the PATH")
     if not which("git"):
         problems.append("git isn't on the PATH")
+    else:
+        problems.extend((auth or auth_problems)())
     return problems
 
 

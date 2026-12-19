@@ -53,17 +53,44 @@ one of the same name, so the worker refuses to start while one is there.
 
 ## Install
 
+Installing needs no sign-in: the installer and the release are public, and uv's downloads are anonymous. Only
+working does. `afs-worker check`, which the installer runs last, names each missing sign-in and the command that
+fixes it:
+- **gh:** claiming, leasing and relabelling are writes (`gh auth login`).
+- **git:** the session's clone and its final push use these credentials (`gh auth setup-git`).
+- **Copilot CLI:** it uses `copilot login`, else gh's token. A classic PAT (`ghp_`) in `COPILOT_GITHUB_TOKEN`,
+  `GH_TOKEN` or `GITHUB_TOKEN` would override both and fail, so check reports it.
+
+
+One line, like uv's installer. It downloads a release, checks its SHA-256, installs it into a folder of your
+choice, and puts that folder on your PATH:
+
 ```bash
-gh release download --repo martins-vds/ai-factory-swarm --pattern 'afs-worker-*.tar.gz*' --dir /tmp/afsw \
-  "$(gh release list --repo martins-vds/ai-factory-swarm --json tagName \
-     --jq '[.[].tagName | select(startswith("afs-worker-v"))][0]')"
-(cd /tmp/afsw && sha256sum -c ./*.sha256) && tar -xzf /tmp/afsw/afs-worker-*.tar.gz -C /tmp/afsw
-/tmp/afsw/afs-worker-*/afs-worker.sh install
+curl -LsSf https://raw.githubusercontent.com/martins-vds/ai-factory-swarm/main/tools/install-afs-worker.sh \
+  | bash -s -- --tag afs-worker-v0.1.0 --dir ~/.afs-worker --target martins-vds/ai-factory-synthetic-target
+source ~/.bashrc
 ```
 
+| Option | Default |
+|---|---|
+| `--tag` (`afs-worker-vX.Y.Z`, `vX.Y.Z` or `X.Y.Z`) | the latest afs-worker release |
+| `--dir` (releases, venv, config and `bin/` live here) | `~/.afs-worker` |
+| `--repo` | `martins-vds/ai-factory-swarm` |
+| `--no-path` | the installer edits `~/.bashrc` |
+
+- **Settings:** any other option goes to the worker's setup (see Configure): `--worker-id`, `--target`,
+  `--unattended` and so on. Setup's questions read your terminal even through the pipe, and Enter keeps the
+  default. With no terminal (CI, cron), setup takes the defaults.
+- **`~/.bashrc`:** the installer keeps one marked block there. It adds `<folder>/bin` to the PATH and exports
+  `AFS_WORKER_HOME`. Reinstalling into another folder replaces the block rather than adding a second.
+- **Downloads:** it uses `curl` (the repository is public), and falls back to `gh` for a private `--repo`.
+- **Upgrades:** run it again with a newer tag. It upgrades in place and keeps your settings, as `afs-worker update`
+  does.
+- **Last step:** it runs `afs-worker check`.
+
 `install` does the following:
-- copies the release to `~/.afs-worker/releases/<version>` and points `~/.afs-worker/current` at it;
-- links `~/.local/bin/afs-worker`;
+- copies the release to `<folder>/releases/<version>` and points `<folder>/current` at it;
+- links `<folder>/bin/afs-worker`;
 - runs `setup`, which runs `uv python install 3.12`, builds a venv at `~/.afs-worker/venv` on that Python, installs
   the pinned requirements, then configures.
 
@@ -107,7 +134,7 @@ version differs.
 
 | Command | What it does |
 |---|---|
-| `afs-worker check` | Preflight: config, sandbox prerequisites, CLIs, no shadowing `afs-*` agents. Claims nothing. |
+| `afs-worker check` | Preflight: config, sandbox prerequisites, CLIs, no shadowing `afs-*` agents, and each sign-in the worker needs, by name (`gh auth login`, `gh auth setup-git`, no classic PAT where Copilot CLI looks first). Claims nothing. |
 | `afs-worker once` | Admit what fits once, then reconcile until those sessions end. Use it for drills. |
 | `afs-worker run` | The controller loop in the foreground, until Ctrl-C. |
 | `afs-worker start` | The controller loop in the background (log: `~/.afs-worker/worker.log`). It refuses if `check` fails. |
