@@ -27,6 +27,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # GitHub CLI, signed in as the account the worker acts for (for now, the operator): https://cli.github.com
 gh auth login
+gh auth setup-git            # git clone and the session's final push use these credentials
 
 # Copilot CLI, signed in once
 npm install -g @github/copilot

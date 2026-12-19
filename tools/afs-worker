@@ -189,7 +189,9 @@ class GitHub:
         return self.gh(f"repos/{repo}")["default_branch"]
 
     def clone_command(self, repo, path):
-        return ["gh", "repo", "clone", repo, str(path), "--", "--quiet"]
+        # Plain git over HTTPS, with the same credentials the session's final push uses (gh auth setup-git).
+        # `gh repo clone` resolves the repository through GraphQL, which some environments don't allow.
+        return ["git", "clone", "--quiet", f"https://github.com/{repo}.git", str(path)]
 
 
 # ---- preflight ------------------------------------------------------------------------------------------------
