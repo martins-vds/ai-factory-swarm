@@ -149,6 +149,7 @@ humans, and approved for cutover.
 | 84 | The stack refresh pushes with a GitHub App token: minted per run by `actions/create-github-app-token@v3`, scoped to the repository, with Contents, Pull requests and Workflows write; `AFS_STACK_TOKEN` is the fallback; setup in docs/operator-setup.md | [0084](adr/0084-the-stack-refresh-pushes-as-a-github-app.md) |
 | 85 | Local sessions start like cloud sessions: `afs-session-setup` (source, RTK, uv venv, services, snapshot, Understand Anything) from pins bootstrap writes beside `copilot-setup-steps`; a local session's tools live in its clone and its services are its own compose project with no published ports, reached by container address with **Allow local network** on | [0085](adr/0085-local-sessions-start-like-cloud-sessions.md) |
 | 86 | Tools are pinned per machine architecture: `assets` in the lock (x86_64 and aarch64; `asset` stays the x86_64 build cloud runners use); `afs-session-setup` installs the machine's build, so local workers run on ARM, such as WSL on Windows on ARM | [0086](adr/0086-tools-are-pinned-per-architecture.md) |
+| 87 | Local sessions reach their test services through socket files: a relay outside Copilot's sandbox serves `.afs-local/s/<service>-<port>.sock`, and `afs-run` listens on the profile's loopback ports inside it while its command runs; `services.env` unchanged, no "Allow local network" | [0087](adr/0087-local-sessions-reach-services-through-socket-files.md) |
 
 ---
 

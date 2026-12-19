@@ -20,11 +20,13 @@ copilot-setup-steps from. Before bootstrap there is no harness and no pins; step
 --env-file and --path-file get KEY=VALUE lines and PATH entries for the session (a cloud job passes $GITHUB_ENV
 and $GITHUB_PATH; the local worker passes files in the session's log folder and starts the agent with them).
 
---isolate NAME is for local sessions, which run in an OS sandbox that cannot reach the machine's localhost. The
-services start as their own compose project (afs-NAME) with no published ports, so parallel sessions don't share a
-database or fight over a port and nothing listens on the machine's interfaces. The session reaches each service at
-its container address: loopback hosts in the profile's services.env become that address, published ports its
-container port, and AFS_SERVICES_ENDPOINTS lists service=host:port for `afs-services check`.
+--isolate NAME is for local sessions, which run in Copilot CLI's OS sandbox. That sandbox reaches no TCP port on
+the machine and ends whatever a command started when the command finishes, but it reaches a Unix socket file in
+the session's folder (ADR-0087). So the services start as their own compose project (afs-NAME) with no published
+ports, so parallel sessions don't share a database or fight over a port, and nothing listens on the machine.
+A relay serves each published port as DIR/s/<service>-<port>.sock with the container behind it, and
+AFS_SERVICES_SOCKETS maps the profile's 127.0.0.1:<port> to it. Inside the sandbox, afs-run listens on those ports
+while its command runs, so services.env stays as the profile wrote it. `down` stops the relay and the services.
 """
 import argparse
 import json
@@ -34,7 +36,12 @@ import platform
 import shutil
 import subprocess
 import sys
+import signal
 import tempfile
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import afs_sockets  # noqa: E402  (beside this script, in the harness's tools)
 
 HARNESS = pathlib.Path(".migration/harness")
 PINS = HARNESS / "session-setup.json"
@@ -222,8 +229,13 @@ class Setup:
         # afs-services exports services.env itself ($GITHUB_ENV in a cloud job); --isolate rewrites it below
         run([self.python(), tools / "afs-services", "up"], cwd=self.root, env=env)
         if self.isolate:
-            self.export(COMPOSE_PROJECT_NAME=env["COMPOSE_PROJECT_NAME"], AFS_COMPOSE_OVERLAY=env["AFS_COMPOSE_OVERLAY"],
-                        **self.container_endpoints(services, env))
+            entries, targets = self.service_sockets(services, env)
+            if targets:
+                self.start_relay(targets)
+            # services.env stays as the profile wrote it: afs-run listens on those loopback ports in the sandbox
+            self.export(**{k: str(v) for k, v in (services.get("env") or {}).items()},
+                        COMPOSE_PROJECT_NAME=env["COMPOSE_PROJECT_NAME"], AFS_COMPOSE_OVERLAY=env["AFS_COMPOSE_OVERLAY"],
+                        **{afs_sockets.ENV: afs_sockets.render(entries)})
 
     def write_overlay(self, services):
         """No published ports: nothing on the machine's interfaces, no clash between parallel sessions.
@@ -237,14 +249,19 @@ class Setup:
     def compose(self, services, *args):
         return ["docker", "compose", "-f", str(self.root / services["compose"]), *args]
 
-    def container_endpoints(self, services, env):
+    def service_sockets(self, services, env):
+        """Each published port of each test service, as a socket file in the session's folder, with the
+        container's address behind it (ADR-0087): the sandbox reaches no TCP port on the machine."""
         base = subprocess.run(self.compose(services, "config", "--format", "json"), cwd=self.root, env={
             k: v for k, v in env.items() if k != "AFS_COMPOSE_OVERLAY"}, capture_output=True, text=True)
         if base.returncode:
             raise SetupError(f"services: docker compose config failed: {base.stderr.strip()}")
         defined = json.loads(base.stdout).get("services") or {}
-        endpoints, hosts, ports = [], {}, {}
+        entries, targets = [], []
         for name in services.get("test", []):
+            mapped = [p for p in (defined.get(name) or {}).get("ports") or [] if isinstance(p, dict)]
+            if not mapped:
+                continue
             cid = subprocess.run(self.compose(services, "-f", env["AFS_COMPOSE_OVERLAY"], "ps", "-q", name),
                                  cwd=self.root, env=env, capture_output=True, text=True).stdout.split()
             if not cid:
@@ -254,27 +271,42 @@ class Setup:
                                 capture_output=True, text=True).stdout.split()
             if not ip:
                 raise SetupError(f"services: {name}'s container has no network address")
-            mapped = [p for p in (defined.get(name) or {}).get("ports") or [] if isinstance(p, dict)]
             for p in mapped:
-                ports[str(p.get("published"))] = str(p["target"])
-                endpoints.append(f"{name}={ip[0]}:{p['target']}")
-            if mapped:
-                hosts[name] = ip[0]
-        rewritten = {}
-        for key, value in (services.get("env") or {}).items():
-            value = str(value)
-            if value in LOOPBACK:
-                if len(hosts) != 1:
-                    raise SetupError(f"services: services.env {key}={value} is a loopback host, and "
-                                     f"{len(hosts)} test services publish ports, so which container it means is "
-                                     "unclear; give each service its own host variable")
-                value = next(iter(hosts.values()))
-            elif value in ports:
-                value = ports[value]
-            rewritten[key] = value
-        return {**rewritten, "AFS_SERVICES_ENDPOINTS": " ".join(endpoints)}
+                host = p.get("host_ip") or "127.0.0.1"
+                host = "127.0.0.1" if host in LOOPBACK else host
+                path = str(self.home / "s" / f"{name}-{p['target']}.sock")
+                entries.append((host, int(p["published"]), path))
+                targets.append((path, ip[0], int(p["target"])))
+        return entries, targets
+
+    def start_relay(self, targets):
+        """The outside half: one process serving the socket files, in the session's process group, so a stop
+        that signals the group ends it too; `down` ends it otherwise."""
+        self.stop_relay()
+        log = open(self.home / "relay.log", "ab")
+        proc = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve()), "_relay", json.dumps(targets)],
+                                cwd=self.root, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        (self.home / "relay.pid").write_text(str(proc.pid), encoding="utf-8")
+        for _ in range(100):
+            if all(os.path.exists(path) for path, _, _ in targets):
+                return
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        raise SetupError(f"services: the socket relay didn't start (see {self.home / 'relay.log'})")
+
+    def stop_relay(self):
+        pid_file = self.home / "relay.pid"
+        if pid_file.is_file():
+            try:
+                os.kill(int(pid_file.read_text().strip()), signal.SIGTERM)
+            except (ValueError, ProcessLookupError, PermissionError):
+                pass
+            pid_file.unlink()
+        shutil.rmtree(self.home / "s", ignore_errors=True)
 
     def step_down(self):
+        self.stop_relay()
         profile = load_yaml(self.root / ".migration/profile.yaml") if (self.root / ".migration/profile.yaml").is_file() else {}
         services = profile.get("services") or {}
         if not services or not self.isolate or not shutil.which("docker"):
@@ -332,13 +364,17 @@ class Setup:
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["_relay"]:          # the outside half of ADR-0087, started by the services step
+        afs_sockets.relay([tuple(t) for t in json.loads(argv[1])])
+        return 0
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("steps", nargs="+", choices=[*STEPS, "all", "down"])
     ap.add_argument("--root", default=".", help="the target clone (default: here)")
     ap.add_argument("--home", default="~/.afs", help="where RTK, the venv and Understand Anything go")
     ap.add_argument("--env-file", help="append KEY=VALUE lines for the session here")
     ap.add_argument("--path-file", help="append PATH entries for the session here")
-    ap.add_argument("--isolate", metavar="NAME", help="services as compose project afs-NAME, reached by container address")
+    ap.add_argument("--isolate", metavar="NAME", help="services as compose project afs-NAME, reached through socket files (ADR-0087)")
     a = ap.parse_args(argv)
     steps = [s for x in a.steps for s in (STEPS if x == "all" else (x,))]
     setup = Setup(a.root, a.home, a.env_file, a.path_file, a.isolate)

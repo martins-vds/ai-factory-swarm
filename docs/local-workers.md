@@ -54,8 +54,9 @@ run `/sandbox config`:
 - **Credentials:** keep git and `gh` authentication on. The agent pushes and opens its PR through the credential
   proxy, and never sees the token.
 - **Network:** keep outbound connections allowed. If you add an allow-list, include `github.com` and
-  `api.github.com`. Turn **Allow local network** on: the sandbox can't reach localhost on Linux, so a session
-  reaches its test services at their container addresses, which count as local network (ADR-0085).
+  `api.github.com`. "Allow local network" isn't needed: on Linux the sandbox reaches no TCP port on the
+  machine even with it on, so a session reaches its test services through socket files in its folder
+  (ADR-0087).
 - **Bypass:** turn **Allow sandbox bypass** off. Bypass requests are on by default, and an approved bypass skips
   credential masking. With nobody there to approve, a blocked command must fail, not wait.
 
@@ -222,7 +223,16 @@ Each session is its own process group. It clones the target into a fresh folder,
 creates `local/<ticket>`, runs `afs-session-setup all` (ADR-0085) and then the agent in the sandbox, with the
 setup's PATH and environment. If setup fails, the agent never starts and the ticket is handed off. When the agent
 exits, or the session is stopped, the session takes its services down. A worker killed outright can leave an
-`afs-*` compose project behind: `docker compose ls`, then `docker compose -p <name> down -v`. It isn't a child that dies with the worker. A restarted
+`afs-*` compose project behind: `docker compose ls`, then `docker compose -p <name> down -v`.
+
+**How a session reaches its services (ADR-0087).** Copilot CLI's sandbox reaches no TCP port on the machine
+(loopback, WSL's address or a container's) and ends whatever a command starts when the command finishes. It
+does reach a socket file in the session's folder. So setup runs a relay from `.afs-local/s/<service>-<port>.sock`
+to each container, and `afs-run` listens on the profile's ports (`127.0.0.1:5432`) inside the sandbox while its
+command runs. Agents run every command that needs a service through `afs-run`, as they do for gates anyway.
+
+**Machine architecture.** RTK is pinned per architecture (ADR-0086), so a worker on ARM, such as WSL on
+Windows on ARM, gets the ARM build. It isn't a child that dies with the worker. A restarted
 worker finds it by its record (pid and start time) and keeps supervising it.
 
 ## Releasing (maintainers)

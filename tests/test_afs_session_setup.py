@@ -105,22 +105,45 @@ class ServicesTest(Base):
         self.assertEqual(up["argv"][:6], ["compose", "-f", "compose.yaml", "-f", str(overlay), "up"])
         self.assertIn("ports: !reset []", overlay.read_text(), "nothing listens on the machine's interfaces")
 
-    def test_the_session_reaches_each_service_at_its_container_address(self):
-        self.setup(isolate="s1").run_steps(["services"])
+    def test_the_session_reaches_each_service_through_a_socket_file(self):
+        setup = self.setup(isolate="s1")
+        self.addCleanup(setup.stop_relay)
+        self.assertEqual(setup.run_steps(["services"]), [])
         env = self.exported()
-        self.assertEqual(env["POSTGRES_HOST"], "172.18.0.5", "loopback becomes the container's address")
-        self.assertEqual(env["POSTGRES_PORT"], "5432", "a published port becomes the container port")
-        self.assertEqual(env["POSTGRES_DB"], "lending")
-        self.assertEqual(env["AFS_SERVICES_ENDPOINTS"], "db=172.18.0.5:5432")
+        sock = self.root / ".afs-local/s/db-5432.sock"
+        self.assertEqual(env["AFS_SERVICES_SOCKETS"], f"127.0.0.1:15432={sock}",
+                         "the profile's loopback port, served from a socket the sandbox can reach")
+        self.assertEqual((env["POSTGRES_HOST"], env["POSTGRES_PORT"]), ("127.0.0.1", "15432"),
+                         "services.env stays as the profile wrote it")
         self.assertEqual(env["COMPOSE_PROJECT_NAME"], "afs-s1")
+        self.assertTrue(sock.is_socket(), "the relay serves it")
+        pid = int((self.root / ".afs-local/relay.pid").read_text())
+        setup.run_steps(["down"])
+        self.assertFalse(sock.exists(), "down removes the sockets")
+        for _ in range(100):      # the relay is this test's child: reap it once it has gone
+            try:
+                if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                    break
+            except ChildProcessError:   # already reaped by subprocess's own clean-up: gone
+                break
+            import time
+            time.sleep(0.05)
+        else:
+            self.fail("down stops the relay")
 
-    def test_a_loopback_host_shared_by_two_published_services_is_refused(self):
+    def test_two_published_services_each_get_their_own_socket(self):
         profile = {"services": {**PROFILE["services"], "test": ["db", "mq"]}}
         self.harness(profile=profile)
         fake = FAKE_DOCKER.replace('"target": 5432}]}}', '"target": 5432}]}, "mq": {"ports": [{"published": "5672", '
                                                          '"target": 5672}]}}')
         executable(self.bin / "docker", fake)
-        self.assertEqual(self.setup(isolate="s1").run_steps(["services"]), ["services"])
+        (self.root / "compose.yaml").write_text(COMPOSE + "  mq:\n    image: rabbitmq\n    ports: [\"127.0.0.1:5672:5672\"]\n"
+                                              "    healthcheck: {test: [\"CMD\", \"true\"]}\n")
+        setup = self.setup(isolate="s1")
+        self.addCleanup(setup.stop_relay)
+        self.assertEqual(setup.run_steps(["services"]), [])
+        spec = self.exported()["AFS_SERVICES_SOCKETS"].split()
+        self.assertEqual([e.split("=")[0] for e in spec], ["127.0.0.1:15432", "127.0.0.1:5672"])
 
     def test_down_removes_only_the_sessions_project(self):
         self.setup(isolate="s1").run_steps(["down"])
