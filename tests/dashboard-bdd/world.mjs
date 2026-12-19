@@ -8,12 +8,11 @@ import { promisify } from "node:util";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const fakeGh = fileURLToPath(new URL("fake-gh.py", import.meta.url));
 const exec = promisify(execFile);
-export const repos = ["ai-factory-pilot-target", "ai-factory-synthetic-target", "ai-factory-eval", "ai-factory-swarm"];
-export const evalRepo = "ai-factory-eval";
-export const base = "eval/2026-11-18-4ra-r1/synthetic-ll-02";
+export const repos = ["ai-factory-pilot-target", "ai-factory-synthetic-target", "ai-factory-swarm"];
+export const cloudRepo = "ai-factory-synthetic-target";
+export const base = "main";
 export const bot = { login: "Copilot" };
-export const snapshotFiles = ["needs.json", "sessions.json", "trend.json", "trend-cases.json", "trend-coverage.json",
-    "health.json", "health-tickets.json"];
+export const snapshotFiles = ["needs.json", "sessions.json"];
 export const list = text => text.split(/,\s*/);
 export const github = (repo, path) => `https://github.com/martins-vds/${repo}/${path}`;
 
@@ -22,16 +21,10 @@ export class DashboardWorld {
         this.dir = await mkdtemp(join(tmpdir(), "afs-dashboard-bdd-"));
         this.now = Math.floor(Date.now() / 1000) * 1000;
         this.fixture = { repos: {} };
-        this.results = join(this.dir, "evals/results");
-        this.cases = join(this.dir, "evals/cases");
-        this.returns = join(this.dir, "target/.migration/returns");
         this.snapshots = join(this.dir, "snapshots");
         this.bin = join(this.dir, "bin");
-        const tools = join(this.dir, "tools");
-        await Promise.all([this.results, this.cases, this.returns, this.snapshots, this.bin, tools]
-            .map(path => mkdir(path, { recursive: true })));
+        await Promise.all([this.snapshots, this.bin].map(path => mkdir(path, { recursive: true })));
         await copyFile(fakeGh, join(this.bin, "gh"));
-        await writeFile(join(tools, "check_plan.py"), "FOLDED_INTO = {}\n");
         this.env = {
             PATH: `${this.bin}:${process.env.PATH}`,
             GH_TOKEN: "bdd-viewer-credential",
@@ -43,8 +36,9 @@ export class DashboardWorld {
     }
 
     ago(minutes) { return new Date(this.now - minutes * 60_000).toISOString(); }
-    data(repo = evalRepo) {
-        return this.fixture.repos[repo] ??= { pulls: [], issues: [], runs: [], files: {}, contents: {}, timeline: {}, commits: {} };
+    data(repo = cloudRepo) {
+        return this.fixture.repos[repo] ??= { pulls: [], issues: [], labelled: [], runs: [], files: {}, contents: {},
+            timeline: {}, commits: {}, pr_commits: {} };
     }
 
     pull(repo, n, { title = `PR #${n}`, draft = false, age = 30, branch = `copilot/pr-${n}`, author = { login: "viewer" }, baseRef = "main" } = {}) {
@@ -56,12 +50,29 @@ export class DashboardWorld {
         return row;
     }
 
+    /** A ticket for local workers: labels now, and its timeline of labelled events (name, minutes ago). */
+    localIssue(n, ticket, labels, events = [], repo = cloudRepo) {
+        const row = { number: n, state: "open", title: `Migrate ${ticket}`, created_at: this.ago(600), updated_at: this.ago(0),
+            body: `**Ticket:** \`${ticket}\`. **Role:** \`afs-migrator\`. **Base branch:** \`main\`.`,
+            html_url: github(repo, `issues/${n}`), labels: labels.map(name => ({ name })) };
+        this.data(repo).labelled.push(row);
+        this.data(repo).timeline[n] = events.map(([name, age]) => ({ event: "labeled", label: { name }, created_at: this.ago(age) }));
+        this.lastLocal = { repo, n, ticket };
+        return row;
+    }
+
+    lease(worker, minutesFromNow) {
+        const t = new Date(this.now + minutesFromNow * 60_000);
+        const p = v => String(v).padStart(2, "0");
+        return `afs:lease:${worker}:${t.getUTCFullYear()}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}T${p(t.getUTCHours())}${p(t.getUTCMinutes())}Z`;
+    }
+
     issue(n, age, pr) {
         this.data().issues.push({ number: n, state: "open", assignees: [bot], updated_at: this.ago(0),
-            title: "Migrate LL-02", body: "**Role:** `afs-migrator`", html_url: github(evalRepo, `issues/${n}`) });
+            title: "Migrate LL-02", body: "**Role:** `afs-migrator`", labels: [], html_url: github(cloudRepo, `issues/${n}`) });
         this.data().timeline[n] = [{ event: "assigned", assignee: bot, created_at: this.ago(age) }];
         if (pr) this.data().timeline[n].push({ event: "cross-referenced", source: { issue: {
-            ...pr, repository_url: `https://api.github.com/repos/martins-vds/${evalRepo}`, pull_request: {},
+            ...pr, repository_url: `https://api.github.com/repos/martins-vds/${cloudRepo}`, pull_request: {},
         } } });
         this.lastIssue = n;
     }
@@ -73,10 +84,7 @@ export class DashboardWorld {
     async generate(dataset) {
         await this.writeFixture();
         const out = join(this.snapshots, `${dataset}.json`);
-        const args = dataset === "trend"
-            ? ["--eval-root", this.dir, ...(this.withCoverage ? ["--target", join(this.dir, "target")] : [])]
-            : dataset === "health" ? ["--target", join(this.dir, "target")]
-            : repos.flatMap(repo => ["--repo", `martins-vds/${repo}`]);
+        const args = repos.flatMap(repo => ["--repo", `martins-vds/${repo}`]);
         const argv = [dataset, ...args, "--out", out];
         this.commands[dataset] = ["tools/afs-dashboard", ...argv].join(" ");
         await exec("python3", ["tools/afs-dashboard", ...argv], { cwd: root, env: { ...process.env, ...this.env } });
@@ -91,35 +99,6 @@ export class DashboardWorld {
             await writeFile(file, JSON.stringify(doc));
         }
         this.generatedAll = true;
-    }
-
-    async graded(family, date, cases, count, state = false) {
-        for (let i = 0; i < count; i++) {
-            const rows = {};
-            for (const { case: id, outcomes, minutes } of cases) {
-                const outcome = list(outcomes)[i];
-                if (outcome) rows[id] = { passed: outcome === "pass", ...(minutes ? { usage: { minutes: Number(minutes) } } : {}) };
-            }
-            await writeFile(join(this.results, `${date}-${family}-r${i + 1}.json`), JSON.stringify({ cases: rows }));
-        }
-        if (state) await writeFile(join(this.results, `${date}-${family}-r1.state.json`), "not a graded result");
-    }
-
-    async ticket(slice, id, { mutation, crap, seconds, flaky = 0 }) {
-        const mig = join(this.dir, "target/.migration");
-        for (const sub of ["plan", "evidence/runs", "evidence/flaky"]) await mkdir(join(mig, sub), { recursive: true });
-        const planFile = join(mig, "plan", `${slice}.tickets.yaml`);
-        let plan = "";
-        try { plan = await readFile(planFile, "utf8"); } catch { plan = `slice: ${slice}\ntickets:\n`; }
-        plan += `  - id: ${id}\n    role: afs-migrator\n    files: [src/${slice}/, tests/${slice}/]\n    blocked_by: []\n`;
-        await writeFile(planFile, plan);
-        await writeFile(join(mig, "profile.yaml"), "gates:\n  tests: [pytest -q]\n");
-        await writeFile(join(this.returns, `${id}.afs-migrator.yaml`), `ticket: ${id}\ngates: {mutation_changed: ${mutation}}\n`);
-        const head = "| UTC | Gate | Exit | Seconds | Command | Log SHA-256 | First highlight | Result |\n|---|---|---|---|---|---|---|---|\n";
-        await writeFile(join(mig, "evidence/runs", `${id}.md`), head +
-            `| 2026-11-20T10:00:00Z | crap | 0 | 2.0 | \`python crap.py\` | abc | - | gate=crap max=${crap} |\n` +
-            `| 2026-11-20T10:01:00Z | behaviour | 0 | ${seconds} | \`pytest -q\` | abc | - |  |\n`);
-        if (flaky) await writeFile(join(mig, "evidence/flaky", `${id}.md`), "# Flaky runs\n" + "\n## `pytest -q`\n".repeat(flaky));
     }
 
     async requestLog() {

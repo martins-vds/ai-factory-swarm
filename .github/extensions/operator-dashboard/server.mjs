@@ -7,12 +7,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const filenames = {
-    sessions: "sessions.json", needs: "needs.json", families: "trend.json",
-    cases: "trend-cases.json", coverage: "trend-coverage.json",
-    health: "health.json", healthTickets: "health-tickets.json",
-};
-const repos = ["pilot-target", "synthetic-target", "eval", "swarm"].flatMap(
+// ADR-0083: the dashboard shows what waits on the operator and what the agents are doing; nothing else.
+const filenames = { needs: "needs.json", sessions: "sessions.json" };
+const repos = ["pilot-target", "synthetic-target", "swarm"].flatMap(
     name => ["--repo", `martins-vds/ai-factory-${name}`],
 );
 const live = new Map();

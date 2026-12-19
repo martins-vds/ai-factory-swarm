@@ -6,7 +6,7 @@ await joinSession({
     canvases: [createCanvas({
         id: "operator-dashboard",
         displayName: "Operator dashboard",
-        description: "Read-only view of operator needs, Copilot sessions, and eval evidence.",
+        description: "Read-only view of what waits on the operator and the cloud and local agent sessions, with their activity and cost.",
         inputSchema: { type: "object", additionalProperties: false },
         actions: [{
             name: "dataset_status",

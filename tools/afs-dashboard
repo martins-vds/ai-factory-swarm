@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Data for the operator's dashboard: what waits on the operator, and how the eval has moved.
+"""Data for the operator's dashboard: what waits on the operator, and what the agents are doing (ADR-0083).
 
     afs-dashboard needs --repo OWNER/REPO [--repo ...] --out needs.json
     afs-dashboard sessions --repo OWNER/REPO [--repo ...] --out sessions.json
@@ -12,6 +12,18 @@
 - Ready (non-draft) pull requests: the operator merges.
 - Slice acceptances waiting for the side-by-side check: an open PR whose slice coordinator return says
   `human_check: requested` (ADR-0031). The operator compares and approves; nothing here marks it passed.
+- Tickets a local worker handed off (`afs:handoff`, ADR-0080): a human looks at them.
+
+`sessions` lists cloud and local sessions, running and finished in the last SESSION_DAYS days:
+- **Cloud** (`where: cloud`): Copilot-assigned issues and their `[WIP]` PRs.
+- **Local** (`where: <worker id>`), from the labels the worker keeps (ADR-0080, ADR-0081): `queued` (labelled
+  `afs:worker:local`, not claimed), `running` (a lease, which names the worker and its expiry), `lapsed` (claimed,
+  no lease, not finished), `finished` (`afs:delivered` or `afs:handoff`, which is its `outcome`).
+- Each row's `events`: assignment or claim, lease, PR opened, commits, ready, merged or closed, delivered or
+  handed off.
+- A finished session's `cost` and `activity` come from the session records its PR adds (ADR-0082): credits (with
+  `verified` from the target's `billing/verdicts.json`), output tokens, premium requests, models, and the
+  tools it ran.
 
 The dashboard only shows these; it never approves, merges or signs off.
 
@@ -52,6 +64,12 @@ import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
+SESSION_DAYS = 7
+LOCAL, CLAIMED, DELIVERED, HANDOFF = "afs:worker:local", "afs:claimed", "afs:delivered", "afs:handoff"
+LEASE = re.compile(r"^afs:lease:([a-z0-9-]{1,20}):(\d{8}T\d{4}Z)$")
+DECLARED_TICKET = (re.compile(r"\*\*Ticket:\*\*\s*`([^`\s]+)`"),
+                   re.compile(r"\*\*Role:\*\*\s*`afs-[a-z-]+`,\s*ticket\s*`([^`\s]+)`"))
+COST_RECORD = re.compile(r"^\.migration/costs/[A-Za-z0-9._-]+\.json$")
 FAMILY = re.compile(r"^(?P<date>\d{4}-\d{2}-\d{2})-(?P<name>.+)-r(?P<n>\d+)\.json$")
 
 
@@ -66,6 +84,22 @@ def gh(path, *args):
     if "Accept: application/vnd.github.raw" in args:
         return r.stdout
     return json.loads(r.stdout or "null")
+
+
+def optional(path, *args):
+    """gh(), or None when the path doesn't exist (a 404)."""
+    try:
+        return gh(path, *args)
+    except SystemExit as exc:
+        if "404" in str(exc) or "Not Found" in str(exc):
+            return None
+        raise
+
+
+def raw(repo, path, ref=None, cache=None):
+    query = f"?ref={urllib.parse.quote(ref, safe='')}" if ref else ""
+    return optional(f"repos/{repo}/contents/{urllib.parse.quote(path)}{query}", "-H", "Accept: application/vnd.github.raw",
+                    *(("--cache", cache) if cache else ()))
 
 
 def pages(path, key=None, *, cache=None):
@@ -100,6 +134,19 @@ def approval_needs(repo, pulls=()):
     return rows
 
 
+def handoff_needs(repo):
+    """Open tickets a local worker handed off (ADR-0080): waiting since the handoff label was added."""
+    rows = []
+    for issue in pages(f"repos/{repo}/issues?labels={urllib.parse.quote(HANDOFF)}&state=open&per_page=100"):
+        if "pull_request" in issue:
+            continue
+        added = [e["created_at"] for e in timeline(repo, issue["number"], cache="10m")
+                 if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == HANDOFF]
+        rows.append({"kind": "Handed-off ticket", "repo": repo, "number": issue["number"], "title": issue["title"],
+                     "url": issue["html_url"], "waiting_since": max(added, default=issue["updated_at"])})
+    return rows
+
+
 def needs(repos):
     rows = []
     for repo in repos:
@@ -121,6 +168,7 @@ def needs(repos):
                     if re.search(r"^\s*human_check:\s*requested\b", text, re.M):
                         rows.append({"kind": "Side-by-side check", **base})
                         break
+        rows.extend(handoff_needs(repo))
     for r in rows:
         r.setdefault("id", f"{r['kind']}: {r['repo']} #{r['number']}")
     rows.sort(key=lambda r: r["waiting_since"])
@@ -151,6 +199,172 @@ def session_metadata(issue, pr):
             "ticket": ticket[0].upper() if ticket else None, "run": run, "case": case}
 
 
+def lease_of(name):
+    m = LEASE.match(name or "")
+    if not m:
+        return None
+    expiry = dt.datetime.strptime(m[2], "%Y%m%dT%H%MZ").replace(tzinfo=dt.timezone.utc)
+    return m[1], expiry.isoformat().replace("+00:00", "Z")
+
+
+def label_name(event):
+    return (event.get("label") or {}).get("name") or ""
+
+
+def verdicts(repo):
+    """The target's daily verdicts on sessions' credits (ADR-0082), by day; {} when there are none."""
+    text = raw(repo, ".migration/costs/billing/verdicts.json", cache="30m")
+    try:
+        return (json.loads(text) or {}).get("days") or {} if text else {}
+    except ValueError:
+        return {}
+
+
+def session_cost(repo, pr, days):
+    """Cost and tool activity of a finished session, from the session records its PR adds (ADR-0082)."""
+    records = []
+    for f in pages(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100", cache="10m"):
+        if COST_RECORD.match(f["filename"]) and f.get("status") == "added":
+            text = raw((pr["head"].get("repo") or {}).get("full_name") or repo, f["filename"], pr["head"]["sha"],
+                       cache="24h")
+            try:
+                records.append(json.loads(text)) if text else None
+            except ValueError:
+                continue
+    if not records:
+        return None, [], {}
+    credits = [(r.get("usage_checkpoint") or {}).get("credits") for r in records]
+    known = all(c is not None for c in credits)
+    when = {(r.get("ended_at") or r.get("recorded_at") or "")[:10] for r in records}
+    counts = collections.Counter()
+    for r in records:
+        counts.update(r.get("tool_counts") or {})
+    activity = sorted((a for r in records for a in r.get("activity") or []), key=lambda a: a.get("at") or "")
+    cost = {"credits": round(sum(credits), 2) if known else None,
+            "verified": known and all((days.get(d) or {}).get("verified") for d in when),
+            "output_tokens": sum(int(m.get("output") or 0) for r in records for m in (r.get("models") or {}).values()),
+            "premium_requests": sum(int((r.get("usage_checkpoint") or {}).get("premium_requests") or 0)
+                                    for r in records) or None,
+            "models": sorted({m for r in records for m in r.get("models") or {}}),
+            "records": len(records)}
+    return cost, activity[-300:], dict(counts.most_common())
+
+
+def session_events(repo, events, pr, start):
+    """What happened to a session, oldest first: from the issue's timeline and its PR."""
+    out, leases = [], []
+    for e in events:
+        at, kind, name = e.get("created_at"), e.get("event"), label_name(e)
+        if not at or at < start:
+            continue
+        if kind == "assigned" and copilot(e.get("assignee")):
+            out.append({"at": at, "kind": "assigned", "text": "Assigned to Copilot"})
+        elif kind == "labeled" and name == CLAIMED:
+            out.append({"at": at, "kind": "claimed", "text": "Claimed by a local worker"})
+        elif kind == "labeled" and lease_of(name):
+            leases.append((at, lease_of(name)))
+        elif kind == "labeled" and name in (DELIVERED, HANDOFF):
+            out.append({"at": at, "kind": name.split(":")[1], "text": "Delivered" if name == DELIVERED else "Handed off"})
+        elif kind == "unlabeled" and name == LOCAL:
+            out.append({"at": at, "kind": "cancelled", "text": "Cancelled: afs:worker:local removed"})
+        elif kind == "closed":
+            out.append({"at": at, "kind": "closed", "text": "Issue closed"})
+    if leases:
+        (first_at, (worker, expiry)), (last_at, (_, last_expiry)) = leases[0], leases[-1]
+        out.append({"at": first_at, "kind": "lease", "text": f"Lease taken by {worker}"})
+        if len(leases) > 1:
+            out.append({"at": last_at, "kind": "lease", "text": f"Lease renewed {len(leases) - 1} time(s); "
+                                                                f"now to {last_expiry[11:16]}Z"})
+    if pr:
+        out.append({"at": pr["created_at"], "kind": "pr", "text": f"PR #{pr['number']} opened",
+                    "url": pr.get("html_url")})
+        for c in pages(f"repos/{repo}/pulls/{pr['number']}/commits?per_page=100", cache="2m")[-20:]:
+            commit = c.get("commit") or {}
+            at = (commit.get("committer") or {}).get("date")
+            if at:
+                out.append({"at": at, "kind": "commit", "url": c.get("html_url"),
+                            "text": f"Commit {c.get('sha', '')[:7]}: {(commit.get('message') or '').splitlines()[0][:100]}"})
+        for e in timeline(repo, pr["number"], cache="2m"):
+            rename = e.get("rename") or {}
+            if e.get("event") == "renamed" and rename.get("from", "").startswith("[WIP]") \
+                    and not rename.get("to", "").startswith("[WIP]"):
+                out.append({"at": e["created_at"], "kind": "ready", "text": "Marked ready ([WIP] dropped)"})
+        if pr.get("merged_at"):
+            out.append({"at": pr["merged_at"], "kind": "merged", "text": f"PR #{pr['number']} merged"})
+        elif pr.get("state") == "closed" and pr.get("closed_at"):
+            out.append({"at": pr["closed_at"], "kind": "closed", "text": f"PR #{pr['number']} closed"})
+    return sorted(out, key=lambda e: e["at"])
+
+
+def details(repo, events, pr, start, finished, days):
+    cost, activity, counts = session_cost(repo, pr, days) if (finished and pr) else (None, [], {})
+    return {"events": session_events(repo, events, pr, start), "cost": cost, "activity": activity,
+            "tool_counts": counts}
+
+
+def declared_ticket(body):
+    return next((m.group(1) for m in (r.search(body or "") for r in DECLARED_TICKET) if m), None)
+
+
+def local_sessions(repo, now, approvals=(), days=None):
+    """Local sessions from the labels the worker keeps (ADR-0080, ADR-0081)."""
+    days = verdicts(repo) if days is None else days
+    cutoff = now - dt.timedelta(days=SESSION_DAYS)
+    label = urllib.parse.quote(LOCAL)
+    issues = pages(f"repos/{repo}/issues?labels={label}&state=open&per_page=100")
+    issues += pages(f"repos/{repo}/issues?labels={label}&state=closed&since={urllib.parse.quote(cutoff.isoformat())}"
+                    "&per_page=100")
+    by_branch = {a["branch"]: a for a in approvals}
+    rows = []
+    for issue in issues:
+        if "pull_request" in issue:
+            continue
+        n, labels = issue["number"], [l["name"] for l in issue.get("labels") or []]
+        events = timeline(repo, n, cache="2m" if issue["state"] == "open" else "30m")
+        meta = session_metadata(issue, None)
+        meta["ticket"] = declared_ticket(issue.get("body")) or meta["ticket"]
+        base = {"repo": repo, "issue": n, "kind": "local", "url": issue["html_url"], "base": None,
+                "last_commit_at": None, "approval": None, "lease_expires_at": None, "outcome": None, **meta}
+        claims = [e["created_at"] for e in events if e.get("event") == "labeled" and label_name(e) == CLAIMED]
+        if not claims:
+            if issue["state"] == "open" and not {DELIVERED, HANDOFF} & set(labels):
+                queued = [e["created_at"] for e in events if e.get("event") == "labeled" and label_name(e) == LOCAL]
+                rows.append({**base, "pr": None, "where": "local", "status": "queued",
+                             "started_at": max(queued, default=issue["created_at"]), "finished_at": None,
+                             "events": [], "cost": None, "activity": [], "tool_counts": {}})
+            continue
+        start = claims[-1]
+        ends = sorted((e["created_at"], label_name(e)) for e in events if e.get("event") == "labeled"
+                      and label_name(e) in (DELIVERED, HANDOFF) and e["created_at"] >= start)
+        leased = [lease_of(label_name(e)) for e in events if e.get("event") == "labeled" and lease_of(label_name(e))
+                  and e["created_at"] >= start]
+        current = [lease_of(l) for l in labels if lease_of(l)]
+        worker = (current or leased or [("local", None)])[-1][0]
+        finished_at, outcome = (ends[0][0], ends[0][1].split(":")[1]) if ends else (None, None)
+        if finished_at and timestamp(finished_at) < cutoff:
+            continue
+        pr = None
+        for event in events:
+            source = (event.get("source") or {}).get("issue") or {}
+            if "pull_request" in source and source.get("repository_url", "").endswith(f"/repos/{repo}"):
+                candidate = gh(f"repos/{repo}/pulls/{source['number']}", "--cache", "2m")
+                if candidate["head"]["ref"].startswith("local/"):
+                    pr = candidate
+        if pr is None and meta["ticket"]:
+            owner = repo.split("/")[0]
+            found = pages(f"repos/{repo}/pulls?head={owner}:{urllib.parse.quote('local/' + meta['ticket'], safe='')}"
+                          "&state=all&per_page=100", cache="2m")
+            pr = found[-1] if found else None
+        status = "finished" if finished_at else "running" if current else "lapsed"
+        rows.append({**base, "pr": pr["number"] if pr else None, "url": pr["html_url"] if pr else issue["html_url"],
+                     "base": pr["base"]["ref"] if pr else None, "where": worker, "status": status,
+                     "outcome": outcome, "started_at": start, "finished_at": finished_at,
+                     "lease_expires_at": current[-1][1] if current else None,
+                     "approval": by_branch.get(pr["head"]["ref"]) if pr and pr["state"] == "open" else None,
+                     **details(repo, events, pr, start, bool(finished_at), days)})
+    return rows
+
+
 def timeline(repo, number, *, cache=None):
     return pages(f"repos/{repo}/issues/{number}/timeline?per_page=100", cache=cache)
 
@@ -163,8 +377,9 @@ def session_end(repo, pr, cutoff):
     return ended if ended and timestamp(ended) >= cutoff else None
 
 
-def repo_sessions(repo, now):
-    cutoff = now - dt.timedelta(hours=24)
+def repo_sessions(repo, now, days=None):
+    days = verdicts(repo) if days is None else days
+    cutoff = now - dt.timedelta(days=SESSION_DAYS)
     prefix = f"repos/{repo}"
     assigned = f"{prefix}/issues?assignee=copilot-swe-agent%5Bbot%5D&per_page=100"
     issues = pages(f"{assigned}&state=open")
@@ -223,15 +438,18 @@ def repo_sessions(repo, now):
                 last_commit_at = (commit.get("commit", {}).get("committer") or {}).get("date")
             rows.append({"repo": repo, "issue": number, "pr": pr["number"] if pr else None,
                          "url": pr["html_url"] if pr else issue["html_url"],
-                         "base": pr["base"]["ref"] if pr else None,
+                         "base": pr["base"]["ref"] if pr else None, "kind": "cloud", "where": "cloud",
                          "started_at": start, "finished_at": ended, "last_commit_at": last_commit_at,
                          "status": "finished" if ended else "running" if pr else "starting",
+                         "outcome": ("merged" if pr.get("merged_at") else "finished") if ended else None,
+                         "lease_expires_at": None,
                          "approval": by_branch.get(pr["head"]["ref"]) if active_pr else None,
-                         **session_metadata(issue, pr)})
+                         **session_metadata(issue, pr), **details(repo, events, pr, start, bool(ended), days)})
         return rows
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-        return [row for rows in executor.map(collect, issues.values()) for row in rows]
+        cloud = [row for rows in executor.map(collect, issues.values()) for row in rows]
+    return cloud + local_sessions(repo, now, approvals, days)
 
 
 def sessions(repos):
