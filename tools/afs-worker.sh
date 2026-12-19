@@ -4,8 +4,9 @@
 # Ships in the afs-worker release archive next to the worker. The worker runs in its own uv virtual
 # environment with a pinned Python, so nothing depends on the Python installed on the machine.
 #
-#   ./afs-worker.sh install [SETTINGS]  from an extracted release: copy it under ~/.afs-worker, link
-#                                    ~/.local/bin/afs-worker, then set up
+#   ./afs-worker.sh install [SETTINGS]  from an extracted release: copy it under $AFS_WORKER_HOME, link
+#                                    $AFS_WORKER_HOME/bin/afs-worker, then set up (install-afs-worker.sh does all
+#                                    of this from a tag, and puts that bin folder on the PATH)
 #   afs-worker setup [SETTINGS]      uv: install the pinned Python, (re)create the venv, install requirements;
 #                                    then configure
 #   afs-worker configure [SETTINGS]  write the config: every setting, given, asked for or defaulted
@@ -31,11 +32,19 @@
 # AFS_WORKER_PYTHON (3.12, the harness CI's version), AFS_WORKER_REPO (martins-vds/ai-factory-swarm).
 set -euo pipefail
 
-AFS_HOME="${AFS_WORKER_HOME:-$HOME/.afs-worker}"
-CONFIG="${AFS_WORKER_CONFIG:-$AFS_HOME/config.yaml}"
 PY_VERSION="${AFS_WORKER_PYTHON:-3.12}"
 REPO="${AFS_WORKER_REPO:-martins-vds/ai-factory-swarm}"
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# An installed copy lives in <home>/releases/<version>: it finds its home from there, so a custom install
+# folder needs no environment variable. An extracted archive uses AFS_WORKER_HOME, else ~/.afs-worker.
+if [[ -n "${AFS_WORKER_HOME:-}" ]]; then
+  AFS_HOME="$AFS_WORKER_HOME"
+elif [[ "$(basename "$(dirname "$HERE")")" == releases && -f "$HERE/VERSION" ]]; then
+  AFS_HOME="$(cd "$HERE/../.." && pwd)"
+else
+  AFS_HOME="$HOME/.afs-worker"
+fi
+CONFIG="${AFS_WORKER_CONFIG:-$AFS_HOME/config.yaml}"
 VENV="$AFS_HOME/venv"
 PIDFILE="$AFS_HOME/worker.pid"
 LOGFILE="$AFS_HOME/worker.log"
@@ -56,15 +65,15 @@ cmd_install() {
   v="$(version)"
   [[ "$v" != dev ]] || die "install runs from an extracted release archive (it has a VERSION file)"
   dest="$AFS_HOME/releases/$v"
-  mkdir -p "$dest" "$HOME/.local/bin"
+  mkdir -p "$dest" "$AFS_HOME/bin"
   if [[ "$HERE" != "$dest" ]]; then
     for f in "${FILES[@]}"; do cp "$HERE/$f" "$dest/$f"; done
   fi
   chmod +x "$dest/afs-worker" "$dest/afs-worker.sh"
   ln -sfn "$dest" "$AFS_HOME/current"
-  ln -sfn "$AFS_HOME/current/afs-worker.sh" "$HOME/.local/bin/afs-worker"
-  echo "afs-worker $v installed in $dest; command: $HOME/.local/bin/afs-worker"
-  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "note: add ~/.local/bin to your PATH";; esac
+  ln -sfn "$AFS_HOME/current/afs-worker.sh" "$AFS_HOME/bin/afs-worker"
+  echo "afs-worker $v installed in $dest; command: $AFS_HOME/bin/afs-worker"
+  case ":$PATH:" in *":$AFS_HOME/bin:"*) ;; *) echo "note: $AFS_HOME/bin isn't on your PATH yet";; esac
   "$dest/afs-worker.sh" setup "${opts[@]}"
 }
 
@@ -166,7 +175,7 @@ cmd_update() {
   (cd "$tmp" && sha256sum -c ./*.sha256) || die "checksum mismatch for $tag; nothing installed"
   tar -xzf "$tmp"/afs-worker-*.tar.gz -C "$tmp"
   running && { was_running=1; cmd_stop; }
-  "$tmp"/afs-worker-*/afs-worker.sh install --unattended
+  AFS_WORKER_HOME="$AFS_HOME" "$tmp"/afs-worker-*/afs-worker.sh install --unattended
   [[ -n "$was_running" ]] && "$AFS_HOME/current/afs-worker.sh" start
   return 0
 }
@@ -183,6 +192,6 @@ case "${1:-help}" in
   logs) touch "$LOGFILE"; exec tail -n 100 -f "$LOGFILE" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

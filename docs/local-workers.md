@@ -52,17 +52,35 @@ one of the same name, so the worker refuses to start while one is there.
 
 ## Install
 
+One line, like uv's installer. It downloads a release, checks its SHA-256, installs it into a folder of your
+choice, and puts that folder on your PATH:
+
 ```bash
-gh release download --repo martins-vds/ai-factory-swarm --pattern 'afs-worker-*.tar.gz*' --dir /tmp/afsw \
-  "$(gh release list --repo martins-vds/ai-factory-swarm --json tagName \
-     --jq '[.[].tagName | select(startswith("afs-worker-v"))][0]')"
-(cd /tmp/afsw && sha256sum -c ./*.sha256) && tar -xzf /tmp/afsw/afs-worker-*.tar.gz -C /tmp/afsw
-/tmp/afsw/afs-worker-*/afs-worker.sh install
+curl -LsSf https://raw.githubusercontent.com/martins-vds/ai-factory-swarm/main/tools/install-afs-worker.sh \
+  | bash -s -- --tag afs-worker-v0.1.0 --dir ~/.afs-worker --target martins-vds/ai-factory-synthetic-target
+source ~/.bashrc
 ```
 
+| Option | Default |
+|---|---|
+| `--tag` (`afs-worker-vX.Y.Z`, `vX.Y.Z` or `X.Y.Z`) | the latest afs-worker release |
+| `--dir` (releases, venv, config and `bin/` live here) | `~/.afs-worker` |
+| `--repo` | `martins-vds/ai-factory-swarm` |
+| `--no-path` | the installer edits `~/.bashrc` |
+
+- **Settings:** any other option goes to the worker's setup (see Configure): `--worker-id`, `--target`,
+  `--unattended` and so on. Setup's questions read your terminal even through the pipe, and Enter keeps the
+  default. With no terminal (CI, cron), setup takes the defaults.
+- **`~/.bashrc`:** the installer keeps one marked block there. It adds `<folder>/bin` to the PATH and exports
+  `AFS_WORKER_HOME`. Reinstalling into another folder replaces the block rather than adding a second.
+- **Downloads:** it uses `curl` (the repository is public), and falls back to `gh` for a private `--repo`.
+- **Upgrades:** run it again with a newer tag. It upgrades in place and keeps your settings, as `afs-worker update`
+  does.
+- **Last step:** it runs `afs-worker check`.
+
 `install` does the following:
-- copies the release to `~/.afs-worker/releases/<version>` and points `~/.afs-worker/current` at it;
-- links `~/.local/bin/afs-worker`;
+- copies the release to `<folder>/releases/<version>` and points `<folder>/current` at it;
+- links `<folder>/bin/afs-worker`;
 - runs `setup`, which runs `uv python install 3.12`, builds a venv at `~/.afs-worker/venv` on that Python, installs
   the pinned requirements, then configures.
 
