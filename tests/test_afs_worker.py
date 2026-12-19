@@ -548,6 +548,13 @@ class RealProcessTest(unittest.TestCase):
         self.assertEqual(w.records.all(), [])
 
 
+class GitHubTrackerTest(unittest.TestCase):
+    def test_a_session_clones_with_plain_git_not_graphql(self):
+        # `gh repo clone` resolves the repository through GraphQL, which some environments refuse (live drill).
+        self.assertEqual(aw.GitHub().clone_command("o/r", "/w/x"),
+                         ["git", "clone", "--quiet", "https://github.com/o/r.git", "/w/x"])
+
+
 class PreflightTest(unittest.TestCase):
     def setUp(self):
         import tempfile
