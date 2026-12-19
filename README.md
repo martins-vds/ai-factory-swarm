@@ -93,6 +93,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `bootstrap.py`: install the harness into a target; writes the generated workflows
 - `check_installed.py`: installed harness files are unchanged
 - `check_lock.py`: the pinned skill menu
+- `afs_fetch.py`: shallow-fetches one pinned commit from GitHub with a time limit and retries; bootstrap, `check_lock.py` and `vendor_skills.py` use it, since a single fetch failed CI at random
 - `vendor_skills.py`: refresh or drift-check the `afs-` skill copies
 - `gen_return_schema.py`: build `return.schema.json` from the agents' return contracts
 

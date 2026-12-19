@@ -17,6 +17,8 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from afs_fetch import shallow_fetch  # noqa: E402
 ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"}
 ROLES = {"program-orchestrator", "analyst", "characterizer", "planner",
          "migrator", "specialist-migrator", "verifier", "auditor"}
@@ -28,8 +30,7 @@ def path_exists_remote(repo, commit, path, cache):
     if repo not in cache:
         d = tempfile.mkdtemp()
         subprocess.run(["git", "init", "-q", d], check=True)
-        subprocess.run(["git", "-C", d, "fetch", "-q", "--depth", "1", "--filter=blob:none",
-                        f"https://github.com/{repo}", commit], check=True)
+        shallow_fetch(d, repo, commit, "--filter=blob:none")
         cache[repo] = d
     return subprocess.run(["git", "-C", cache[repo], "cat-file", "-e", f"{commit}:{path}" if path != "." else commit],
                           capture_output=True).returncode == 0
