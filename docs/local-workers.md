@@ -32,7 +32,19 @@ gh auth setup-git            # git clone and the session's final push use these 
 # Copilot CLI, signed in once
 npm install -g @github/copilot
 copilot                                  # /login, then /exit
+
+# Docker, for the target's test services (Docker Engine in the distribution, or Docker Desktop's WSL
+# integration). Compose 2.24 or later.
+docker version; docker compose version
+
+# What the target's stack needs, that cloud runners preinstall. For the synthetic target (Java 17, Maven):
+sudo apt install -y openjdk-17-jdk maven
 ```
+
+Each session prepares its own clone with `afs-session-setup`, as a cloud session does (ADR-0085): the pinned
+source read-only in `.source`, RTK and a uv venv with the pinned Python under the clone's `.afs-local/`, and the
+test services as the session's own compose project. The only thing kept in your home folder is Playwright's browser
+cache (`~/.cache/ms-playwright`), shared by sessions.
 
 ### Copilot's sandbox settings (once, interactively)
 
@@ -42,7 +54,8 @@ run `/sandbox config`:
 - **Credentials:** keep git and `gh` authentication on. The agent pushes and opens its PR through the credential
   proxy, and never sees the token.
 - **Network:** keep outbound connections allowed. If you add an allow-list, include `github.com` and
-  `api.github.com`.
+  `api.github.com`. Turn **Allow local network** on: the sandbox can't reach localhost on Linux, so a session
+  reaches its test services at their container addresses, which count as local network (ADR-0085).
 - **Bypass:** turn **Allow sandbox bypass** off. Bypass requests are on by default, and an approved bypass skips
   credential masking. With nobody there to approve, a blocked command must fail, not wait.
 
@@ -206,7 +219,10 @@ that fails partway is finished by the next one, and so is a worker that crashed.
    plus `afs:lease:<worker-id>:<expiry>`, and backs off if another worker's lease was labelled first.
 
 Each session is its own process group. It clones the target into a fresh folder, checks out the ticket's base,
-creates `local/<ticket>` and runs the agent in the sandbox. It isn't a child that dies with the worker. A restarted
+creates `local/<ticket>`, runs `afs-session-setup all` (ADR-0085) and then the agent in the sandbox, with the
+setup's PATH and environment. If setup fails, the agent never starts and the ticket is handed off. When the agent
+exits, or the session is stopped, the session takes its services down. A worker killed outright can leave an
+`afs-*` compose project behind: `docker compose ls`, then `docker compose -p <name> down -v`. It isn't a child that dies with the worker. A restarted
 worker finds it by its record (pid and start time) and keeps supervising it.
 
 ## Releasing (maintainers)

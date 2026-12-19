@@ -3,8 +3,10 @@ import datetime as dt
 import importlib.machinery
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import unittest
@@ -447,6 +449,18 @@ class ControllerTest(unittest.TestCase):
         self.assertIsNone(self.rec(8))
 
 
+SETUP_STUB = """import pathlib, sys
+a = sys.argv[1:]
+root = pathlib.Path(a[a.index("--root") + 1])
+with open(root.parent / "setup-calls.txt", "a") as f:
+    f.write(" ".join([a[0], a[a.index("--isolate") + 1], a[a.index("--home") + 1]]) + "\\n")
+if a[0] == "all":
+    open(a[a.index("--env-file") + 1], "a").write("AFS_SETUP=ran\\n")
+    open(a[a.index("--path-file") + 1], "a").write("/opt/afs-session-bin\\n")
+sys.exit(EXIT)
+"""
+
+
 @unittest.skipUnless(pathlib.Path("/proc/self/stat").exists() and shutil.which("git"), "needs Linux /proc and git")
 class RealProcessTest(unittest.TestCase):
     def setUp(self):
@@ -464,11 +478,15 @@ class RealProcessTest(unittest.TestCase):
         r = subprocess.run(["pgrep", "-g", str(pid)], capture_output=True)
         self.assertNotEqual(r.returncode, 0, "nothing is left in the session's process group")
 
-    def origin(self, agents=("afs-migrator",)):
+    def origin(self, agents=("afs-migrator",), setup_exit=0, setup=True):
         src = self.tmp / "src"
         (src / ".github/agents").mkdir(parents=True)
         for a in agents:
             (src / f".github/agents/{a}.agent.md").write_text("x")
+        if setup:   # a stand-in afs-session-setup: logs its calls next to the clone, exports one value and one dir
+            tool = src / aw.SETUP_TOOL
+            tool.parent.mkdir(parents=True)
+            tool.write_text(SETUP_STUB.replace("EXIT", str(setup_exit)))
         g = ["git", "-C", str(src), "-c", "user.email=t@t", "-c", "user.name=t"]
         subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
         subprocess.run(g + ["add", "."], check=True)
@@ -522,6 +540,53 @@ class RealProcessTest(unittest.TestCase):
         aw.run_session(path)
         self.assertFalse((ws / "ran.txt").exists())
         self.assertIn("no .github/agents/afs-verifier.agent.md", aw.read_json(logs / "result.json")["outcome"])
+
+    def test_setup_prepares_the_clone_before_the_agent_and_the_agent_gets_its_environment(self):
+        path, ws, logs = self.session_record(self.origin(), ["sh", "-c", 'echo "$AFS_SETUP $PATH" > env.txt'])
+        aw.run_session(path)
+        value, agent_path = (ws / "env.txt").read_text().split()
+        self.assertEqual(value, "ran")
+        self.assertTrue(agent_path.startswith("/opt/afs-session-bin:"), "setup's PATH entries come first")
+        calls = (self.tmp / "setup-calls.txt").read_text().splitlines()
+        self.assertEqual([c.split()[0] for c in calls], ["all", "down"], "services come down after the agent")
+        self.assertEqual(calls[0].split()[1:], ["logs", str(ws / ".afs-local")],
+                         "the services are the session's own project; tools go in the clone")
+
+    def test_a_failed_setup_never_runs_the_agent_and_still_takes_the_services_down(self):
+        path, ws, logs = self.session_record(self.origin(setup_exit=1), ["sh", "-c", "touch ran.txt"])
+        aw.run_session(path)
+        self.assertFalse((ws / "ran.txt").exists())
+        self.assertIn("session setup failed", aw.read_json(logs / "result.json")["outcome"])
+        self.assertEqual([c.split()[0] for c in (self.tmp / "setup-calls.txt").read_text().splitlines()],
+                         ["all", "down"])
+
+    def test_a_target_without_the_setup_script_never_runs_the_agent(self):
+        path, ws, logs = self.session_record(self.origin(setup=False), ["sh", "-c", "touch ran.txt"])
+        aw.run_session(path)
+        self.assertFalse((ws / "ran.txt").exists())
+        self.assertIn("afs-session-setup", aw.read_json(logs / "result.json")["outcome"])
+
+    def test_a_stopped_session_still_takes_its_services_down(self):
+        path, ws, logs = self.session_record(self.origin(), ["sh", "-c", "touch started.txt; sleep 30"])
+        p = subprocess.Popen([sys.executable, str(ROOT / "tools/afs-worker"), "_session", str(path)],
+                             start_new_session=True)
+        import time as _time
+        for _ in range(200):
+            if (ws / "started.txt").exists():
+                break
+            _time.sleep(0.05)
+        os.killpg(p.pid, signal.SIGTERM)          # what Procs.stop sends: the whole group
+        p.wait(timeout=20)
+        self.assertEqual([c.split()[0] for c in (self.tmp / "setup-calls.txt").read_text().splitlines()],
+                         ["all", "down"])
+
+    def test_session_env_applies_exports_and_puts_the_newest_path_entry_first(self):
+        env, path = self.tmp / "e", self.tmp / "p"
+        env.write_text("A=1\nB=x=y\nA=2\n")
+        path.write_text("/rtk/bin\n/venv/bin\n")
+        got = aw.session_env({"PATH": "/usr/bin", "C": "3"}, env, path)
+        self.assertEqual((got["A"], got["B"], got["C"]), ("2", "x=y", "3"))
+        self.assertEqual(got["PATH"], "/venv/bin:/rtk/bin:/usr/bin")
 
     def test_the_controller_runs_a_real_session_end_to_end(self):
         src = self.origin()
@@ -632,9 +697,13 @@ class PreflightTest(unittest.TestCase):
 
     def test_a_machine_that_cannot_sandbox_never_claims(self):
         cfg = config()
-        present = {"bwrap", "slirp4netns", "copilot", "gh", "git"}
+        present = {"bwrap", "slirp4netns", "copilot", "gh", "git", "uv"}
         which = lambda c: c if c in present else None
         self.assertEqual(aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), agents_dir=self.none, auth=lambda: []), [])
+        present.discard("uv")   # ADR-0085: each session's Python is a uv venv
+        self.assertTrue(any(p.startswith("uv ") for p in aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1),
+                                                                     agents_dir=self.none, auth=lambda: [])))
+        present.add("uv")
         self.assertTrue(any("bubblewrap" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 4, 0), auth=lambda: [])))
         present.discard("slirp4netns")
         self.assertTrue(any("slirp4netns" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), auth=lambda: [])))

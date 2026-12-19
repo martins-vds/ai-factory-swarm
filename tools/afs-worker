@@ -282,6 +282,8 @@ def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None, auth
     agent = (cfg.get("agent_command") or [None])[0]
     if not agent or not which(agent):
         problems.append(f"agent CLI {agent!r} isn't on the PATH")
+    if not which("uv"):
+        problems.append("uv isn't on the PATH: each session's Python environment is a uv venv (ADR-0085)")
     if not which("gh"):
         problems.append("gh (GitHub CLI) isn't on the PATH")
     if not which("git"):
@@ -446,13 +448,56 @@ def run_session(record_path):
     problem = agent_problem(ws, rec.get("role"))
     if problem:
         return result(problem)
-    sys.stdout.flush()
-    r = subprocess.run(rec["command"], cwd=ws)
+    setup = session_setup(ws, logs)
+    if setup is None:
+        return result(f"the target has no {SETUP_TOOL}, which prepares a local session (ADR-0085); re-pin its "
+                      "harness")
+    # a stop (abort, deadline, lost lease) signals the whole group; exit through `finally` so the services go
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        sys.stdout.flush()
+        if subprocess.run(setup["command"], cwd=ws).returncode:
+            return result(f"session setup failed (afs-session-setup; see {logs / 'session.log'})")
+        r = subprocess.run(rec["command"], cwd=ws, env=session_env(os.environ, setup["env"], setup["path"]))
+    finally:
+        subprocess.run(setup["down"], cwd=ws)
     finish = commit_session_records(ws, rec["branch"], rec["ticket"])
     print(f"afs-worker session: {finish}", flush=True)
     write_json(logs / "result.json", {"outcome": "ok" if r.returncode == 0 else f"exit {r.returncode}",
                                       "finish": finish})
     return 0
+
+
+SETUP_TOOL = ".migration/harness/tools/afs-session-setup"
+
+
+def session_setup(ws, logs):
+    """The commands that prepare the clone like a cloud session (ADR-0085): pinned source, RTK and a uv venv under
+    the clone's .afs-local/, and the test services as the session's own compose project. None when the target's
+    harness predates the script."""
+    ws, logs = pathlib.Path(ws), pathlib.Path(logs)
+    tool = ws / SETUP_TOOL
+    if not tool.is_file():
+        return None
+    env, path = logs / "session.env", logs / "session.path"
+    for f in (env, path):
+        f.write_text("", encoding="utf-8")
+    name = re.sub(r"[^a-z0-9-]", "-", logs.name.lower())
+    common = ["--root", str(ws), "--home", str(ws / ".afs-local"), "--isolate", name]
+    return {"command": [sys.executable, str(tool), "all", *common, "--env-file", str(env), "--path-file", str(path)],
+            "down": [sys.executable, str(tool), "down", *common], "env": env, "path": path}
+
+
+def session_env(base, env_file, path_file):
+    """The agent's environment: the worker's, plus what setup exported, its PATH entries first (later lines win)."""
+    env = dict(base)
+    for line in pathlib.Path(env_file).read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key:
+            env[key] = value
+    dirs = [d for d in pathlib.Path(path_file).read_text(encoding="utf-8").splitlines() if d]
+    env["PATH"] = os.pathsep.join([*reversed(dirs), env.get("PATH", "")])
+    return env
 
 
 COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
