@@ -113,6 +113,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `check_layers.py`: imports follow the profile's layer contracts (`layering`); runs in the idiom gate
 - `check_ui.py`: changed templates render htmx error responses and use only utilities the built CSS holds (`ui_checks`); runs in the idiom gate
 - `afs-services`: start and check the test services from the compose file
+- `afs-session-setup`: prepares a clone for an agent session, cloud or local: pinned source, RTK, a uv venv, test services (isolated per local session, reached by container address), data snapshot, Understand Anything; pins from `session-setup.json` (ADR-0085)
 - `check_runtime.py`: runtimes match the profile
 - `afs-acceptance`: run the acceptance gates outside an agent session
 - `afs_trace.py`: every tool prints `AFS-TOOL <tool> exit=<code>` when it ends

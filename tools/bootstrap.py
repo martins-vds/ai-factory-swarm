@@ -57,7 +57,7 @@ HARNESS_TOOLS = ["afs-run", "stack_refresh.py", "close_gap_issues.py", "check_ve
                  "afs-services", "check_runtime.py", "check_graph_fresh.py", "check_recordings.py",
                  "enrich_graph.py", "graph_gate.py", "afs-cost-hook", "afs-costs",
                  "fog_rewalk.py", "check_slice_returns.py", "locks/graphify.lock",
-                 "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket"]
+                 "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup"]
 COPILOT_CLI_VERSION = "1.0.105"   # spike M1-1
 COPILOT_SDK_VERSION = "1.0.28"
 PIP_PACKAGES = "jsonschema pyyaml lizard"
@@ -520,6 +520,24 @@ def build_outputs(packs):
     return out
 
 
+SESSION_PINS = ".migration/harness/session-setup.json"
+
+
+def session_pins(lock, profile=None, packs=None):
+    """What afs-session-setup installs (ADR-0085), from the same lock and profile copilot-setup-steps is filled
+    from, so a local worker session gets the cloud session's RTK, Python and Understand Anything."""
+    rtk, ua = lock["tools"][0], lock["sources"]["understand-anything"]
+    return json.dumps({
+        "rtk": {"repo": rtk["repo"], "version": rtk["version"], "asset": rtk["asset"]},
+        "python": check_runtime.python_version(profile or {}, DEFAULT_PYTHON),
+        "pip_packages": PIP_PACKAGES.split(),
+        "understand_anything": {"repo": ua["repo"], "commit": ua["commit"],
+                                "patches": [p for pl in lock.get("plugins", []) for p in pl.get("patches", [])]},
+        "source_build_outputs": build_outputs(packs),
+        "in_repo_source": bool(in_repo_source_path(profile or {})),
+    }, indent=2) + "\n"
+
+
 def write_copilot_files(target, lock, version, commit, profile=None, packs=None):
     rtk = lock["tools"][0]
     ua_src = lock["sources"]["understand-anything"]
@@ -533,6 +551,7 @@ def write_copilot_files(target, lock, version, commit, profile=None, packs=None)
                source_build_outputs=" ".join(build_outputs(packs)),
                project_marker="manage.py", copilot_cli_version=COPILOT_CLI_VERSION,
                copilot_sdk_version=COPILOT_SDK_VERSION)
+    write(target / SESSION_PINS, session_pins(lock, profile, packs))
     tpl = ROOT / "templates/target"
     for name in ("copilot-setup-steps.yml", "afs-harness-check.yml", "afs-understand.yml", "afs-acceptance.yml", "afs-costs.yml",
                  "afs-map-fog.yml", "afs-ticket-guard.yml", "afs-signoff.yml", "afs-snapshot.yml", "afs-stack-refresh.yml",
@@ -581,6 +600,7 @@ def write_manifest(target, version, commit, plan):
                 {"path": ".github/hooks/afs-cost.json", "kind": "hook"},
                 {"path": ".github/hooks/afs-finish.json", "kind": "hook"},
                 {"path": ".migration/harness/tools", "kind": "tools"},
+                {"path": SESSION_PINS, "kind": "pins"},
                 {"path": ".migration/harness/schemas", "kind": "schemas"},
                 {"path": LEGACY_RETURNS, "kind": "legacy"}]
     if (target / ".migration/harness/patches").exists():

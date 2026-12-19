@@ -80,41 +80,20 @@ jobs:
           # isn't a pip package, so install it here (sessions can't edit this generated file).
           if python -c "import playwright" 2>/dev/null; then python -m playwright install --with-deps chromium; fi
 
-      # The same compose services the CI gates use (profile `services`), so agents run integration tests
-      # against the real database instead of skipping them. afs-setup-check confirms they are healthy.
-      - name: Start test services from the target's compose file
-        run: |
-          # ADR-0055: before bootstrap installs the harness there is nothing to start (setup, SY-01)
-          if [ ! -d .migration/harness/tools ]; then
-            echo "harness not installed yet; no test services"
-          else
-            python .migration/harness/tools/afs-services up
-          fi
-
-      # ADR-0032: data tickets start with the newest snapshot from the AFS data snapshot workflow, in the
-      # gitignored data.snapshot_dir. Only when the profile defines data.snapshot; agents never make one.
-      - name: Fetch the newest data snapshot
+      # The rest is afs-session-setup, the script a local worker session runs too (ADR-0085), so cloud and local
+      # sessions start alike. Before bootstrap installs the harness there is no script and nothing to do (ADR-0055).
+      # services: the compose services the CI gates use (profile `services`), so agents run integration tests
+      #   against the real database; afs-setup-check confirms they are healthy.
+      # snapshot: data tickets start with the newest snapshot from the AFS data snapshot workflow (ADR-0032).
+      # understand: Understand Anything at its pinned commit, with the harness patches (ADR-0009), in
+      #   $HOME/.afs/understand-anything.
+      - name: Test services, data snapshot and Understand Anything ({ua_commit_short})
         env:
           GH_TOKEN: ${{{{ github.token }}}}
         run: |
-          if python -c "import yaml,sys; d=(yaml.safe_load(open('.migration/profile.yaml')) or {{}}).get('data') or {{}}; sys.exit(0 if d.get('snapshot') else 1)"; then
-            python .migration/harness/tools/data_snapshot.py fetch --repo "${{{{ github.repository }}}}" || echo "::warning::no data snapshot yet"
-          else
-            echo "profile defines no data.snapshot; skipped"
-          fi
-
-      # Understand Anything at its pinned commit, with the harness patches (ADR-0009). Role agents load it
-      # from $HOME/.afs/understand-anything.
-      - name: Install Understand Anything ({ua_commit_short})
-        run: |
-          # ADR-0055: its patches come with the harness; before bootstrap there is no graph work to do
-          if [ ! -d .migration/harness/patches ]; then
-            echo "harness not installed yet; Understand Anything not needed"
+          if [ ! -f .migration/harness/tools/afs-session-setup ]; then
+            echo "harness not installed yet; no test services, snapshot or Understand Anything"
             exit 0
           fi
-          ua="$HOME/.afs/understand-anything"
-          git init -q "$ua"
-          git -C "$ua" fetch -q --depth 1 https://github.com/{ua_repo} {ua_commit}
-          git -C "$ua" checkout -q FETCH_HEAD
-{ua_patch_steps}
-          echo "Understand Anything $(git -C "$ua" rev-parse --short HEAD) ready at $ua"
+          python .migration/harness/tools/afs-session-setup services snapshot understand \
+            --home "$HOME/.afs" --env-file "$GITHUB_ENV" --path-file "$GITHUB_PATH"
