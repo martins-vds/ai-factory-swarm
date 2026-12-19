@@ -23,14 +23,15 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from afs_fetch import shallow_fetch  # noqa: E402
 
 
 def fetch(repo, commit, cache):
     if repo not in cache:
         d = pathlib.Path(tempfile.mkdtemp())
         subprocess.run(["git", "init", "-q", str(d)], check=True)
-        subprocess.run(["git", "-C", str(d), "fetch", "-q", "--depth", "1", f"https://github.com/{repo}", commit],
-                       check=True)
+        shallow_fetch(d, repo, commit)
         subprocess.run(["git", "-C", str(d), "checkout", "-q", "FETCH_HEAD"], check=True)
         cache[repo] = d
     return cache[repo]

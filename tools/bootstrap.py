@@ -38,6 +38,7 @@ import re
 import shlex
 import shutil
 import subprocess
+
 import sys
 import tempfile
 import uuid
@@ -48,6 +49,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import check_runtime  # noqa: E402
 import check_installed  # noqa: E402
+from afs_fetch import shallow_fetch  # noqa: E402
 import validate  # noqa: E402
 
 HARNESS_TOOLS = ["afs-run", "stack_refresh.py", "close_gap_issues.py", "check_verified_merge.py", "validate.py", "check_plan.py", "afs-finish-check", "crap.py", "check_layers.py", "check_ui.py", "check_dispatch_paths.py", "afs-merge", "check_installed.py", "extract_slice.py", "check_graph.py",
@@ -123,7 +125,7 @@ def fetch(repo, commit, cache):
     if (repo, commit) not in cache:
         d = pathlib.Path(tempfile.mkdtemp(prefix="afs-src-"))
         run(["git", "init", "-q", str(d)])
-        run(["git", "-C", str(d), "fetch", "-q", "--depth", "1", f"https://github.com/{repo}", commit])
+        shallow_fetch(d, repo, commit)
         run(["git", "-C", str(d), "checkout", "-q", "FETCH_HEAD"])
         cache[(repo, commit)] = d
     return cache[(repo, commit)]
