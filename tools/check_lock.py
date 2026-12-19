@@ -19,6 +19,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 from afs_fetch import shallow_fetch  # noqa: E402
+ARCHITECTURES = {"x86_64", "aarch64"}
 ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"}
 ROLES = {"program-orchestrator", "analyst", "characterizer", "planner",
          "migrator", "specialist-migrator", "verifier", "auditor"}
@@ -103,6 +104,15 @@ def main():
     for t in lock.get("tools", []):
         if t.get("license") not in ALLOWED_LICENSES:
             errors.append(f"tool {t.get('name')}: license '{t.get('license')}' not allowed")
+        # ADR-0086: one build per machine architecture; `asset` is the x86_64 one cloud runners use
+        assets = t.get("assets")
+        if assets is not None:
+            unknown = sorted(set(assets) - ARCHITECTURES)
+            if unknown:
+                errors.append(f"tool {t.get('name')}: assets for unknown architectures {unknown} "
+                              f"(known: {sorted(ARCHITECTURES)})")
+            if assets.get("x86_64") != t.get("asset"):
+                errors.append(f"tool {t.get('name')}: asset must be assets.x86_64, the build cloud runners use")
 
     if a.remote:
         cache = {}

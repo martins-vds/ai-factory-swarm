@@ -528,7 +528,8 @@ def session_pins(lock, profile=None, packs=None):
     from, so a local worker session gets the cloud session's RTK, Python and Understand Anything."""
     rtk, ua = lock["tools"][0], lock["sources"]["understand-anything"]
     return json.dumps({
-        "rtk": {"repo": rtk["repo"], "version": rtk["version"], "asset": rtk["asset"]},
+        "rtk": {"repo": rtk["repo"], "version": rtk["version"], "asset": rtk["asset"],
+                "assets": rtk.get("assets") or {"x86_64": rtk["asset"]}},
         "python": check_runtime.python_version(profile or {}, DEFAULT_PYTHON),
         "pip_packages": PIP_PACKAGES.split(),
         "understand_anything": {"repo": ua["repo"], "commit": ua["commit"],

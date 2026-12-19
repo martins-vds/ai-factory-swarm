@@ -30,6 +30,7 @@ import argparse
 import json
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,21 @@ EXCLUDE_MARK = "# afs-session-setup"
 
 class SetupError(Exception):
     pass
+
+
+MACHINE_NAMES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
+
+
+def rtk_asset(rtk, machine=None):
+    """The pinned RTK build for this machine's architecture (ADR-0086): an x86_64 binary can't run on an ARM
+    machine, such as WSL on Windows on ARM."""
+    raw = machine or platform.machine()
+    arch = MACHINE_NAMES.get(raw.lower(), raw.lower())
+    assets = rtk.get("assets") or {"x86_64": rtk["asset"]}
+    if arch not in assets:
+        raise SetupError(f"rtk: no RTK build is pinned for this machine's architecture ({raw}); pinned: "
+                         f"{', '.join(sorted(assets))}")
+    return assets[arch]
 
 
 def run(cmd, **kw):
@@ -82,7 +98,7 @@ def exclude(root, *patterns):
 
 
 class Setup:
-    def __init__(self, root, home, env_file=None, path_file=None, isolate=None, out=print):
+    def __init__(self, root, home, env_file=None, path_file=None, isolate=None, out=lambda m: print(m, flush=True)):
         self.root, self.home = pathlib.Path(root).resolve(), pathlib.Path(home).expanduser().resolve()
         self.env_file, self.path_file, self.isolate, self.out = env_file, path_file, isolate, out
         self.pins = json.loads((self.root / PINS).read_text(encoding="utf-8")) if (self.root / PINS).is_file() else None
@@ -144,7 +160,7 @@ class Setup:
     def step_rtk(self):
         if not self.need_pins("rtk"):
             return
-        rtk = self.pins["rtk"]
+        rtk = dict(self.pins["rtk"], asset=rtk_asset(self.pins["rtk"]))
         bin_dir = self.home / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
         url = f"https://github.com/{rtk['repo']}/releases/download/v{rtk['version']}/{rtk['asset']}"
