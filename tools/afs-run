@@ -202,6 +202,21 @@ def record_flaky(ticket, failed, passed):
     return path, tests
 
 
+def services_bridge():
+    if not os.environ.get("AFS_SERVICES_SOCKETS"):
+        return None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import afs_sockets
+    try:
+        bridge = afs_sockets.bridge_from_env()
+    except ValueError as e:
+        print(f"afs-run: {e}", file=sys.stderr)
+        return None
+    if bridge.skipped:   # an outer afs-run already listens there
+        print(f"afs-run: test services already bridged on {', '.join(bridge.skipped)}", file=sys.stderr)
+    return bridge
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if "--" not in argv:
@@ -231,6 +246,9 @@ def main(argv=None):
     log_path = os.path.join(folder, f"{stamp}-{name}.log")
 
     tree = tree_fingerprint()
+    # A sandboxed local session reaches its test services through socket files: listen on their loopback ports
+    # while the command runs (ADR-0087). Nothing to do anywhere else.
+    bridge = services_bridge()
     start = time.monotonic()
     with open(log_path, "wb") as log:
         try:
@@ -240,6 +258,8 @@ def main(argv=None):
             log.write(f"afs-run: command not found: {cmd[0]}\n".encode())
             code = 127
     seconds = round(time.monotonic() - start, 2)
+    if bridge:
+        bridge.close()
 
     with open(log_path, "rb") as fh:
         raw = fh.read()

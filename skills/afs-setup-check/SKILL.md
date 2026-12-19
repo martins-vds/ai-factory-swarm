@@ -52,7 +52,12 @@ means the session runs a different runtime than CI and the profile: stop, never 
 run tests (Program Orchestrator, Planner, Analyst) skip check 6. If check 6 fails, try
 `python .migration/harness/tools/afs-services up` once (it prints the services' logs on failure) —
 starting the compose services is the setup step, not a workaround. Never start a database or other
-service by hand, and never point tests at an in-memory or mocked stand-in instead. Never conclude an
+service by hand, and never point tests at an in-memory or mocked stand-in instead. **In a local worker
+session** (`AFS_SERVICES_SOCKETS` is set) the services reach you through socket files (ADR-0087): check 6 reads
+them, and a command reaches the services on their usual host and port **only when it runs through `afs-run`**,
+which listens on those ports while the command runs. Run tests, characterization and anything else that needs a
+service through `afs-run`; a plain shell command there finds nothing listening. Don't run `afs-services up` in
+a local session: the services are already up, and Docker isn't reachable from the sandbox. Never conclude an
 input "is not present" without check 4: a missing named input is a stop, not an open question.
 
 ## Outcome

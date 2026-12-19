@@ -110,7 +110,29 @@ def states(services, root):
     return {row["Service"]: row for row in rows}
 
 
+def check_sockets(services, spec):
+    """In a sandboxed local session: each socket file answers, and the relay behind it reaches its container
+    (ADR-0087). The socket is named <service>-<port>.sock."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import afs_sockets
+    found = {}
+    for _, _, path in afs_sockets.parse(spec):
+        name = os.path.basename(path).rsplit("-", 1)[0]
+        state = afs_sockets.reachable(path)
+        if found.get(name, "healthy") == "healthy":
+            found[name] = state
+    # a test service that publishes no port isn't one the session reaches, so it has no socket to check
+    bad = [f"{n}: {state}" for n, state in found.items() if state != "healthy"]
+    if bad or not found:
+        print("services DOWN: " + ("; ".join(bad) or f"AFS_SERVICES_SOCKETS lists no socket"), file=sys.stderr)
+        return 1
+    print("services OK (through the session's sockets): " + ", ".join(sorted(found)))
+    return 0
+
+
 def check(services, root):
+    if os.environ.get("AFS_SERVICES_SOCKETS"):
+        return check_sockets(services, os.environ["AFS_SERVICES_SOCKETS"])
     endpoints = os.environ.get("AFS_SERVICES_ENDPOINTS")
     if endpoints:
         found = reachable(endpoints)
