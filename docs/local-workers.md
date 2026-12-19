@@ -52,6 +52,15 @@ one of the same name, so the worker refuses to start while one is there.
 
 ## Install
 
+Installing needs no sign-in: the installer and the release are public, and uv's downloads are anonymous. Only
+working does. `afs-worker check`, which the installer runs last, names each missing sign-in and the command that
+fixes it:
+- **gh:** claiming, leasing and relabelling are writes (`gh auth login`).
+- **git:** the session's clone and its final push use these credentials (`gh auth setup-git`).
+- **Copilot CLI:** it uses `copilot login`, else gh's token. A classic PAT (`ghp_`) in `COPILOT_GITHUB_TOKEN`,
+  `GH_TOKEN` or `GITHUB_TOKEN` would override both and fail, so check reports it.
+
+
 One line, like uv's installer. It downloads a release, checks its SHA-256, installs it into a folder of your
 choice, and puts that folder on your PATH:
 
@@ -124,7 +133,7 @@ version differs.
 
 | Command | What it does |
 |---|---|
-| `afs-worker check` | Preflight: config, sandbox prerequisites, CLIs, no shadowing `afs-*` agents. Claims nothing. |
+| `afs-worker check` | Preflight: config, sandbox prerequisites, CLIs, no shadowing `afs-*` agents, and each sign-in the worker needs, by name (`gh auth login`, `gh auth setup-git`, no classic PAT where Copilot CLI looks first). Claims nothing. |
 | `afs-worker once` | Admit what fits once, then reconcile until those sessions end. Use it for drills. |
 | `afs-worker run` | The controller loop in the foreground, until Ctrl-C. |
 | `afs-worker start` | The controller loop in the background (log: `~/.afs-worker/worker.log`). It refuses if `check` fails. |
