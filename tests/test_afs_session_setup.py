@@ -1,0 +1,260 @@
+"""tools/afs-session-setup: the steps that prepare a clone for an agent session, cloud or local (ADR-0085)."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TOOL = ROOT / "tools/afs-session-setup"
+loader = importlib.machinery.SourceFileLoader("afs_session_setup", str(TOOL))
+spec = importlib.util.spec_from_loader("afs_session_setup", loader)
+ss = importlib.util.module_from_spec(spec)
+loader.exec_module(ss)
+
+PINS = {"rtk": {"repo": "rtk-ai/rtk", "version": "1.1.0", "asset": "rtk.tar.gz"}, "python": "3.12",
+        "pip_packages": ["jsonschema", "pyyaml", "lizard"],
+        "understand_anything": {"repo": "o/ua", "commit": "c" * 40, "patches": []},
+        "source_build_outputs": ["target/"], "in_repo_source": True}
+PROFILE = {"services": {"compose": "compose.yaml", "test": ["db"],
+                        "env": {"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": "15432", "POSTGRES_DB": "lending"}}}
+COMPOSE = """services:
+  db:
+    image: postgres:17
+    ports: ["127.0.0.1:15432:5432"]
+    healthcheck: {test: ["CMD", "pg_isready"]}
+"""
+
+# A stand-in docker: logs every call, answers `compose config` from the real file's ports and `ps -q`/`inspect`
+# with a container and its address.
+FAKE_DOCKER = r"""#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps({"argv": a, "project": os.environ.get("COMPOSE_PROJECT_NAME"),
+                        "overlay": os.environ.get("AFS_COMPOSE_OVERLAY")}) + "\n")
+if "config" in a:
+    print(json.dumps({"services": {"db": {"ports": [{"host_ip": "127.0.0.1", "published": "15432", "target": 5432}]}}}))
+elif "ps" in a and "-q" in a:
+    print("cid123")
+elif a[:1] == ["inspect"]:
+    print("172.18.0.5 ")
+"""
+
+
+def executable(path, text):
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.root = self.tmp / "clone"
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.log = self.tmp / "calls.jsonl"
+        self.old_env = dict(os.environ)
+        os.environ["PATH"] = f"{self.bin}{os.pathsep}{os.environ['PATH']}"
+        os.environ["FAKE_LOG"] = str(self.log)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.old_env)
+
+    def harness(self, pins=PINS, profile=PROFILE):
+        tools = self.root / ".migration/harness/tools"
+        tools.mkdir(parents=True, exist_ok=True)
+        (self.root / ".migration/harness/session-setup.json").write_text(json.dumps(pins))
+        (self.root / ".migration/profile.yaml").write_text(yaml.safe_dump(profile))
+        (self.root / "compose.yaml").write_text(COMPOSE)
+        for name in ("afs-services", "afs_trace.py"):
+            (tools / name).write_bytes((ROOT / "tools" / name).read_bytes())
+
+    def setup(self, **kw):
+        self.env_file, self.path_file = self.tmp / "session.env", self.tmp / "session.path"
+        return ss.Setup(self.root, self.root / ".afs-local", self.env_file, self.path_file, out=lambda m: None, **kw)
+
+    def calls(self):
+        return [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def exported(self):
+        return dict(l.split("=", 1) for l in self.env_file.read_text().splitlines())
+
+
+class ServicesTest(Base):
+    def setUp(self):
+        super().setUp()
+        executable(self.bin / "docker", FAKE_DOCKER)
+        self.harness()
+
+    def test_isolated_services_are_the_sessions_own_project_with_no_published_ports(self):
+        self.assertEqual(self.setup(isolate="li-01-20261219").run_steps(["services"]), [])
+        up = next(c for c in self.calls() if "up" in c["argv"])
+        self.assertEqual(up["project"], "afs-li-01-20261219", "parallel sessions never share a database")
+        overlay = pathlib.Path(up["overlay"])
+        self.assertEqual(up["argv"][:6], ["compose", "-f", "compose.yaml", "-f", str(overlay), "up"])
+        self.assertIn("ports: !reset []", overlay.read_text(), "nothing listens on the machine's interfaces")
+
+    def test_the_session_reaches_each_service_at_its_container_address(self):
+        self.setup(isolate="s1").run_steps(["services"])
+        env = self.exported()
+        self.assertEqual(env["POSTGRES_HOST"], "172.18.0.5", "loopback becomes the container's address")
+        self.assertEqual(env["POSTGRES_PORT"], "5432", "a published port becomes the container port")
+        self.assertEqual(env["POSTGRES_DB"], "lending")
+        self.assertEqual(env["AFS_SERVICES_ENDPOINTS"], "db=172.18.0.5:5432")
+        self.assertEqual(env["COMPOSE_PROJECT_NAME"], "afs-s1")
+
+    def test_a_loopback_host_shared_by_two_published_services_is_refused(self):
+        profile = {"services": {**PROFILE["services"], "test": ["db", "mq"]}}
+        self.harness(profile=profile)
+        fake = FAKE_DOCKER.replace('"target": 5432}]}}', '"target": 5432}]}, "mq": {"ports": [{"published": "5672", '
+                                                         '"target": 5672}]}}')
+        executable(self.bin / "docker", fake)
+        self.assertEqual(self.setup(isolate="s1").run_steps(["services"]), ["services"])
+
+    def test_down_removes_only_the_sessions_project(self):
+        self.setup(isolate="s1").run_steps(["down"])
+        down = self.calls()[-1]
+        self.assertEqual(down["project"], "afs-s1")
+        self.assertIn("down", down["argv"])
+        self.assertIn("-v", down["argv"])
+
+    def test_without_isolation_the_profile_env_is_left_to_afs_services(self):
+        self.assertEqual(self.setup().run_steps(["services"]), [])
+        up = next(c for c in self.calls() if "up" in c["argv"])
+        self.assertIsNone(up["project"])
+        self.assertIsNone(up["overlay"])
+
+    def test_no_docker_is_a_failed_step_and_the_next_steps_still_run(self):
+        (self.bin / "docker").unlink()
+        os.environ["PATH"] = str(self.bin) + os.pathsep + "/usr/bin:/bin"
+        if any((pathlib.Path(d) / "docker").exists() for d in ("/usr/bin", "/bin")):
+            self.skipTest("this machine has docker in /usr/bin")
+        self.assertEqual(self.setup(isolate="s1").run_steps(["services", "snapshot"]), ["services"])
+
+
+class ToolsTest(Base):
+    def test_rtk_comes_from_the_pinned_release_into_the_session_bin(self):
+        self.harness()
+        payload = self.tmp / "payload"
+        payload.mkdir()
+        executable(payload / "rtk", "#!/bin/sh\necho rtk 1.1.0\n")
+        tarball = self.tmp / "rtk.tar.gz"
+        with tarfile.open(tarball, "w:gz") as t:
+            t.add(payload / "rtk", arcname="rtk-dir/rtk")
+        executable(self.bin / "curl", f"#!/bin/sh\necho \"$@\" >> {self.tmp}/curl.txt\n"
+                                      f"while [ \"$1\" != -o ]; do shift; done; cp {tarball} \"$2\"\n")
+        self.assertEqual(self.setup().run_steps(["rtk"]), [])
+        self.assertIn("https://github.com/rtk-ai/rtk/releases/download/v1.1.0/rtk.tar.gz",
+                      (self.tmp / "curl.txt").read_text())
+        self.assertTrue(os.access(self.root / ".afs-local/bin/rtk", os.X_OK))
+        self.assertEqual(self.path_file.read_text().split(), [str(self.root / ".afs-local/bin")])
+
+    def test_python_is_a_uv_venv_with_the_pinned_version_and_the_dev_requirements(self):
+        self.harness()
+        (self.root / "requirements-dev.txt").write_text("pytest\n")
+        executable(self.bin / "uv", f"#!/bin/sh\necho \"$@\" >> {self.tmp}/uv.txt\n"
+                                    "if [ \"$1\" = venv ]; then for a; do d=$a; done; mkdir -p $d/bin; "
+                                    "printf '#!/bin/sh\\nexit 1\\n' > $d/bin/python; chmod +x $d/bin/python; fi\n")
+        self.assertEqual(self.setup().run_steps(["python"]), [])
+        uv = (self.tmp / "uv.txt").read_text().splitlines()
+        venv = self.root / ".afs-local/venv"
+        self.assertEqual(uv[0], f"venv -q --allow-existing --python 3.12 {venv}")
+        self.assertEqual(uv[1], f"pip install -q --python {venv}/bin/python jsonschema pyyaml lizard")
+        self.assertEqual(uv[2], f"pip install -q --python {venv}/bin/python -r {self.root}/requirements-dev.txt")
+        self.assertEqual(self.exported()["VIRTUAL_ENV"], str(venv))
+        self.assertEqual(self.path_file.read_text().split(), [f"{venv}/bin"], "hooks' python3 is the venv's")
+
+    def test_without_uv_the_python_step_fails(self):
+        self.harness()
+        os.environ["PATH"] = str(self.bin)
+        self.assertEqual(self.setup().run_steps(["python"]), ["python"])
+
+    def test_before_bootstrap_the_pinned_steps_skip(self):
+        self.assertEqual(self.setup().run_steps(["rtk", "python", "services", "snapshot", "understand"]), [])
+
+    def test_a_home_inside_the_clone_is_kept_out_of_commits(self):
+        self.setup().run_steps([])
+        self.assertIn("/.afs-local/", (self.root / ".git/info/exclude").read_text().splitlines())
+
+
+class SourceTest(Base):
+    def test_the_pinned_source_is_checked_out_read_only_and_excluded(self):
+        src = self.tmp / "github/acme/legacy.git"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
+        (src / "App.java").write_text("class App {}")
+        g = ["git", "-C", str(src), "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run(g + ["add", "."], check=True)
+        subprocess.run(g + ["commit", "-qm", "init"], check=True)
+        subprocess.run(["git", "-C", str(src), "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+        sha = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.harness()
+        (self.root / ".migration/source.lock").write_text(f"repo: acme/legacy\nsha: {sha}\npath: legacy\n")
+        # github.com, redirected to the local repo for the test only
+        os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.tmp}/github/.insteadOf",
+                          GIT_CONFIG_VALUE_0="https://github.com/")
+        self.assertEqual(self.setup().run_steps(["source"]), [])
+        self.addCleanup(subprocess.run, ["chmod", "-R", "u+w", str(self.root / ".source")])
+        self.assertEqual((self.root / ".source/App.java").read_text(), "class App {}")
+        self.assertEqual((self.root / ".source/App.java").stat().st_mode & 0o222, 0, "no write bits")
+        excluded = (self.root / ".git/info/exclude").read_text().splitlines()
+        self.assertIn(".source/", excluded)
+        self.assertIn("/legacy/target/", excluded, "an in-repo source's build output stays out (ADR-0057)")
+        push = subprocess.run(["git", "-C", str(self.root / ".source"), "remote", "get-url", "--push", "origin"],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(push, "DISABLED-read-only-source")
+
+
+class ReachabilityCheckTest(unittest.TestCase):
+    """afs-services check in a sandboxed session: it can't ask Docker, so it connects to each endpoint."""
+
+    def setUp(self):
+        loader = importlib.machinery.SourceFileLoader("afs_services_r", str(ROOT / "tools/afs-services"))
+        spec = importlib.util.spec_from_loader("afs_services_r", loader)
+        self.svc = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.svc)
+
+    def test_a_listening_service_is_ok_and_a_closed_port_is_down(self):
+        with socket.socket() as srv:
+            srv.bind(("127.0.0.1", 0))
+            srv.listen()
+            port = srv.getsockname()[1]
+            services = {"compose": "compose.yaml", "test": ["db"]}
+            old = os.environ.get("AFS_SERVICES_ENDPOINTS")
+            try:
+                os.environ["AFS_SERVICES_ENDPOINTS"] = f"db=127.0.0.1:{port}"
+                self.assertEqual(self.svc.check(services, pathlib.Path(".")), 0)
+                with socket.socket() as closed:
+                    closed.bind(("127.0.0.1", 0))
+                    free = closed.getsockname()[1]
+                os.environ["AFS_SERVICES_ENDPOINTS"] = f"db=127.0.0.1:{free}"
+                self.assertEqual(self.svc.check(services, pathlib.Path(".")), 1)
+            finally:
+                os.environ.pop("AFS_SERVICES_ENDPOINTS", None)
+                if old is not None:
+                    os.environ["AFS_SERVICES_ENDPOINTS"] = old
+
+    def test_the_overlay_joins_every_compose_command(self):
+        old = os.environ.get("AFS_COMPOSE_OVERLAY")
+        try:
+            os.environ["AFS_COMPOSE_OVERLAY"] = "/x/overlay.yaml"
+            self.assertEqual(self.svc.compose({"compose": "compose.yaml"}, pathlib.Path("/r"), "ps"),
+                             ["docker", "compose", "-f", "/r/compose.yaml", "-f", "/x/overlay.yaml", "ps"])
+        finally:
+            os.environ.pop("AFS_COMPOSE_OVERLAY", None)
+            if old is not None:
+                os.environ["AFS_COMPOSE_OVERLAY"] = old
+
+
+if __name__ == "__main__":
+    unittest.main()

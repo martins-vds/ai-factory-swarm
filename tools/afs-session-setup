@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Prepare a target clone for an agent session: the steps a cloud session gets from copilot-setup-steps and a
+local worker session gets from afs-worker (ADR-0085). One script, so both kinds of session start alike.
+
+  afs-session-setup STEP... [--home DIR] [--env-file F] [--path-file F] [--isolate NAME]
+
+Steps, run in the order given (`all` = source rtk python services snapshot understand):
+  source      check out the pinned source (.migration/source.lock) read-only into .source, git-excluded
+  rtk         install the pinned RTK into DIR/bin
+  python      a uv virtual environment in DIR/venv with the pinned Python, the harness packages and the target's
+              dev requirements (Playwright's browser too, when the requirements bring Playwright)
+  services    start the profile's test services (afs-services up)
+  snapshot    fetch the newest data snapshot, when the profile defines data.snapshot
+  understand  Understand Anything at its pinned commit, patched, in DIR/understand-anything
+  down        stop and remove the services an --isolate run started
+
+Pins come from .migration/harness/session-setup.json, which bootstrap writes from the same lock it fills
+copilot-setup-steps from. Before bootstrap there is no harness and no pins; steps that need them say so and skip.
+
+--env-file and --path-file get KEY=VALUE lines and PATH entries for the session (a cloud job passes $GITHUB_ENV
+and $GITHUB_PATH; the local worker passes files in the session's log folder and starts the agent with them).
+
+--isolate NAME is for local sessions, which run in an OS sandbox that cannot reach the machine's localhost. The
+services start as their own compose project (afs-NAME) with no published ports, so parallel sessions don't share a
+database or fight over a port and nothing listens on the machine's interfaces. The session reaches each service at
+its container address: loopback hosts in the profile's services.env become that address, published ports its
+container port, and AFS_SERVICES_ENDPOINTS lists service=host:port for `afs-services check`.
+"""
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HARNESS = pathlib.Path(".migration/harness")
+PINS = HARNESS / "session-setup.json"
+STEPS = ("source", "rtk", "python", "services", "snapshot", "understand")
+LOOPBACK = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+EXCLUDE_MARK = "# afs-session-setup"
+
+
+class SetupError(Exception):
+    pass
+
+
+def run(cmd, **kw):
+    print("+", " ".join(str(c) for c in cmd), flush=True)
+    r = subprocess.run([str(c) for c in cmd], **kw)
+    if r.returncode:
+        raise SetupError(f"{' '.join(str(c) for c in cmd[:3])} exited {r.returncode}")
+    return r
+
+
+def load_yaml(path):
+    import yaml
+    return yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}
+
+
+def read_lock(root):
+    lock = {}
+    path = root / ".migration/source.lock"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if ":" in line and not line.lstrip().startswith("#"):
+                k, v = line.split(":", 1)
+                lock[k.strip()] = v.strip()
+    return lock
+
+
+def exclude(root, *patterns):
+    """Keep session-only paths out of the agent's commits, before any .gitignore covers them (ADR-0055)."""
+    path = root / ".git/info/exclude"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    have = set(path.read_text(encoding="utf-8").splitlines()) if path.exists() else set()
+    new = [p for p in patterns if p not in have]
+    if new:
+        with path.open("a", encoding="utf-8") as f:
+            f.write("".join(f"{p}\n" for p in [EXCLUDE_MARK, *new]))
+
+
+class Setup:
+    def __init__(self, root, home, env_file=None, path_file=None, isolate=None, out=print):
+        self.root, self.home = pathlib.Path(root).resolve(), pathlib.Path(home).expanduser().resolve()
+        self.env_file, self.path_file, self.isolate, self.out = env_file, path_file, isolate, out
+        self.pins = json.loads((self.root / PINS).read_text(encoding="utf-8")) if (self.root / PINS).is_file() else None
+        self.env, self.paths = {}, []
+
+    # -- outputs
+    def export(self, **values):
+        self.env.update({k: str(v) for k, v in values.items()})
+        if self.env_file:
+            with open(self.env_file, "a", encoding="utf-8") as f:
+                f.write("".join(f"{k}={v}\n" for k, v in values.items()))
+
+    def add_path(self, d):
+        self.paths.insert(0, str(d))
+        os.environ["PATH"] = f"{d}{os.pathsep}{os.environ.get('PATH', '')}"
+        if self.path_file:
+            with open(self.path_file, "a", encoding="utf-8") as f:
+                f.write(f"{d}\n")
+
+    def need_pins(self, step):
+        if self.pins is None:
+            self.out(f"{step}: harness not installed yet (no {PINS}); skipped")
+            return False
+        return True
+
+    def python(self):
+        venv = self.home / "venv/bin/python"
+        return str(venv) if venv.exists() else sys.executable
+
+    def inside_home(self):
+        try:
+            return self.home.relative_to(self.root).as_posix()
+        except ValueError:
+            return None
+
+    # -- steps
+    def step_source(self):
+        lock = read_lock(self.root)
+        if not lock.get("repo") or not lock.get("sha"):
+            self.out("source: no .migration/source.lock with repo and sha; skipped")
+            return
+        src = self.root / ".source"
+        if src.exists():
+            subprocess.run(["chmod", "-R", "u+w", str(src)])
+            shutil.rmtree(src)
+        run(["git", "init", "-q", src])
+        run(["git", "-C", src, "fetch", "-q", "--depth", "1", f"https://github.com/{lock['repo']}.git", lock["sha"]])
+        run(["git", "-C", src, "checkout", "-q", "FETCH_HEAD"])
+        run(["git", "-C", src, "remote", "add", "origin", f"https://github.com/{lock['repo']}.git"])
+        run(["git", "-C", src, "remote", "set-url", "--push", "origin", "DISABLED-read-only-source"])
+        run(["chmod", "-R", "a-w", src])
+        patterns = [".source/"]
+        path = lock.get("path", "").strip("/")
+        if self.pins and path and path != "." and self.pins.get("in_repo_source"):
+            patterns += [f"/{path}/{p}" for p in self.pins.get("source_build_outputs", [])]
+        exclude(self.root, *patterns)
+        self.out(f"source: {lock['repo']} pinned at {lock['sha'][:12]}, read-only in .source")
+
+    def step_rtk(self):
+        if not self.need_pins("rtk"):
+            return
+        rtk = self.pins["rtk"]
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/{rtk['repo']}/releases/download/v{rtk['version']}/{rtk['asset']}"
+        with tempfile.TemporaryDirectory() as d:
+            # the release download URL, not the API: the API quota is shared and runs out (ADR-0054)
+            run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "3", "-o",
+                 f"{d}/{rtk['asset']}", url])
+            run(["tar", "-xzf", f"{d}/{rtk['asset']}", "-C", d])
+            found = next((p for p in pathlib.Path(d).rglob("rtk") if p.is_file()), None)
+            if not found:
+                raise SetupError(f"rtk: {rtk['asset']} holds no rtk binary")
+            shutil.copyfile(found, bin_dir / "rtk")
+            (bin_dir / "rtk").chmod(0o755)
+        self.add_path(bin_dir)
+        run([bin_dir / "rtk", "--version"])
+
+    def step_python(self):
+        if not self.need_pins("python"):
+            return
+        uv = shutil.which("uv")
+        if not uv:
+            raise SetupError("python: uv isn't on the PATH (https://docs.astral.sh/uv/)")
+        venv = self.home / "venv"
+        run([uv, "venv", "-q", "--allow-existing", "--python", self.pins["python"], venv])
+        py = venv / "bin/python"
+        run([uv, "pip", "install", "-q", "--python", py, *self.pins["pip_packages"]])
+        for name in ("requirements-dev.txt", "requirements.txt"):
+            if (self.root / name).is_file():
+                run([uv, "pip", "install", "-q", "--python", py, "-r", self.root / name])
+                break
+        self.export(VIRTUAL_ENV=venv)       # before the browser: a failed download mustn't lose the venv
+        self.add_path(venv / "bin")
+        if subprocess.run([py, "-c", "import playwright"], capture_output=True).returncode == 0:
+            # browsers only: installing their system libraries needs root, which the worker never asks for
+            run([py, "-m", "playwright", "install", "chromium"])
+
+    def compose_env(self):
+        env = dict(os.environ)
+        if self.isolate:
+            env["COMPOSE_PROJECT_NAME"] = f"afs-{self.isolate}"
+            env["AFS_COMPOSE_OVERLAY"] = str(self.home / "compose.isolate.yaml")
+        return env
+
+    def step_services(self):
+        tools = self.root / HARNESS / "tools"
+        if not (tools / "afs-services").is_file():
+            self.out("services: harness not installed yet; no test services")
+            return
+        profile = load_yaml(self.root / ".migration/profile.yaml")
+        services = profile.get("services") or {}
+        if not services:
+            self.out("services: the profile defines none")
+            return
+        if not shutil.which("docker"):
+            raise SetupError("services: the profile's test services need Docker, and docker isn't on the PATH")
+        env = self.compose_env()
+        if self.isolate:
+            self.write_overlay(services)
+        # afs-services exports services.env itself ($GITHUB_ENV in a cloud job); --isolate rewrites it below
+        run([self.python(), tools / "afs-services", "up"], cwd=self.root, env=env)
+        if self.isolate:
+            self.export(COMPOSE_PROJECT_NAME=env["COMPOSE_PROJECT_NAME"], AFS_COMPOSE_OVERLAY=env["AFS_COMPOSE_OVERLAY"],
+                        **self.container_endpoints(services, env))
+
+    def write_overlay(self, services):
+        """No published ports: nothing on the machine's interfaces, no clash between parallel sessions.
+        `!reset` needs Docker Compose 2.24 or later."""
+        self.home.mkdir(parents=True, exist_ok=True)
+        lines = ["# afs-session-setup --isolate: the services publish no ports (ADR-0085)", "services:"]
+        for name in services.get("test", []):
+            lines += [f"  {name}:", "    ports: !reset []"]
+        (self.home / "compose.isolate.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def compose(self, services, *args):
+        return ["docker", "compose", "-f", str(self.root / services["compose"]), *args]
+
+    def container_endpoints(self, services, env):
+        base = subprocess.run(self.compose(services, "config", "--format", "json"), cwd=self.root, env={
+            k: v for k, v in env.items() if k != "AFS_COMPOSE_OVERLAY"}, capture_output=True, text=True)
+        if base.returncode:
+            raise SetupError(f"services: docker compose config failed: {base.stderr.strip()}")
+        defined = json.loads(base.stdout).get("services") or {}
+        endpoints, hosts, ports = [], {}, {}
+        for name in services.get("test", []):
+            cid = subprocess.run(self.compose(services, "-f", env["AFS_COMPOSE_OVERLAY"], "ps", "-q", name),
+                                 cwd=self.root, env=env, capture_output=True, text=True).stdout.split()
+            if not cid:
+                raise SetupError(f"services: {name} has no container")
+            ip = subprocess.run(["docker", "inspect", "-f",
+                                 "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", cid[0]],
+                                capture_output=True, text=True).stdout.split()
+            if not ip:
+                raise SetupError(f"services: {name}'s container has no network address")
+            mapped = [p for p in (defined.get(name) or {}).get("ports") or [] if isinstance(p, dict)]
+            for p in mapped:
+                ports[str(p.get("published"))] = str(p["target"])
+                endpoints.append(f"{name}={ip[0]}:{p['target']}")
+            if mapped:
+                hosts[name] = ip[0]
+        rewritten = {}
+        for key, value in (services.get("env") or {}).items():
+            value = str(value)
+            if value in LOOPBACK:
+                if len(hosts) != 1:
+                    raise SetupError(f"services: services.env {key}={value} is a loopback host, and "
+                                     f"{len(hosts)} test services publish ports, so which container it means is "
+                                     "unclear; give each service its own host variable")
+                value = next(iter(hosts.values()))
+            elif value in ports:
+                value = ports[value]
+            rewritten[key] = value
+        return {**rewritten, "AFS_SERVICES_ENDPOINTS": " ".join(endpoints)}
+
+    def step_down(self):
+        profile = load_yaml(self.root / ".migration/profile.yaml") if (self.root / ".migration/profile.yaml").is_file() else {}
+        services = profile.get("services") or {}
+        if not services or not self.isolate or not shutil.which("docker"):
+            return
+        env = self.compose_env()
+        cmd = self.compose(services, "down", "-v", "--remove-orphans")
+        print("+", " ".join(cmd), flush=True)
+        subprocess.run(cmd, cwd=self.root, env=env)
+
+    def step_snapshot(self):
+        tools = self.root / HARNESS / "tools"
+        if not (tools / "data_snapshot.py").is_file():
+            self.out("snapshot: harness not installed yet; skipped")
+            return
+        data = load_yaml(self.root / ".migration/profile.yaml").get("data") or {}
+        if not data.get("snapshot"):
+            self.out("snapshot: profile defines no data.snapshot; skipped")
+            return
+        repo = os.environ.get("GITHUB_REPOSITORY") or self.origin_repo()
+        r = subprocess.run([self.python(), tools / "data_snapshot.py", "fetch", "--repo", repo], cwd=self.root)
+        if r.returncode:
+            self.out("snapshot: no data snapshot yet")
+
+    def origin_repo(self):
+        url = subprocess.run(["git", "-C", str(self.root), "remote", "get-url", "origin"], capture_output=True,
+                             text=True).stdout.strip()
+        return url.removesuffix(".git").split("github.com/")[-1].split("github.com:")[-1]
+
+    def step_understand(self):
+        if not self.need_pins("understand") or not (self.root / HARNESS / "patches").is_dir():
+            return
+        ua, pin = self.home / "understand-anything", self.pins["understand_anything"]
+        if ua.exists():
+            shutil.rmtree(ua)
+        run(["git", "init", "-q", ua])
+        run(["git", "-C", ua, "fetch", "-q", "--depth", "1", f"https://github.com/{pin['repo']}", pin["commit"]])
+        run(["git", "-C", ua, "checkout", "-q", "FETCH_HEAD"])
+        for patch in pin.get("patches", []):
+            run(["git", "-C", ua, "apply", self.root / HARNESS / "patches" / patch])
+        self.export(AFS_UNDERSTAND_ANYTHING=ua)
+        self.out(f"understand: Understand Anything {pin['commit'][:7]} ready at {ua}")
+
+    def run_steps(self, steps):
+        inside = self.inside_home()
+        if inside:
+            exclude(self.root, f"/{inside}/")
+        failed = []
+        for step in steps:
+            try:
+                getattr(self, f"step_{step}")()
+            except (SetupError, OSError) as e:   # one step's failure doesn't skip the rest (cloud did the same)
+                print(f"afs-session-setup: {e}", file=sys.stderr, flush=True)
+                failed.append(step)
+        return failed
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("steps", nargs="+", choices=[*STEPS, "all", "down"])
+    ap.add_argument("--root", default=".", help="the target clone (default: here)")
+    ap.add_argument("--home", default="~/.afs", help="where RTK, the venv and Understand Anything go")
+    ap.add_argument("--env-file", help="append KEY=VALUE lines for the session here")
+    ap.add_argument("--path-file", help="append PATH entries for the session here")
+    ap.add_argument("--isolate", metavar="NAME", help="services as compose project afs-NAME, reached by container address")
+    a = ap.parse_args(argv)
+    steps = [s for x in a.steps for s in (STEPS if x == "all" else (x,))]
+    setup = Setup(a.root, a.home, a.env_file, a.path_file, a.isolate)
+    failed = setup.run_steps(steps)
+    if failed:
+        print(f"afs-session-setup: failed: {', '.join(failed)}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    import afs_trace
+    afs_trace.run(main)

@@ -52,7 +52,25 @@ def lint(services, root):
 
 
 def compose(services, root, *args):
-    return ["docker", "compose", "-f", str(root / services["compose"]), *args]
+    # AFS_COMPOSE_OVERLAY: a local worker session's overlay (afs-session-setup --isolate, ADR-0085)
+    overlay = os.environ.get("AFS_COMPOSE_OVERLAY")
+    return ["docker", "compose", "-f", str(root / services["compose"]), *(["-f", overlay] if overlay else []), *args]
+
+
+def reachable(endpoints, timeout=3):
+    """`service=host:port ...` from AFS_SERVICES_ENDPOINTS: a sandboxed local session can't ask Docker, so it
+    checks that each test service answers on its port (ADR-0085)."""
+    import socket
+    found = {}
+    for item in endpoints.split():
+        name, _, addr = item.partition("=")
+        host, _, port = addr.rpartition(":")
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                found.setdefault(name, "healthy")
+        except (OSError, ValueError) as e:
+            found[name] = f"unreachable at {addr} ({e})"
+    return found
 
 
 def export_env(services):
@@ -93,6 +111,15 @@ def states(services, root):
 
 
 def check(services, root):
+    endpoints = os.environ.get("AFS_SERVICES_ENDPOINTS")
+    if endpoints:
+        found = reachable(endpoints)
+        bad = [f"{n}: {found.get(n, 'not started')}" for n in services["test"] if found.get(n) != "healthy"]
+        if bad:
+            print("services DOWN: " + "; ".join(bad), file=sys.stderr)
+            return 1
+        print("services OK (reachable): " + ", ".join(services["test"]))
+        return 0
     try:
         found = states(services, root)
     except (RuntimeError, FileNotFoundError) as e:

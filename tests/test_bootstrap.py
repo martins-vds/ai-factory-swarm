@@ -158,6 +158,19 @@ class BootstrapTest(unittest.TestCase):
         steps = (self.target / ".github/workflows/copilot-setup-steps.yml").read_text()
         self.assertIn('for p in target/; do echo "/$src/$p" >> .git/info/exclude; done', steps)
 
+    def test_local_sessions_get_the_cloud_sessions_pins(self):
+        # ADR-0085: afs-session-setup installs what copilot-setup-steps does, from the same lock and profile
+        self.run_bootstrap(offline=True)
+        pins = json.loads((self.target / bootstrap.SESSION_PINS).read_text())
+        steps = (self.target / ".github/workflows/copilot-setup-steps.yml").read_text()
+        self.assertIn(f"/releases/download/v{pins['rtk']['version']}/{pins['rtk']['asset']}", steps)
+        self.assertIn(f'python-version: "{pins["python"]}"', steps)
+        self.assertIn("pip install -q " + " ".join(pins["pip_packages"]), steps)
+        self.assertEqual(pins["source_build_outputs"], ["target/"])
+        self.assertIn("afs-session-setup services snapshot understand", steps)
+        manifest = json.loads((self.target / ".migration/harness/installed.json").read_text())
+        self.assertIn(bootstrap.SESSION_PINS, [e["path"] for e in manifest["entries"]], "drift-checked")
+
     def test_a_profile_naming_a_missing_compose_file_is_refused(self):
         # synthetic SY-01: services.compose named compose.yaml before it existed; every CI job then failed
         (self.target / "compose.yaml").unlink()
