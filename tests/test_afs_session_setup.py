@@ -160,6 +160,26 @@ class ToolsTest(Base):
         self.assertTrue(os.access(self.root / ".afs-local/bin/rtk", os.X_OK))
         self.assertEqual(self.path_file.read_text().split(), [str(self.root / ".afs-local/bin")])
 
+    def test_rtk_build_follows_the_machine_architecture(self):
+        rtk = {"asset": "x86.tgz", "assets": {"x86_64": "x86.tgz", "aarch64": "arm.tgz"}}
+        self.assertEqual(ss.rtk_asset(rtk, "aarch64"), "arm.tgz", "WSL on Windows on ARM")
+        self.assertEqual(ss.rtk_asset(rtk, "arm64"), "arm.tgz")
+        self.assertEqual(ss.rtk_asset(rtk, "AMD64"), "x86.tgz")
+        self.assertEqual(ss.rtk_asset({"asset": "x86.tgz"}, "x86_64"), "x86.tgz", "older pins: x86_64 only")
+        with self.assertRaisesRegex(ss.SetupError, r"riscv64.*pinned: aarch64, x86_64"):
+            ss.rtk_asset(rtk, "riscv64")
+
+    def test_an_arm_machine_downloads_the_arm_build(self):
+        self.harness(pins={**PINS, "rtk": {**PINS["rtk"], "assets": {"x86_64": "rtk.tar.gz", "aarch64": "arm.tgz"}}})
+        executable(self.bin / "curl", f"#!/bin/sh\necho \"$@\" >> {self.tmp}/curl.txt\nexit 22\n")
+        orig = ss.platform.machine
+        ss.platform.machine = lambda: "aarch64"
+        try:
+            self.assertEqual(self.setup().run_steps(["rtk"]), ["rtk"])
+        finally:
+            ss.platform.machine = orig
+        self.assertIn("/download/v1.1.0/arm.tgz", (self.tmp / "curl.txt").read_text())
+
     def test_python_is_a_uv_venv_with_the_pinned_version_and_the_dev_requirements(self):
         self.harness()
         (self.root / "requirements-dev.txt").write_text("pytest\n")

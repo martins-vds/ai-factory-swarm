@@ -148,6 +148,7 @@ humans, and approved for cutover.
 | 83 | The dashboard shows what waits on the operator and what the agents do: Needs (with handed-off tickets) and one list of cloud and local sessions (local ones from the worker's labels), a 24h timeline, per-session events, activity and cost (finished sessions only, credits labelled unverified until the bill agrees); the eval sections leave the canvas | [0083](adr/0083-the-dashboard-shows-what-waits-and-what-agents-do.md) |
 | 84 | The stack refresh pushes with a GitHub App token: minted per run by `actions/create-github-app-token@v3`, scoped to the repository, with Contents, Pull requests and Workflows write; `AFS_STACK_TOKEN` is the fallback; setup in docs/operator-setup.md | [0084](adr/0084-the-stack-refresh-pushes-as-a-github-app.md) |
 | 85 | Local sessions start like cloud sessions: `afs-session-setup` (source, RTK, uv venv, services, snapshot, Understand Anything) from pins bootstrap writes beside `copilot-setup-steps`; a local session's tools live in its clone and its services are its own compose project with no published ports, reached by container address with **Allow local network** on | [0085](adr/0085-local-sessions-start-like-cloud-sessions.md) |
+| 86 | Tools are pinned per machine architecture: `assets` in the lock (x86_64 and aarch64; `asset` stays the x86_64 build cloud runners use); `afs-session-setup` installs the machine's build, so local workers run on ARM, such as WSL on Windows on ARM | [0086](adr/0086-tools-are-pinned-per-architecture.md) |
 
 ---
 
