@@ -196,14 +196,13 @@ class InstallerTest(unittest.TestCase):
         self.home.mkdir()
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
-        for name, text in (("uv", FAKE_UV), ("curl", FAKE_CURL)):
+        # gh is a logging stand-in: the public install must never call it (it needs only curl, tar and sha256sum)
+        for name, text in (("uv", FAKE_UV), ("curl", FAKE_CURL), ("gh", FAKE_GH)):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         self.release = self.tmp / "release"
         pw.build("0.1.0", self.release)
-        # a PATH without gh: the public install needs only curl, tar and sha256sum
-        system = ":".join(d for d in os.environ["PATH"].split(":") if not (pathlib.Path(d) / "gh").exists())
-        self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:{system}", "UV_LOG": str(self.tmp / "uv.log"),
+        self.env = {"HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}", "UV_LOG": str(self.tmp / "uv.log"),
                     "NET_LOG": str(self.tmp / "net.log"), "FAKE_RELEASE": str(self.release),
                     "FAKE_TAGS": "afs-worker-v0.1.0 afs-worker-v0.0.9", "FAKE_CURL_DOWN": "",
                     "AFS_WORKER_PYTHON": PY, "COPILOT_HOME": str(self.tmp / "copilot")}
@@ -235,6 +234,8 @@ class InstallerTest(unittest.TestCase):
         self.assertIn(f'export PATH="{target}/bin:$PATH"', self.bashrc())
         self.assertIn("alias ll='ls -l'", self.bashrc(), "the rest of .bashrc is kept")
         self.assertIn("Fix what check reported", r.stdout, "check ran to the end (here it finds no sandbox)")
+        self.assertNotIn("gh release", self.net(), "a public install downloads without gh, so needs no sign-in")
+        self.assertIn("gh auth status", self.net(), "check then names the sign-ins working needs")
         status = subprocess.run([str(target / "bin/afs-worker"), "status"], env=self.env, capture_output=True,
                                 text=True).stdout
         self.assertIn(f"config:  {target}/config.yaml", status, "the installed command finds its own folder")
@@ -254,8 +255,6 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("bash -s -- [--tag TAG]", self.install("--help").stdout)
 
     def test_a_private_repo_falls_back_to_gh(self):
-        (self.bin / "gh").write_text(FAKE_GH)
-        (self.bin / "gh").chmod(0o755)
         self.env["FAKE_CURL_DOWN"] = "1"
         self.install("--tag", "v0.1.0", "--dir", str(self.tmp / "a"), "--unattended")
         self.assertIn("gh release download afs-worker-v0.1.0", self.net())
