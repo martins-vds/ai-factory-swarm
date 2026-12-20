@@ -10,11 +10,16 @@
 <body>
 <main>
   <header class="hero">
-    <p class="eyebrow">AI FACTORY / OPERATOR VIEW</p>
-    <h1>Operator dashboard</h1>
-    <p>What waits on you, and what your cloud and local agents are doing.</p>
-    <span class="pill">Read-only</span>
-    <div class="refresh-controls">
+    <div class="hero-top">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">AF</span><span>AI Factory <span class="brand-divider">/</span> Operator view</span></div>
+      <span class="read-only"><span aria-hidden="true"></span> Read-only</span>
+    </div>
+    <div class="hero-intro">
+      <p class="eyebrow">YOUR CONTROL ROOM</p>
+      <h1>Operator dashboard<span class="title-dot">.</span></h1>
+      <p>What waits on you, and what your cloud and local agents are doing.</p>
+    </div>
+    <div class="refresh-controls" aria-label="Refresh controls">
       <label>Refresh schedule <select id="refresh-schedule">
         <option value="default">Default (sessions 2 min, Needs 10 min)</option>
         <option value="interval">Every X minutes</option>
@@ -32,11 +37,13 @@
   </nav>
   <p id="connection" role="status">Loading dashboard data…</p>
   <section id="needs" aria-labelledby="needs-title">
+    <p class="section-kicker">01 <span></span> YOUR QUEUE</p>
     <h2 id="needs-title">Needs your attention</h2>
     <div id="needs-meta"></div>
     <div id="needs-data"></div>
   </section>
   <section id="sessions" aria-labelledby="sessions-title">
+    <p class="section-kicker">02 <span></span> AGENT ACTIVITY</p>
     <h2 id="sessions-title">Sessions</h2>
     <div id="sessions-meta"></div>
     <div id="summary" class="summary"></div>
@@ -46,15 +53,18 @@
     <div id="finished"></div>
   </section>
   <section id="timeline" aria-labelledby="timeline-title">
+    <p class="section-kicker">03 <span></span> ACTIVITY TIMELINE</p>
     <h2 id="timeline-title">Last 24 hours</h2>
     <p class="note">One lane per place a session runs: the cloud, or a local worker. Select a bar for the session's details.</p>
     <div id="timeline-chart"></div>
   </section>
   <section id="detail" aria-labelledby="detail-title">
+    <p class="section-kicker">04 <span></span> SESSION INSPECTOR</p>
     <h2 id="detail-title">Session details</h2>
     <div id="detail-body"><p class="empty">Select a session in the tables or the timeline.</p></div>
   </section>
   <section id="costs" aria-labelledby="costs-title">
+    <p class="section-kicker">05 <span></span> USAGE</p>
     <div class="section-head">
       <h2 id="costs-title">Cost of finished sessions</h2>
       <label class="filter">Group by <select id="cost-group">
