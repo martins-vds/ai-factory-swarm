@@ -137,3 +137,18 @@ class CostsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsageRecordCreditsTest(unittest.TestCase):
+    """DR-04: a stopped local session's credits come from its usage records, the only figure it has."""
+
+    def test_usage_records_are_the_fallback_after_the_checkpoint(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("afs_costs_ur", str(TOOL))
+        m = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_costs_ur", loader))
+        loader.exec_module(m)
+        self.assertEqual(m.session_credits({"usage_records": {"credits": 2.2878}}), (2.2878, "usage_records"))
+        self.assertEqual(m.session_credits({"usage_checkpoint": {"credits": 3.0}, "usage_records": {"credits": 2.0}}),
+                         (3.0, "usage_checkpoint"))
+        self.assertTrue(m.cross_check({"usage_records": {"credits": 15.37}, "copilot_summary": {"ai_credits": 15.37}}))

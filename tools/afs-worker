@@ -791,7 +791,8 @@ def record_stopped_session(rec):
     log = copilot_session_log(ws, since)
     if not log:
         return "no Copilot session log found for the stopped session; its cost is unknown"
-    payload = json.dumps({"sessionId": log.parent.name, "transcriptPath": str(log)})
+    payload = json.dumps({"sessionId": log.parent.name, "transcriptPath": str(log),
+                          "stoppedAt": dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")})
     r = subprocess.run([sys.executable, str(hook), "--event", "stopped", "--grace", "0"], cwd=ws, input=payload,
                        capture_output=True, text=True, env={**os.environ, "AFS_COST_GRACE": "0"})
     if r.returncode:

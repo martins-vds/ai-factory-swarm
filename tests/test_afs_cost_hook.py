@@ -53,6 +53,34 @@ class CostHookTest(unittest.TestCase):
         self.assertEqual(rec["diagnostics"]["event_types"]["assistant.message"], 1)
         self.assertEqual(rec["surface"], "local")
 
+    def test_a_stopped_session_counts_its_usage_records(self):
+        """DR-04: a session stopped at its time limit has no shutdown, checkpoint or exit summary, but its log has
+        one session.usage_record per model call, with the credits."""
+        def rec(nano, inp, out):
+            return {"type": "session.usage_record", "timestamp": "2026-12-20T23:30:20.000Z", "data": {"usage": {
+                "model": "gpt-6.1-terra", "inputTokens": inp, "outputTokens": out, "cacheReadTokens": 10,
+                "aiCreditsStatus": "complete", "copilotUsage": {"totalNanoAiu": nano}}}}
+        home = self.dir / "copilot"
+        t = log(home / "session-state/1f5bc4df/events.jsonl", [
+            {"type": "session.start", "timestamp": "2026-12-20T23:30:11.087Z", "data": {}},
+            {"type": "assistant.message", "timestamp": "2026-12-20T23:30:15.000Z", "data": {"outputTokens": 40}},
+            rec(1_000_000_000, 100, 40), rec(1_287_810_000, 200, 60),
+            {"type": "tool.execution_start", "timestamp": "2026-12-20T23:30:38.332Z", "data": {}}])
+        r = run(self.dir, {"sessionId": "1f5bc4df", "transcriptPath": str(t),
+                           "stoppedAt": "2026-12-20T23:35:21.000+00:00"}, event="stopped")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = self.record("1f5bc4df")
+        self.assertEqual(got["usage_source"], "session.usage_record")
+        self.assertEqual(got["models"]["gpt-6.1-terra"],
+                         {"input": 300, "output": 100, "cache_read": 20, "cache_write": 0, "reasoning": 0, "requests": 2})
+        self.assertEqual(got["usage_records"]["credits"], 2.2878)
+        self.assertEqual(got["usage_records"]["status"], ["complete"])
+        self.assertFalse(got["usage_records"]["verified"])
+        self.assertEqual((got["stopped_at"], got["ended_at"]), ("2026-12-20T23:35:21.000+00:00",) * 2,
+                         "the session held its ticket until the stop, not until its last event")
+        self.assertEqual(got["log"], "session-state/1f5bc4df/events.jsonl", "no local home folder in the record")
+        self.assertNotIn(str(self.dir), json.dumps(got.get("log")))
+
     def test_sub_agent_stops_update_the_one_session_record(self):
         t = log(self.dir / "session-state/sess-1/events.jsonl", [
             {"type": "assistant.message", "data": {"outputTokens": 5, "model": "m"}}])
