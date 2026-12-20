@@ -24,6 +24,9 @@ catch it.
    - It exports `JAVA_HOME` and puts its `bin` first on the PATH.
    - With no such JDK, the step fails and names the package to install.
 
+3. CI's gates job runs the same `runtimes` step, in its own step before `check_runtime`, so the check sees the
+   selected JDK. Found by the first re-pin with this check: the runner's default JDK, 25, failed it.
+
 ## Consequences
 - Sessions run the legacy app on the JDK the profile declares, and `afs-setup-check` (check 7) fails when they
   don't.

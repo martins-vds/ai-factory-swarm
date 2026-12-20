@@ -169,6 +169,9 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(pins["source_build_outputs"], ["target/"])
         self.assertIn("aarch64", pins["rtk"]["assets"], "ADR-0086: a local session on ARM gets an ARM build")
         self.assertIn("afs-session-setup runtimes services snapshot understand", steps)
+        gates = (self.target / ".github/workflows/afs-harness-check.yml").read_text()
+        self.assertLess(gates.index("afs-session-setup runtimes"), gates.index("check_runtime.py"),
+                        "CI selects the declared JDK before checking it (ADR-0089)")
         manifest = json.loads((self.target / ".migration/harness/installed.json").read_text())
         self.assertIn(bootstrap.SESSION_PINS, [e["path"] for e in manifest["entries"]], "drift-checked")
 
