@@ -1397,3 +1397,46 @@ class ForeignCrossReferenceTest(unittest.TestCase):
                     event(105)]
         with mock.patch.object(ticket_guard, "gh", return_value=timeline):
             self.assertEqual(ticket_guard._issue_pull_references("martins-vds/synthetic", 65), [103, 104, 105])
+
+
+class StackedCharacterizerTest(unittest.TestCase):
+    """Synthetic LI-ACCEPT2: LI-01's spec landed with failing cases (LI-03, stacked on its branch, made the target
+    pass) and LI-02 was a spec-only change; the guard could prove neither ticket complete."""
+
+    LI01 = {"role": "afs-characterizer", "ticket": "LI-01", "pr": "#227", "handoff": ".migration/handoffs/LI-01.md",
+            "suite": {"cases": 10, "passing": None}, "spec": {"cases": 11}}
+    LI02 = {"role": "afs-characterizer", "ticket": "LI-02", "pr": "#231",
+            "suite": {"cases": 0, "passing": "n/a: spec-only change; target replay suite not run"},
+            "spec": {"cases": 11}}
+    LI03 = {"role": "afs-migrator", "ticket": "LI-03", "pr": "#227",
+            "gates": {"build": 0, "behavior": 0, "idiom": 0, "regression": 0, "crap": 7.0, "mutation_changed": 1.0}}
+
+    def test_a_spec_only_change_passes(self):
+        self.assertIsNone(ticket_guard._role_outcome_problem(self.LI02))
+        with_handoff = dict(self.LI02, handoff=".migration/handoffs/LI-02.md")
+        self.assertIsNotNone(ticket_guard._role_outcome_problem(with_handoff))
+        no_spec = dict(self.LI02, spec={"cases": 0})
+        self.assertIsNotNone(ticket_guard._role_outcome_problem(no_spec))
+
+    def evidence(self, returns, commits):
+        docs = {".migration/returns/LI-01.afs-characterizer.yaml": self.LI01, ".migration/returns/LI-03.afs-migrator.yaml": self.LI03}
+        with mock.patch.object(ticket_guard, "_landed_pull", side_effect=lambda repo, n: f"c{n}"), \
+                mock.patch.object(ticket_guard, "_return_at_head", side_effect=lambda p, *a: (docs[p], [])), \
+                mock.patch.object(ticket_guard, "_return_pr_number",
+                                  side_effect=lambda d, repo, return_path=None: int(d["pr"][1:])), \
+                mock.patch.object(ticket_guard, "_return_in_commit",
+                                  side_effect=lambda p, d, c: c in commits.get(d["ticket"], ())):
+            return ticket_guard.completed_evidence_problems("o/r", 219, {"pull_requests": [227],
+                                                                         "returns": returns}, notice=lambda m: None)
+
+    def test_a_stacked_spec_counts_with_the_migrator_return_that_landed_with_it(self):
+        self.assertEqual(self.evidence([".migration/returns/LI-01.afs-characterizer.yaml", ".migration/returns/LI-03.afs-migrator.yaml"], {"LI-01": {"c227"}, "LI-03": {"c227"}}), [])
+
+    def test_a_stacked_spec_alone_is_not_proof(self):
+        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml"], {"LI-01": {"c227"}})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("a stacked spec counts only with a passing Migrator return", problems[0])
+
+    def test_the_migrator_return_must_land_in_the_same_commit(self):
+        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml", ".migration/returns/LI-03.afs-migrator.yaml"], {"LI-01": {"c227"}, "LI-03": set()})
+        self.assertTrue(problems)
