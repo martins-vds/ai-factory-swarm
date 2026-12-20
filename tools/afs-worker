@@ -750,7 +750,7 @@ class Worker:
         self.t.remove_label(repo, number, current)        # never delete: another session may hold the same name
         return new
 
-    def release(self, repo, number, lease, final=None, problems=()):
+    def release(self, repo, number, lease, final=None, problems=(), notes=()):
         """Take our lease and claim off the issue, adding `final` (delivered or handoff) first."""
         if final:
             self.t.add_labels(repo, number, [final])
@@ -759,7 +759,7 @@ class Worker:
         for p in problems:
             self.log(f"{repo}#{number}: {p}")
         if final == HANDOFF:
-            reasons = "\n".join(f"- {p}" for p in problems) or "- no reason recorded"
+            reasons = "\n".join(f"- {p}" for p in [*problems, *notes]) or "- no reason recorded"
             self.t.comment(repo, number, f"The local worker `{self.me}` handed this ticket off:\n\n{reasons}\n\n"
                                          "Its session log stays on that machine (`afs-worker logs <ticket>`).")
 
@@ -802,7 +802,13 @@ class Worker:
         if outcome != "ok" and not any(outcome in p for p in problems):
             problems.append(f"the session ended: {outcome}")
         final = HANDOFF if (problems or handoff) else DELIVERED
-        self.release(repo, number, lease, final, problems)
+        notes = []
+        if handoff:
+            # synthetic LI-AUDIT2: the comment said "no reason recorded" while the pushed handoff explained it
+            path = f".migration/handoffs/{ticket}.md"
+            notes.append(f"the session wrote a handoff: [`{path}`](https://github.com/{repo}/blob/{branch}/{path})"
+                         + (f" (PR #{pulls[0]['number']})" if pulls else ""))
+        self.release(repo, number, lease, final, problems, notes)
         self.records.drop(rec)
         self.log(f"{repo}#{number}: {ticket} {final}")
         if final == DELIVERED and rec.get("workspace"):
