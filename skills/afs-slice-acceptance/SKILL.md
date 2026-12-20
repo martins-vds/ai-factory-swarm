@@ -33,7 +33,9 @@ for `passed`. A deferral lets dependent slices proceed; the slice epic stays ope
 defer on your own.
 **Before dispatching the Auditor**, the dispatcher starts one **AFS acceptance gates** run on `main`
 (ADR-0035). It builds the target graph for that exact commit, gates it, and runs full mutation; the
-Auditor audits that run's commit. No target-graph PR is needed, and later merges don't invalidate it.
+Auditor audits that run's commit. No target-graph PR is needed, and later merges don't invalidate it:
+`afs-acceptance verify` checks the run in a worktree of its own commit when only audit outputs, the harness,
+workflows or session records changed since. Any other change since needs a new run.
 Only a stale **source** graph (a re-pinned `source.lock`) needs afs-understand `side=source` and its PR
 first. Remote sessions can't run workflows, so starting the run is the dispatcher's step.
 

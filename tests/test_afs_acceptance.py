@@ -111,6 +111,38 @@ class AcceptanceTest(unittest.TestCase):
         self.assertIn("status=verified", verified.stdout)
         self.assertNotEqual(self.run_gates().returncode, 0, "existing artifacts must not be overwritten")
 
+    def test_a_run_verifies_at_its_own_commit_after_later_merges(self):
+        """Synthetic LI-ACCEPT2: the harness was re-pinned after the run, so verifying on HEAD failed with
+        'tracked execution inputs differ from HEAD'. The run is checked in a worktree of its own commit."""
+        self.assertEqual(self.run_gates().returncode, 0)
+        run_commit = self.sha
+        (self.repo / ".migration/harness/installed.json").write_text(json.dumps({"harness_commit": "b" * 40}))
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/afs-x.yml").write_text("name: x\n")
+        (self.repo / ".migration/costs").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".migration/costs/s1.json").write_text("{}\n")
+        self.commit()                                    # a re-pin and a session record since the run
+        verified = self.verify(sha=run_commit)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertIn("status=verified", verified.stdout)
+        self.assertIn(f"verified at its own commit {run_commit[:12]}", verified.stdout)
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1, "the temporary worktree is removed")
+        (self.repo / "src/later.py").write_text("later = 2\n")
+        self.commit()                                    # but code changed since: the run no longer describes it
+        refused = self.verify(sha=run_commit)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("tracked execution inputs changed since", refused.stderr)
+        self.assertIn("src/later.py", refused.stderr)
+
+    def test_a_run_from_another_branch_is_refused(self):
+        self.assertEqual(self.run_gates().returncode, 0)
+        run_commit = self.sha
+        self.git("checkout", "-q", "--orphan", "other")
+        self.commit()
+        verified = self.verify(sha=run_commit)
+        self.assertEqual(verified.returncode, 2)
+        self.assertIn("isn't in this branch's history", verified.stderr)
+
     def test_a_declared_spec_gate_runs_after_tests_and_verifies(self):
         self.configure("spec", "echo 'AFS-RESULT gate=spec cases=3 failed=0 pending=0'")
         run = self.run_gates()
