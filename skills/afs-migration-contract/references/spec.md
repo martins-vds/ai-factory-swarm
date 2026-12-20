@@ -37,7 +37,13 @@ Migrator builds the code, and the Migrator can't change it.
    `then: {replay: {body: text}}`. A recording is a JSON file of (or with `under: <key>`, nesting) `{name: {request: {method, path, form?, json?,
    headers?}, response: {status, body}}}`. `body` compares `exact`, `text` (markup and whitespace dropped),
    `json`, or `ignore` (status only). `mask` lists regular expressions for values that differ by design, such
-   as a date or an id. Set the clock to the recording's date when the response depends on it. With
+   as a date or an id. **Values the legacy run itself generates are masked, not ruled on** (ADR-0091): the
+   legacy server's own port or host in a body (an OPTIONS/WADL answer, an absolute URL), a per-run id or
+   timestamp. Mask each narrowly, as that exact pattern in context, and say which run-generated value it is in
+   the case's `title` or a YAML comment. Never mask behaviour: a status, a field's value, a message, a rule's
+   result. Set the clock to the recording's date when the response depends on it.
+   **Browser recordings are evidence, not replays** (ADR-0091): a page-by-page browser capture (a `pages`
+   list) backs the ledger entry and the quirks; the spec replays the HTTP exchanges behind those pages. With
    `spec.required`, a tier-A capability with a spec replays at least one exchange, or its ledger entry says why
    none can be replayed (`no_replay: <why>`, for example a stateful JSF conversation).
 5. **Contracts at the boundary** (ADR-0068). For an `integration` capability:

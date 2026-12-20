@@ -153,6 +153,7 @@ humans, and approved for cutover.
 | 88 | A dedicated WSL distribution is a local session's boundary: `sandbox: distro` runs Copilot without `--sandbox` in a distribution kept only for the worker, with Windows drives and interop off (`check` refuses otherwise); services by free loopback ports (`--reach ports`); `sandbox: none` is the same without the isolation checks, by the operator's choice; `sandbox: copilot` keeps ADR-0087 | [0088](adr/0088-a-dedicated-distribution-is-the-boundary.md) |
 | 89 | The source's runtime is checked and put first: `check_runtime` also checks `source.stacks` runtimes the target doesn't declare; `afs-session-setup runtimes` (cloud and local) exports the declared JDK as `JAVA_HOME`, found by the version it reports | [0089](adr/0089-the-sources-runtime-is-checked-and-put-first.md) |
 | 90 | Legacy builds run in a writable copy of the pinned source: `afs-source-copy DEST` copies `.source/<path>` without version control or build outputs, writable; the Characterizer builds only there | [0090](adr/0090-legacy-builds-run-in-a-writable-copy.md) |
+| 91 | Run-generated values are masked, browser recordings are evidence: a replay masks the legacy run's own port, host, per-run ids and timestamps (narrowly, said why), never behaviour; specs replay HTTP exchanges, not browser page captures | [0091](adr/0091-run-generated-values-and-browser-recordings-in-specs.md) |
 
 ---
 
