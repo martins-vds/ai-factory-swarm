@@ -12,7 +12,6 @@ const filenames = { needs: "needs.json", sessions: "sessions.json" };
 const repos = ["pilot-target", "synthetic-target", "swarm"].flatMap(
     name => ["--repo", `martins-vds/ai-factory-${name}`],
 );
-const live = new Map();
 const cadence = { sessions: 120_000, needs: 600_000 };
 
 function parse(text) {
@@ -24,14 +23,19 @@ function parse(text) {
     return doc;
 }
 
-function update(name) {
+async function generateLive(name) {
+    const { stdout } = await promisify(execFile)("python3", [
+        join(root, "tools/afs-dashboard"), name, ...repos, "--out", "-",
+    ], { cwd: root, timeout: 240_000, maxBuffer: 8 * 1024 * 1024 });
+    return stdout;
+}
+
+function update(name, live, generate, force = false) {
     const entry = live.get(name) ?? {};
-    if (!entry.pending && (!entry.at || Date.now() - entry.at >= cadence[name])) {
-        entry.pending = promisify(execFile)("python3", [
-            join(root, "tools/afs-dashboard"), name, ...repos, "--out", "-",
-        ], { cwd: root, timeout: 240_000, maxBuffer: 8 * 1024 * 1024 }).then(
-            ({ stdout }) => {
-                entry.doc = parse(stdout);
+    if (!entry.pending && (force || !entry.at || Date.now() - entry.at >= cadence[name])) {
+        entry.pending = Promise.resolve().then(() => generate(name)).then(
+            text => {
+                entry.doc = parse(text);
                 entry.error = null;
             },
         ).catch(error => {
@@ -46,8 +50,8 @@ function update(name) {
     return entry;
 }
 
-async function dataset(name, snapshotDir, includeLive, refresh) {
-    const entry = !includeLive ? null : refresh && name in cadence ? update(name) : live.get(name);
+async function dataset(name, snapshotDir, includeLive, refresh, live, generate) {
+    const entry = !includeLive ? null : refresh && name in cadence ? update(name, live, generate) : live.get(name);
     const result = { pending: Boolean(entry?.pending), error: entry?.error ?? null };
     let snapshot;
     try {
@@ -61,9 +65,9 @@ async function dataset(name, snapshotDir, includeLive, refresh) {
     return { ...result, doc: useLive ? doc : snapshot ?? null, source: useLive ? "Live via gh" : snapshot ? "Snapshot" : null };
 }
 
-async function datasets(snapshotDir, includeLive, refresh) {
+async function datasets(snapshotDir, includeLive, refresh, live, generate) {
     return Object.fromEntries(await Promise.all(Object.keys(filenames).map(async name =>
-        [name, await dataset(name, snapshotDir, includeLive, refresh)])));
+        [name, await dataset(name, snapshotDir, includeLive, refresh, live, generate)])));
 }
 
 const assets = new Map([
@@ -71,14 +75,15 @@ const assets = new Map([
     ["dashboard.mjs", ["dashboard.mjs", "text/javascript"]], ["model.mjs", ["model.mjs", "text/javascript"]],
 ]);
 
-export async function startServer({ snapshotDir = join(root, ".afs-dashboard"), includeLive = true } = {}) {
+export async function startServer({ snapshotDir = join(root, ".afs-dashboard"), includeLive = true, generate = generateLive } = {}) {
+    const live = new Map();
     const prefix = `/${randomBytes(24).toString("base64url")}/`;
     const server = createServer(async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("Referrer-Policy", "no-referrer");
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'");
-        if (req.method !== "GET" || req.headers.host !== `127.0.0.1:${server.address().port}` ||
+        if (!["GET", "POST"].includes(req.method) || req.headers.host !== `127.0.0.1:${server.address().port}` ||
             req.headers["sec-fetch-site"] === "cross-site" && req.headers["sec-fetch-mode"] !== "navigate" ||
             !req.url?.startsWith(prefix)) {
             res.writeHead(404).end();
@@ -86,10 +91,15 @@ export async function startServer({ snapshotDir = join(root, ".afs-dashboard"), 
         }
         const path = req.url.slice(prefix.length);
         try {
-            if (path === "data") {
+            if (req.method === "POST" && path === "refresh" &&
+                req.headers.origin === `http://127.0.0.1:${server.address().port}` &&
+                req.headers["sec-fetch-site"] !== "cross-site") {
+                if (includeLive) for (const name of Object.keys(filenames)) update(name, live, generate, true);
+                res.writeHead(202, { "Content-Type": "application/json; charset=utf-8" }).end("{}");
+            } else if (req.method === "GET" && (path === "data" || path === "data?passive=1")) {
                 res.setHeader("Content-Type", "application/json; charset=utf-8");
-                res.end(JSON.stringify(await datasets(snapshotDir, includeLive, true)));
-            } else if (assets.has(path)) {
+                res.end(JSON.stringify(await datasets(snapshotDir, includeLive, path === "data", live, generate)));
+            } else if (req.method === "GET" && assets.has(path)) {
                 const [file, type] = assets.get(path);
                 const body = await readFile(new URL(file, import.meta.url));
                 res.setHeader("Content-Type", `${type}; charset=utf-8`);
@@ -109,7 +119,7 @@ export async function startServer({ snapshotDir = join(root, ".afs-dashboard"), 
         server,
         url: `http://127.0.0.1:${server.address().port}${prefix}`,
         async status() {
-            return Object.fromEntries(Object.entries(await datasets(snapshotDir, includeLive, false)).map(([name, value]) => [
+            return Object.fromEntries(Object.entries(await datasets(snapshotDir, includeLive, false, live, generate)).map(([name, value]) => [
                 name, { source: value.source, rows: value.doc?.rows.length ?? null,
                     generated: value.doc?.meta.find(m => m.label === "Generated")?.value,
                     error: value.error ?? value.snapshotError, pending: value.pending },
