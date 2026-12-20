@@ -509,6 +509,24 @@ def _return_pr_number(doc, repo, *, return_path=None):
     raise ValueError(f"{role} return has an invalid owning PR reference in `{field}`: {value!r}")
 
 
+def _spec_only(doc):
+    """A characterizer return for a spec-only change: no characterization cases (`suite.cases: 0` with a reasoned
+    `passing: "n/a: ..."`), spec cases written, and no outstanding handoff."""
+    suite, spec = doc.get("suite"), doc.get("spec")
+    return (isinstance(suite, dict) and suite.get("cases") == 0
+            and isinstance(suite.get("passing"), str) and re.match(r"^n/a: \S", suite["passing"]) is not None
+            and isinstance(spec, dict) and type(spec.get("cases")) is int and spec["cases"] > 0
+            and doc.get("handoff") in (None, "", "none"))
+
+
+def _stacked_spec(doc):
+    """A characterizer return whose customer spec the built target didn't pass yet, so its cases couldn't all pass:
+    the stacked-spec flow (a Migrator ticket stacked on its branch makes the target pass). Spec cases written."""
+    spec = doc.get("spec")
+    return (doc.get("role") == "afs-characterizer" and isinstance(spec, dict) and type(spec.get("cases")) is int
+            and spec["cases"] > 0)
+
+
 def _role_outcome_problem(doc, *, failed=False):
     role = doc.get("role")
     if role == "afs-verifier":
@@ -563,6 +581,8 @@ def _role_outcome_problem(doc, *, failed=False):
         if (not isinstance(suite, dict) or type(suite.get("cases")) is not int
                 or type(suite.get("passing")) is not int or suite["passing"] >= suite["cases"]):
             return "Characterizer return has no explicit failing case evidence"
+    elif role == "afs-characterizer" and _spec_only(doc):
+        pass   # synthetic LI-02: a spec-only change has no characterization cases of its own to pass
     elif role == "afs-characterizer":
         suite = doc.get("suite")
         if (not isinstance(suite, dict) or type(suite.get("cases")) is not int
@@ -670,22 +690,34 @@ def completed_evidence_problems(repo, number, item, notice=print):
             landed[pr_number] = _landed_pull(repo, pr_number)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             problems.append(str(exc))
+    checked, stacked = [], []           # (path, doc, commits it landed in), passing; and stacked specs waiting
     for return_path in returns:
         try:
             doc, diagnostics = _return_at_head(return_path, repo, number, set(landed))
             for diagnostic in diagnostics:
                 notice(f"::notice::{diagnostic}")
-            outcome_problem = _role_outcome_problem(doc)
-            if outcome_problem:
-                raise ValueError(outcome_problem)
             owner_pr = _return_pr_number(doc, repo, return_path=return_path)
             if owner_pr is not None and owner_pr not in landed:
                 raise ValueError(f"owning PR #{owner_pr} is missing from completed evidence")
             candidates = [landed[owner_pr]] if owner_pr is not None else list(landed.values())
-            if not any(_return_in_commit(_return_path(return_path), doc, commit) for commit in candidates):
+            commits = {c for c in candidates if _return_in_commit(_return_path(return_path), doc, c)}
+            if not commits:
                 raise ValueError("no cited landed PR contains this role return")
+            outcome_problem = _role_outcome_problem(doc)
+            if outcome_problem and _stacked_spec(doc):
+                stacked.append((return_path, outcome_problem, commits))
+            elif outcome_problem:
+                raise ValueError(outcome_problem)
+            else:
+                checked.append((doc, commits))
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             problems.append(str(exc))
+    # Stacked spec (synthetic LI-01 and LI-03): the characterizer's spec landed in the same commit as a passing
+    # Migrator return that made the target pass it. Cite both returns; together they prove the ticket complete.
+    for return_path, outcome_problem, commits in stacked:
+        if not any(d.get("role") in {"afs-migrator", "afs-specialist-migrator"} and c & commits for d, c in checked):
+            problems.append(f"{outcome_problem}; a stacked spec counts only with a passing Migrator return, cited "
+                            "here, that landed in the same commit")
     return problems
 
 
