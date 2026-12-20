@@ -48,6 +48,7 @@ PINS = HARNESS / "session-setup.json"
 STEPS = ("source", "rtk", "python", "services", "snapshot", "understand")
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
 EXCLUDE_MARK = "# afs-session-setup"
+REACH = ("sockets", "ports")
 
 
 class SetupError(Exception):
@@ -105,9 +106,15 @@ def exclude(root, *patterns):
 
 
 class Setup:
-    def __init__(self, root, home, env_file=None, path_file=None, isolate=None, out=lambda m: print(m, flush=True)):
+    def __init__(self, root, home, env_file=None, path_file=None, isolate=None, out=lambda m: print(m, flush=True),
+                 reach="sockets"):
         self.root, self.home = pathlib.Path(root).resolve(), pathlib.Path(home).expanduser().resolve()
         self.env_file, self.path_file, self.isolate, self.out = env_file, path_file, isolate, out
+        if reach not in REACH:
+            raise SetupError(f"--reach must be one of {', '.join(REACH)}")
+        self.reach = reach
+        # Copilot CLI's OS sandbox: a private home and no TCP to the machine (ADR-0087, ADR-0088)
+        self.sandboxed = bool(isolate) and reach == "sockets"
         self.pins = json.loads((self.root / PINS).read_text(encoding="utf-8")) if (self.root / PINS).is_file() else None
         self.env, self.paths = {}, []
 
@@ -191,8 +198,18 @@ class Setup:
         if not uv:
             raise SetupError("python: uv isn't on the PATH (https://docs.astral.sh/uv/)")
         venv = self.home / "venv"
-        run([uv, "venv", "-q", "--allow-existing", "--python", self.pins["python"], venv])
+        env = dict(os.environ)
+        if self.sandboxed:
+            # A sandboxed local session sees its clone, not the user's home: the interpreter the venv links to
+            # must be inside the clone too (ADR-0088), so uv installs the pinned Python here.
+            env.update(UV_PYTHON_INSTALL_DIR=str(self.home / "python"), UV_PYTHON_PREFERENCE="only-managed")
+        run([uv, "venv", "-q", "--allow-existing", "--python", self.pins["python"], venv], env=env)
         py = venv / "bin/python"
+        if self.sandboxed:
+            real = pathlib.Path(os.path.realpath(py))
+            if not real.is_relative_to(self.home):
+                raise SetupError(f"python: the venv's interpreter is {real}, outside {self.home}, where the sandbox "
+                                 "can't see it")
         run([uv, "pip", "install", "-q", "--python", py, *self.pins["pip_packages"]])
         for name in ("requirements-dev.txt", "requirements.txt"):
             if (self.root / name).is_file():
@@ -200,9 +217,15 @@ class Setup:
                 break
         self.export(VIRTUAL_ENV=venv)       # before the browser: a failed download mustn't lose the venv
         self.add_path(venv / "bin")
+        if self.sandboxed:
+            # caches tools write to under the home folder, which the sandbox can't see, go in the clone (ADR-0088)
+            caches = self.home / "cache"
+            self.export(XDG_CACHE_HOME=caches, PLAYWRIGHT_BROWSERS_PATH=caches / "ms-playwright")
         if subprocess.run([py, "-c", "import playwright"], capture_output=True).returncode == 0:
             # browsers only: installing their system libraries needs root, which the worker never asks for
-            run([py, "-m", "playwright", "install", "chromium"])
+            run([py, "-m", "playwright", "install", "chromium"],
+                env={**os.environ, **({"PLAYWRIGHT_BROWSERS_PATH": self.env["PLAYWRIGHT_BROWSERS_PATH"]}
+                                      if self.sandboxed else {})})
 
     def compose_env(self):
         env = dict(os.environ)
@@ -225,10 +248,13 @@ class Setup:
             raise SetupError("services: the profile's test services need Docker, and docker isn't on the PATH")
         env = self.compose_env()
         if self.isolate:
-            self.write_overlay(services)
+            self.write_overlay(services, self.published(services, env) if self.reach == "ports" else None)
         # afs-services exports services.env itself ($GITHUB_ENV in a cloud job); --isolate rewrites it below
         run([self.python(), tools / "afs-services", "up"], cwd=self.root, env=env)
-        if self.isolate:
+        if self.isolate and self.reach == "ports":
+            self.export(**self.port_env(services, env), COMPOSE_PROJECT_NAME=env["COMPOSE_PROJECT_NAME"],
+                        AFS_COMPOSE_OVERLAY=env["AFS_COMPOSE_OVERLAY"])
+        elif self.isolate:
             entries, targets = self.service_sockets(services, env)
             if targets:
                 self.start_relay(targets)
@@ -237,14 +263,47 @@ class Setup:
                         COMPOSE_PROJECT_NAME=env["COMPOSE_PROJECT_NAME"], AFS_COMPOSE_OVERLAY=env["AFS_COMPOSE_OVERLAY"],
                         **{afs_sockets.ENV: afs_sockets.render(entries)})
 
-    def write_overlay(self, services):
-        """No published ports: nothing on the machine's interfaces, no clash between parallel sessions.
-        `!reset` needs Docker Compose 2.24 or later."""
+    def write_overlay(self, services, published=None):
+        """sockets: no published ports at all. ports: each published port again, on a free loopback port Docker
+        picks (ADR-0088). Either way nothing listens beyond loopback and parallel sessions don't clash.
+        `!reset` and `!override` need Docker Compose 2.24 or later."""
         self.home.mkdir(parents=True, exist_ok=True)
-        lines = ["# afs-session-setup --isolate: the services publish no ports (ADR-0085)", "services:"]
+        lines = [f"# afs-session-setup --isolate --reach {self.reach} (ADR-0087, ADR-0088)", "services:"]
         for name in services.get("test", []):
-            lines += [f"  {name}:", "    ports: !reset []"]
+            if published is None:
+                lines += [f"  {name}:", "    ports: !reset []"]
+            elif published.get(name):
+                ports = ", ".join(f'"127.0.0.1::{p["target"]}"' for p in published[name])
+                lines += [f"  {name}:", f"    ports: !override [{ports}]"]
         (self.home / "compose.isolate.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def published(self, services, env):
+        """{service: [{published, target}]} from the compose file as written, before the overlay."""
+        base = subprocess.run(self.compose(services, "config", "--format", "json"), cwd=self.root, env={
+            k: v for k, v in env.items() if k != "AFS_COMPOSE_OVERLAY"}, capture_output=True, text=True)
+        if base.returncode:
+            raise SetupError(f"services: docker compose config failed: {base.stderr.strip()}")
+        defined = json.loads(base.stdout).get("services") or {}
+        return {name: [p for p in (defined.get(name) or {}).get("ports") or [] if isinstance(p, dict)]
+                for name in services.get("test", [])}
+
+    def port_env(self, services, env):
+        """services.env with each published port replaced by the free one Docker picked for this session. Only
+        variables named like a port are rewritten, so a value that merely equals a port number stays."""
+        moved = {}
+        for name, ports in self.published(services, env).items():
+            for p in ports:
+                out = subprocess.run(self.compose(services, "-f", env["AFS_COMPOSE_OVERLAY"], "port", name,
+                                                  str(p["target"])), cwd=self.root, env=env, capture_output=True,
+                                     text=True).stdout.strip().splitlines()
+                if not out or ":" not in out[0]:
+                    raise SetupError(f"services: {name} publishes no port for {p['target']}")
+                moved[str(p["published"])] = out[0].rsplit(":", 1)[1]
+        result = {}
+        for key, value in (services.get("env") or {}).items():
+            value = str(value)
+            result[key] = moved.get(value, value) if "PORT" in key.upper() else value
+        return result
 
     def compose(self, services, *args):
         return ["docker", "compose", "-f", str(self.root / services["compose"]), *args]
@@ -374,10 +433,13 @@ def main(argv=None):
     ap.add_argument("--home", default="~/.afs", help="where RTK, the venv and Understand Anything go")
     ap.add_argument("--env-file", help="append KEY=VALUE lines for the session here")
     ap.add_argument("--path-file", help="append PATH entries for the session here")
-    ap.add_argument("--isolate", metavar="NAME", help="services as compose project afs-NAME, reached through socket files (ADR-0087)")
+    ap.add_argument("--isolate", metavar="NAME", help="services as compose project afs-NAME (a local session)")
+    ap.add_argument("--reach", choices=REACH, default="sockets",
+                    help="with --isolate: sockets for Copilot CLI's sandbox (ADR-0087), ports for a session that "
+                         "runs unsandboxed in a dedicated distribution (ADR-0088)")
     a = ap.parse_args(argv)
     steps = [s for x in a.steps for s in (STEPS if x == "all" else (x,))]
-    setup = Setup(a.root, a.home, a.env_file, a.path_file, a.isolate)
+    setup = Setup(a.root, a.home, a.env_file, a.path_file, a.isolate, reach=a.reach)
     failed = setup.run_steps(steps)
     if failed:
         print(f"afs-session-setup: failed: {', '.join(failed)}", file=sys.stderr)

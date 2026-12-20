@@ -47,6 +47,8 @@ elif "ps" in a and "-q" in a:
     print("cid123")
 elif a[:1] == ["inspect"]:
     print("172.18.0.5 ")
+elif "port" in a:
+    print("127.0.0.1:49153")
 """
 
 
@@ -145,6 +147,18 @@ class ServicesTest(Base):
         spec = self.exported()["AFS_SERVICES_SOCKETS"].split()
         self.assertEqual([e.split("=")[0] for e in spec], ["127.0.0.1:15432", "127.0.0.1:5672"])
 
+    def test_ports_reach_publishes_each_port_again_on_a_free_loopback_port(self):
+        setup = self.setup(isolate="s1", reach="ports")
+        self.assertEqual(setup.run_steps(["services"]), [])
+        overlay = (self.root / ".afs-local/compose.isolate.yaml").read_text()
+        self.assertIn('ports: !override ["127.0.0.1::5432"]', overlay, "loopback only, a port Docker picks")
+        env = self.exported()
+        self.assertEqual((env["POSTGRES_HOST"], env["POSTGRES_PORT"], env["POSTGRES_DB"]),
+                         ("127.0.0.1", "49153", "lending"), "only the port variable moves")
+        self.assertNotIn("AFS_SERVICES_SOCKETS", env, "no sockets outside Copilot's sandbox")
+        self.assertFalse((self.root / ".afs-local/relay.pid").exists(), "no relay")
+        self.assertEqual(env["COMPOSE_PROJECT_NAME"], "afs-s1", "afs-services check finds the session's project")
+
     def test_down_removes_only_the_sessions_project(self):
         self.setup(isolate="s1").run_steps(["down"])
         down = self.calls()[-1]
@@ -217,6 +231,39 @@ class ToolsTest(Base):
         self.assertEqual(uv[2], f"pip install -q --python {venv}/bin/python -r {self.root}/requirements-dev.txt")
         self.assertEqual(self.exported()["VIRTUAL_ENV"], str(venv))
         self.assertEqual(self.path_file.read_text().split(), [f"{venv}/bin"], "hooks' python3 is the venv's")
+
+    def fake_uv(self, python_target=None):
+        """uv that logs its args and UV_PYTHON_INSTALL_DIR; the venv's python links to python_target or is a file."""
+        link = (f'ln -sf {python_target} $d/bin/python' if python_target else
+                "printf '#!/bin/sh\\nexit 1\\n' > $d/bin/python; chmod +x $d/bin/python")
+        executable(self.bin / "uv", f"#!/bin/sh\necho \"$@ | ${{UV_PYTHON_INSTALL_DIR:-none}}\" >> {self.tmp}/uv.txt\n"
+                                    f"if [ \"$1\" = venv ]; then for a; do d=$a; done; mkdir -p $d/bin; {link}; fi\n")
+
+    def test_a_sandboxed_session_gets_its_python_and_caches_inside_the_clone(self):
+        self.harness()
+        home = self.root / ".afs-local"
+        interp = home / "python/cpython-3.12/bin/python3.12"
+        interp.parent.mkdir(parents=True)
+        executable(interp, "#!/bin/sh\nexit 1\n")
+        self.fake_uv(interp)
+        self.assertEqual(self.setup(isolate="s1").run_steps(["python"]), [])
+        first = (self.tmp / "uv.txt").read_text().splitlines()[0]
+        self.assertTrue(first.endswith(f"| {home / 'python'}"), "uv installs the pinned Python in the clone")
+        env = self.exported()
+        self.assertEqual(env["PLAYWRIGHT_BROWSERS_PATH"], str(home / "cache/ms-playwright"))
+        self.assertEqual(env["XDG_CACHE_HOME"], str(home / "cache"))
+
+    def test_a_sandboxed_venv_linking_outside_the_clone_fails(self):
+        self.harness()
+        self.fake_uv("/usr/bin/env")              # what uv did before: the interpreter in the user's home
+        self.assertEqual(self.setup(isolate="s1").run_steps(["python"]), ["python"])
+
+    def test_an_unsandboxed_session_uses_uvs_usual_python(self):
+        self.harness()
+        self.fake_uv("/usr/bin/env")
+        self.assertEqual(self.setup(isolate="s1", reach="ports").run_steps(["python"]), [])
+        self.assertTrue((self.tmp / "uv.txt").read_text().splitlines()[0].endswith("| none"))
+        self.assertNotIn("PLAYWRIGHT_BROWSERS_PATH", self.exported())
 
     def test_without_uv_the_python_step_fails(self):
         self.harness()

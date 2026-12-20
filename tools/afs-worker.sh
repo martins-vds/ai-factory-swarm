@@ -11,7 +11,7 @@
 #                                    then configure
 #   afs-worker configure [SETTINGS]  write the config: every setting, given, asked for or defaulted
 #     SETTINGS: --worker-id ID --target OWNER/REPO (repeatable) --work-root DIR --max-parallel N --interval SEC
-#               --lease-minutes N --session-minutes N|unlimited --sandbox copilot|sbx, and --unattended | --interactive.
+#               --lease-minutes N --session-minutes N|unlimited --sandbox copilot|distro|sbx, and --unattended | --interactive.
 #     A setting not given is asked for when stdin is a terminal (Enter keeps the value in brackets: the
 #     configured one, else the default). Unattended, it keeps the configured value or takes the default.
 #     The default worker id is this machine's hostname, made valid.
@@ -170,7 +170,7 @@ cmd_update() {
       '[.[].tagName | select(startswith("afs-worker-v"))][0] // empty')"
     [[ -n "$tag" ]] || die "no afs-worker release in $REPO"
   fi
-  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+  tmp="$(mktemp -d)"; trap "rm -rf '$tmp'" EXIT   # expanded now: at exit the local is gone (set -u)
   gh release download "$tag" --repo "$REPO" --dir "$tmp" --pattern 'afs-worker-*.tar.gz*'
   (cd "$tmp" && sha256sum -c ./*.sha256) || die "checksum mismatch for $tag; nothing installed"
   tar -xzf "$tmp"/afs-worker-*.tar.gz -C "$tmp"
