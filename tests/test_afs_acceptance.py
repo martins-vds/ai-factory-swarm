@@ -231,6 +231,17 @@ class AcceptanceTest(unittest.TestCase):
         self.commit()
         self.assertNotEqual(self.verify(sha=original_sha).returncode, 0, "changed code invalidates evidence")
 
+    def test_the_ticket_reconciliation_is_an_audit_output(self):
+        """Synthetic LI-ACCEPT2: committing 64.yaml, the acceptance ticket's own output, invalidated the run."""
+        self.assertEqual(self.run_gates().returncode, 0)
+        run_commit = self.sha
+        recon = self.repo / ".migration/evidence/ticket-reconciliation/64.yaml"
+        recon.parent.mkdir(parents=True)
+        recon.write_text("epic: 64\nissues: []\n")
+        self.commit()
+        verified = self.verify(sha=run_commit)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+
     def test_evidence_fixtures_are_execution_inputs_not_report_exemptions(self):
         fixture = self.repo / ".migration/evidence/slice/goldens.json"
         fixture.parent.mkdir(parents=True)

@@ -34,7 +34,10 @@ OPTIONAL_GATES = ("spec",)   # ADR-0063: run when the profile declares it, after
 INPUTS = (".migration/profile.yaml", ".migration/source.lock", ".migration/harness/installed.json")
 REPORTS = ((".migration/evidence/", ".md"), (".migration/returns/", ".yaml"),
            (".migration/handoffs/", ".md"), (".migration/costs/", ".json"),
-           (".migration/evidence/acceptance-runs/", ".json"))
+           (".migration/evidence/acceptance-runs/", ".json"),
+           # the acceptance ticket's own output (ADR-0030); no gate reads it (synthetic LI-ACCEPT2: committing it
+           # invalidated the run it accepts)
+           (".migration/evidence/ticket-reconciliation/", ".yaml"))
 
 
 class EvidenceError(Exception):
