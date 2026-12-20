@@ -242,6 +242,10 @@ jobs:
             --env-file "$GITHUB_ENV" --path-file "$GITHUB_PATH"
       - name: Runtimes match the profile
         run: python .migration/harness/tools/check_runtime.py
+      # ADR-0094: an endpoint this PR adds must be owned by a slice, checked here rather than first at acceptance.
+      - name: New entry points are owned by a slice
+        if: github.event_name == 'pull_request'
+        run: python .migration/harness/tools/check_entry_points.py --base "origin/${{{{ github.event.pull_request.base.ref }}}}"
       - name: Start test services from the target's compose file
         run: python .migration/harness/tools/afs-services up
       - name: Run gates through afs-run

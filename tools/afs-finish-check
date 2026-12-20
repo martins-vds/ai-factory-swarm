@@ -302,6 +302,22 @@ def names_gate(run, gate):
     return re.search(rf"(?:^|_){re.escape(gate)}(?:_|$)", run) is not None
 
 
+def unowned_new_entry_points(changed):
+    """Endpoints this branch adds that no slice owns, from check_entry_points.py against the newest base point
+    (the stack's base tip, or where it left `main`); [] when no code changed or the check can't run."""
+    tool = HERE / "check_entry_points.py"
+    if not tool.is_file() or not any(not p.startswith(".migration/") for p in changed):
+        return []
+    points = base_points(git("rev-parse", "--abbrev-ref", "HEAD").strip())
+    if not points:
+        return []
+    base = max(points, key=lambda c: int(git("show", "-s", "--format=%ct", c).strip() or 0))
+    r = subprocess.run([sys.executable, str(tool), "--base", base], capture_output=True, text=True, timeout=300)
+    if r.returncode != 1:
+        return []
+    return [m.group(1) for m in re.finditer(r"::error[^:]*::(\S+=\S+ \S+) is new in this PR", r.stdout)]
+
+
 def stale_gates(ticket, gates, changed):
     """Gates whose last journal run is older than the newest edit to the branch's code: the result no longer
     describes the code CI will check (eval p5w-r2: idiom passed, then mutation-test edits broke ruff)."""
@@ -396,6 +412,14 @@ def findings(ticket, role, changed, prompt):
                               + ", so those results don't describe the code CI will check. Re-run each through "
                               "afs-run, with the gate's name as a word of the run's name (`--name build`, "
                               "`--name final-build`), and copy the new results into your return."))
+
+    unowned = unowned_new_entry_points(changed)
+    if unowned:
+        found.append(("mechanical", "entry-points:" + ",".join(sorted(unowned)),
+                      "This branch adds target entry points no slice owns: " + ", ".join(f"`{e}`" for e in unowned)
+                      + ". CI's entry-point check and the acceptance graph gate will fail (ADR-0094). List each in "
+                      "its slice's `entry_points.target` (`.migration/slices/<slice>.yaml`) if your ticket owns "
+                      "that file; otherwise write a handoff naming them, so the slice owner adds them."))
 
     spec_changed = [p for p in changed if p.startswith(SPEC_DIR)]
     if spec_changed and role != SPEC_AUTHOR:
