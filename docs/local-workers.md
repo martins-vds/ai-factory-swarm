@@ -88,6 +88,13 @@ the simpler boundary, the way a runner machine is for the cloud agent.
 The distribution can't open a Windows browser for sign-ins, since interop is off. `gh auth login` prints a code
 to enter at github.com/login/device in any browser.
 
+### No sandbox (`sandbox: none`)
+
+`none` runs sessions as `distro` does, without the distribution checks: agents run with your full rights and can
+reach anything you can, Windows drives included on WSL. Use it only where you accept that, such as a machine
+used for developing the harness. `check` warns on every run, and still refuses while Copilot's saved sandbox
+setting is on (`copilot`, then `/sandbox disable`).
+
 ### Copilot's sandbox settings (`sandbox: copilot`, once, interactively)
 
 These settings are per user and per machine (the `sandbox` key of `~/.copilot/settings.json`). The worker passes
@@ -166,7 +173,7 @@ its configured value, or takes the default.
 | Seconds between polls | `--interval` | 60 |
 | Lease minutes | `--lease-minutes` | 30 |
 | Session time limit: minutes, or `unlimited` | `--session-minutes` | 120 |
-| Sandbox: `copilot`, `distro` or `sbx` | `--sandbox` | `copilot` |
+| Sandbox: `copilot`, `distro`, `none` or `sbx` | `--sandbox` | `copilot` |
 
 ```bash
 # interactive: asks for each setting

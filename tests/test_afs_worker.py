@@ -245,6 +245,30 @@ class ControllerTest(unittest.TestCase):
         self.assertNotIn("--sandbox", rec["command"], "the dedicated distribution is the boundary (ADR-0088)")
         self.assertIn("--allow-all-tools", rec["command"])
         self.assertEqual(rec["reach"], "ports")
+        self.t.add_issue(9)
+        w = self.new_worker(sandbox="none")
+        w.tick()
+        rec = w.records.get("o/r", 9)
+        self.assertNotIn("--sandbox", rec["command"], "none: unsandboxed by the operator's choice")
+        self.assertEqual(rec["reach"], "ports")
+
+    def test_none_skips_the_isolation_checks_but_not_the_saved_copilot_sandbox(self):
+        cfg = dict(aw.DEFAULTS, worker_id="w", targets=["o/r"], sandbox="none")
+        present = {"copilot", "gh", "git", "uv"}
+        which = lambda c: c if c in present else None
+        args = dict(which=which, version=lambda c: (0, 11, 1), agents_dir=self.tmp / "none", auth=lambda: [])
+        home = self.tmp / "copilot-home"
+        home.mkdir()
+        old = os.environ.get("COPILOT_HOME")
+        os.environ["COPILOT_HOME"] = str(home)
+        try:
+            self.assertEqual(aw.preflight(cfg, **args), [], "no bwrap, no distro checks")
+            (home / "settings.json").write_text('{"sandbox": {"enabled": true}}')
+            self.assertIn("/sandbox disable", aw.preflight(cfg, **args)[0])
+        finally:
+            os.environ.pop("COPILOT_HOME", None)
+            if old is not None:
+                os.environ["COPILOT_HOME"] = old
 
     def test_a_session_that_pushes_and_opens_its_pr_is_delivered_and_forgotten(self):
         self.w.tick()
