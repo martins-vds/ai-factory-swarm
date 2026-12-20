@@ -50,6 +50,7 @@ jobs:
           cache: npm
           cache-dependency-path: tests/dashboard-bdd/package-lock.json
       - run: python -m pip install pyyaml
+      - run: node --test .github/extensions/operator-dashboard/extension.test.mjs
       - run: npm ci
         working-directory: tests/dashboard-bdd
       - run: npx --no-install playwright install --with-deps --only-shell chromium
