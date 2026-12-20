@@ -293,6 +293,23 @@ class ReplayTest(unittest.TestCase):
                                           "under": "responses", "exchange": "GET /fees/unknown"})
         self.assertEqual(ex["response"]["status"], 404)
 
+    def test_head_and_options_exchanges_replay_and_others_are_refused(self):
+        # LI-01 (synthetic #224) recorded HEAD and OPTIONS answers the loader then refused
+        rec = self.mig / "characterization/goldens/verbs.json"
+        rec.write_text(json.dumps({
+            "HEAD /about": {"request": {"method": "HEAD", "path": "/about"}, "response": {"status": 200, "body": ""}},
+            "OPTIONS /about": {"request": {"method": "OPTIONS", "path": "/about"},
+                               "response": {"status": 200, "body": "<application/>"}},
+            "TRACE /about": {"request": {"method": "TRACE", "path": "/about"}, "response": {"status": 405, "body": ""}},
+        }))
+        for name in ("HEAD /about", "OPTIONS /about"):
+            ex = sp.load_exchange(self.repo, {"recording": ".migration/characterization/goldens/verbs.json",
+                                              "exchange": name})
+            self.assertEqual(ex["request"]["method"], name.split()[0])
+        with self.assertRaisesRegex(sp.SpecError, "needs request.method"):
+            sp.load_exchange(self.repo, {"recording": ".migration/characterization/goldens/verbs.json",
+                                         "exchange": "TRACE /about"})
+
     def test_exact_json_masks_and_ignore(self):
         v = sp.replay_verdict
         self.assertEqual(v({"body": "exact", "expected": "a \r\nb\n"}, {"text": "a\nb"}), [])
@@ -634,6 +651,43 @@ class SpecOwnedSetupTest(unittest.TestCase):
         self.assertIn("its own `clock`", problems)
         self.assertEqual(self.check({"clock": "2026-11-23", "requests": [
             {"method": "POST", "path": "/holds", "form": {"member": "bo"}, "clock": "2026-10-24"}]}), "")
+
+    def test_the_django_adapter_sends_head_and_options(self):
+        import sys as _sys
+        import types
+        import afs_spec_django
+        calls = []
+
+        class Response(dict):
+            status_code, content = 200, b""
+
+        class Client:
+            def __init__(self, **_):
+                pass
+
+            def __getattr__(self, method):
+                def send(path, *args, **kw):
+                    calls.append((method, path, args))
+                    return Response({"Content-Type": "text/plain"})
+                return send
+
+        fake = types.ModuleType("django.test")
+        fake.Client = Client
+        mods = {"django": types.ModuleType("django"), "django.test": fake}
+        old = {k: _sys.modules.get(k) for k in mods}
+        _sys.modules.update(mods)
+        try:
+            adapter = afs_spec_django.DjangoAdapter.__new__(afs_spec_django.DjangoAdapter)
+            for method in ("HEAD", "OPTIONS", "GET"):
+                self.assertEqual(adapter._http({"method": method, "path": "/about"})["status"], 200)
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    _sys.modules.pop(k, None)
+                else:
+                    _sys.modules[k] = v
+        self.assertEqual(calls, [("head", "/about", ({},)), ("options", "/about", ()), ("get", "/about", ({},))],
+                         "OPTIONS sends no form: Django's options() takes a raw body")
 
     def test_a_setup_request_holds_its_own_clock_while_it_is_sent(self):
         import afs_spec_django

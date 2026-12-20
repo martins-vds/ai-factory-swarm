@@ -210,7 +210,9 @@
                 "POST",
                 "PUT",
                 "PATCH",
-                "DELETE"
+                "DELETE",
+                "HEAD",
+                "OPTIONS"
               ]
             },
             "path": {
@@ -527,7 +529,9 @@
             "POST",
             "PUT",
             "PATCH",
-            "DELETE"
+            "DELETE",
+            "HEAD",
+            "OPTIONS"
           ]
         },
         "path": {
