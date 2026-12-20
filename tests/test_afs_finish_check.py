@@ -70,6 +70,50 @@ class FinishCheckTest(unittest.TestCase):
         self.assertEqual(out["decision"], "block")
         self.assertIn(".migration/returns/BK-05D.afs-specialist-migrator.yaml", out["reason"])
 
+    def commit_all(self, msg="work"):
+        git(self.repo, "add", "-A")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+
+    def auditor_return(self, verdict, handoff=None):
+        self.write(".migration/returns/BK-05D.afs-specialist-migrator.yaml", yaml.safe_dump(
+            {"role": "afs-specialist-migrator", "ticket": "BK-05D", "issue": "o/r#291", "verdict": verdict,
+             "handoff": handoff, "gates": {"mutation_changed": "n/a: no mutable code changed"}}))
+
+    def test_a_return_with_no_verdict_and_no_handoff_is_not_finished(self):
+        """Synthetic LI-AUDIT2: `verdict: null`, `handoff: null` passed as clean."""
+        self.write("src/wizard.py")
+        self.auditor_return(None)
+        self.commit_all()
+        out, _ = self.run_hook()
+        self.assertIn("has no `verdict:` and no `handoff:`", (out or {}).get("reason", ""))
+        self.auditor_return("complete")
+        self.commit_all("verdict")
+        out, _ = self.run_hook(session="s2")
+        self.assertNotIn("no `verdict:`", (out or {}).get("reason", ""))
+
+    def test_uncommitted_work_is_reported(self):
+        self.write("src/wizard.py")
+        self.auditor_return("complete")
+        out, _ = self.run_hook()
+        self.assertIn("You have uncommitted work (2 file(s)", out["reason"])
+        self.commit_all()
+        out, _ = self.run_hook(session="s2")
+        self.assertNotIn("uncommitted work", (out or {}).get("reason", ""))
+
+    def test_a_local_session_must_push(self):
+        self.write("src/wizard.py")
+        self.auditor_return("complete")
+        self.commit_all()
+        env_hook = lambda s: subprocess.run([sys.executable, str(TOOL), "--hook"], cwd=self.repo, text=True,
+                                            capture_output=True, input=json.dumps({"sessionId": s}),
+                                            env={**os.environ, "AFS_BASE_REF": "origin/main",
+                                                 "COPILOT_AGENT_PROMPT": "Role: `afs-specialist-migrator`, ticket `BK-05D`"})
+        r = env_hook("s1")
+        self.assertIn("1 commit(s) on this branch aren't pushed", r.stdout)
+        git(self.repo, "push", "-q", "-u", "origin", "copilot/bk-05d")
+        r = env_hook("s2")
+        self.assertNotIn("aren't pushed", r.stdout)
+
     def test_budget_then_self_check_failed_handoff(self):
         self.write("src/wizard.py")
         self.profile(enabled=True, max_blocks=1)
@@ -271,7 +315,8 @@ class FinishCheckTest(unittest.TestCase):
         self.write("src/settings.py")
         prompt = "Role: `afs-specialist-migrator`, ticket `BK-05D`\nAFS-SCOPE: `src/settings.py`\n"
         out, _ = self.run_hook(prompt=prompt)
-        self.assertNotIn("src/settings.py", (out or {}).get("reason", ""))
+        # the scope finding doesn't name it (the uncommitted-work finding may: these tests don't commit)
+        self.assertNotIn("outside ticket", (out or {}).get("reason", ""))
 
     def test_folder_scope_and_own_records_pass(self):
         self.write("templates/wizard/origin.html")
@@ -313,7 +358,7 @@ class FinishCheckTest(unittest.TestCase):
         r = subprocess.run([sys.executable, str(TOOL), "--hook"], cwd=self.repo, env=env, capture_output=True,
                            text=True, input=json.dumps({"sessionId": "t1", "transcriptPath": str(log)}))
         out = json.loads(r.stdout)
-        self.assertNotIn("src/settings.py", out["reason"])
+        self.assertNotIn("outside ticket", out["reason"])
         trace = json.loads((self.repo / ".migration/evidence/finish-check/t1.json").read_text())
         self.assertEqual((trace[0]["prompt_from"], trace[0]["scope_lines"]), ("transcript", ["src/settings.py"]))
 
