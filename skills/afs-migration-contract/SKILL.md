@@ -102,6 +102,13 @@ Before you finish, run `python .migration/harness/tools/validate.py .migration`.
 errors, fix the outputs (or the work they describe) and run it again; never finish, hand off or
 push for review with validation failing. CI runs the same check on every PR.
 
+If you changed target code or a slice's target anchors, check them against a graph of your own work before you
+finish: `python .migration/harness/tools/afs-understand --side target --deterministic --working-tree --gate`.
+It builds the target graph from your files as they are now, with no LLM and in seconds, and runs the graph gate
+on it, ownership enforced as at acceptance (ADR-0095). Every route you add must be owned by a slice: CI's
+entry-point check fails the PR otherwise (ADR-0094). The graph lands in `.afs-graphs/`; it is for checking, never
+evidence, so don't commit or cite it.
+
 The PR description is a human summary of the change that **links** to the return file, handoff and
 journal; it never pastes their contents, because a later session can update the files but not the
 description, so a pasted copy goes stale (CI warns when it finds one). The orchestrator turns quirk

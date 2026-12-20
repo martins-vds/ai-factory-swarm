@@ -157,6 +157,7 @@ humans, and approved for cutover.
 | 92 | Interface rules are proven by the spec: a ledger rule's `kind` is `business` (default; a use-case test with input it refuses) or `interface` (a route, method or negotiation fact; proven only by the spec cases citing it, no `no_spec`); the Migrator's return lists business rules only | [0092](adr/0092-interface-rules-are-proven-by-the-spec.md) |
 | 93 | Local workers default to no sandbox: `sandbox: none` for new configurations, the mode every working local ticket used; `check` warns on each run and refuses while Copilot's saved sandbox is on; `distro` recommended for isolation | [0093](adr/0093-local-workers-default-to-no-sandbox.md) |
 | 94 | A PR's new entry points are owned by a slice before it merges: `check_entry_points.py` in the per-PR gates and the finish check builds an endpoints-only graph with the deterministic enrichers at base and head and fails on new endpoints no slice owns | [0094](adr/0094-new-entry-points-are-owned-per-pr.md) |
+| 95 | One graph build for CI and local sessions: `afs-understand` holds the workflow's steps; `--deterministic` (Graphify + enrichers, no LLM), `--working-tree`, `--gate`; local graphs in `.afs-graphs/`, never evidence; session setup installs the hash-pinned Graphify (ARM hashes added) | [0095](adr/0095-one-graph-build-for-ci-and-local-sessions.md) |
 
 ---
 

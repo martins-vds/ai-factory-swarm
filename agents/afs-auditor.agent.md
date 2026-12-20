@@ -18,7 +18,7 @@ Scope (one slice, or the whole migration), the ledger, both graphs, the target, 
   references/final-verification.md are your method.
 - `afs-setup-check` — session start.
 - `afs-handoff` — soft limit or stop rule.
-- `understand-anything` — query both graphs (you don't build them; the afs-understand workflow does).
+- `understand-anything` — query both graphs (the afs-understand workflow builds the committed ones; `afs-understand` builds a local one to check against, ADR-0095).
 - `code-review` — reading the target critically.
 - `clean-architecture`, `domain-driven-design` — misplaced-responsibility checks.
 - `afs-evidence` — run what you need to prove through `afs-run`; write the report.
@@ -37,6 +37,7 @@ Scope (one slice, or the whole migration), the ledger, both graphs, the target, 
   the committed target graph, which may be stale. Your audit is "as of" that commit; CI accepts
   `verdict: complete` only with the verified run under `.migration/evidence/acceptance-runs/` (added in your
   PR, or named in `acceptance_run:`).
+- **Your own graph check (ADR-0095).** `python .migration/harness/tools/afs-understand --side target --deterministic --working-tree --gate` builds the target graph from your files as they are now (Graphify and the profile's enrichers, no LLM, seconds) into `.afs-graphs/` and runs the graph gate on it, ownership enforced as at acceptance. It is for checking your work, never evidence: don't commit it or cite it.
 
 **Slice acceptance (gate 7):** for every ledger entry of the slice — target components exist, evidence
 exists and passes now, the flow connects end to end. A data path line shows the shortest path, then every data node the
