@@ -298,10 +298,11 @@ function render() {
 }
 
 let lastPayload;
-async function poll() {
+async function loadData() {
     try {
         if (!document.hidden || !data) {
-            const response = await fetch("data", { signal: AbortSignal.timeout(10_000) });
+            const path = $("refresh-schedule").value === "default" ? "data" : "data?passive=1";
+            const response = await fetch(path, { signal: AbortSignal.timeout(10_000) });
             if (!response.ok) throw new Error(`Local data request returned ${response.status}`);
             const payload = await response.text();
             now = Date.now();
@@ -320,9 +321,38 @@ async function poll() {
         }
     } catch (error) {
         $("connection").textContent = `Dashboard data unavailable: ${error.message}`;
-    } finally {
-        setTimeout(poll, 15_000);
     }
+}
+
+async function poll() {
+    await loadData();
+    setTimeout(poll, 15_000);
+}
+
+async function refresh() {
+    try {
+        const response = await fetch("refresh", { method: "POST", signal: AbortSignal.timeout(10_000) });
+        if (!response.ok) throw new Error(`Local refresh request returned ${response.status}`);
+        await loadData();
+    } catch (error) {
+        $("connection").textContent = `Dashboard refresh unavailable: ${error.message}`;
+    }
+}
+
+let refreshTimer;
+function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    const interval = $("refresh-interval");
+    const custom = $("refresh-schedule").value === "interval";
+    const invalid = !interval.validity.valid || !interval.value;
+    $("interval-control").hidden = !custom;
+    $("interval-error").hidden = !custom || !invalid;
+    interval.setAttribute("aria-invalid", String(custom && invalid));
+    if (!custom || invalid) return;
+    refreshTimer = setTimeout(() => {
+        if (!document.hidden) refresh();
+        scheduleRefresh();
+    }, Number(interval.value) * 60_000);
 }
 
 window.addEventListener("hashchange", () => {
@@ -331,4 +361,7 @@ window.addEventListener("hashchange", () => {
     showDetail(allSessions());
 });
 $("cost-group").addEventListener("change", () => { if (data) showCosts(splitSessions(allSessions(), now).finished); });
+$("refresh-now").addEventListener("click", () => { refresh(); scheduleRefresh(); });
+$("refresh-schedule").addEventListener("change", scheduleRefresh);
+$("refresh-interval").addEventListener("input", scheduleRefresh);
 poll();
