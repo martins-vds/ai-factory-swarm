@@ -33,6 +33,10 @@ jobs:
           d="${{{{ inputs.date }}}}"; [ -n "$d" ] || d=$(date -u -d yesterday +%F)
           echo "DAY=$d" >> "$GITHUB_ENV"
           python .migration/harness/tools/afs-costs fetch --date "$d"
+      # Every local session's record is also on its own afs/costs/<session> branch, so a session whose PR was
+      # closed, or that pushed nothing, still counts. Branches whose records are all on main are deleted.
+      - name: Collect session records from afs/costs branches
+        run: python .migration/harness/tools/afs-costs collect --delete-landed
       - name: Rebuild the cost report
         run: python .migration/harness/tools/afs-costs report --out .migration/costs/report.md
       # ADR-0082: sessions' own credits (undocumented log fields) count only on days they match the bill.
