@@ -236,20 +236,19 @@ class ControllerTest(unittest.TestCase):
 
     def test_the_sandbox_setting_decides_copilots_sandbox_and_how_services_are_reached(self):
         self.w.tick()
-        self.assertIn("--sandbox", self.rec()["command"])
-        self.assertEqual(self.rec()["reach"], "sockets", "Copilot's sandbox: socket files (ADR-0087)")
+        self.assertNotIn("--sandbox", self.rec()["command"], "the default is none (ADR-0093)")
+        self.assertEqual(self.rec()["reach"], "ports")
+        self.t.add_issue(6)
+        w = self.new_worker(sandbox="copilot")
+        w.tick()
+        self.assertIn("--sandbox", w.records.get("o/r", 6)["command"])
+        self.assertEqual(w.records.get("o/r", 6)["reach"], "sockets", "Copilot's sandbox: socket files (ADR-0087)")
         self.t.add_issue(8)
         w = self.new_worker(sandbox="distro")
         w.tick()
         rec = w.records.get("o/r", 8)
         self.assertNotIn("--sandbox", rec["command"], "the dedicated distribution is the boundary (ADR-0088)")
         self.assertIn("--allow-all-tools", rec["command"])
-        self.assertEqual(rec["reach"], "ports")
-        self.t.add_issue(9)
-        w = self.new_worker(sandbox="none")
-        w.tick()
-        rec = w.records.get("o/r", 9)
-        self.assertNotIn("--sandbox", rec["command"], "none: unsandboxed by the operator's choice")
         self.assertEqual(rec["reach"], "ports")
 
     def test_none_skips_the_isolation_checks_but_not_the_saved_copilot_sandbox(self):
@@ -817,7 +816,7 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(cmd[-2:], ["-p", "{prompt}"])
 
     def test_a_machine_that_cannot_sandbox_never_claims(self):
-        cfg = config()
+        cfg = config(sandbox="copilot")
         present = {"bwrap", "slirp4netns", "copilot", "gh", "git", "uv"}
         which = lambda c: c if c in present else None
         self.assertEqual(aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), agents_dir=self.none, auth=lambda: []), [])
@@ -828,7 +827,7 @@ class PreflightTest(unittest.TestCase):
         self.assertTrue(any("bubblewrap" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 4, 0), auth=lambda: [])))
         present.discard("slirp4netns")
         self.assertTrue(any("slirp4netns" in p for p in aw.preflight(cfg, which=which, version=lambda c: (0, 11, 1), auth=lambda: [])))
-        self.assertTrue(any("worker_id" in p for p in aw.preflight(config(worker_id="Bad ID"), which=which,
+        self.assertTrue(any("worker_id" in p for p in aw.preflight(config(worker_id="Bad ID", sandbox="copilot"), which=which,
                                                                   version=lambda c: (0, 11, 1), auth=lambda: [])))
 
 

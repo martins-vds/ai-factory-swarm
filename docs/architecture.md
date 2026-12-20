@@ -155,6 +155,7 @@ humans, and approved for cutover.
 | 90 | Legacy builds run in a writable copy of the pinned source: `afs-source-copy DEST` copies `.source/<path>` without version control or build outputs, writable; the Characterizer builds only there | [0090](adr/0090-legacy-builds-run-in-a-writable-copy.md) |
 | 91 | Run-generated values are masked, browser recordings are evidence: a replay masks the legacy run's own port, host, per-run ids and timestamps (narrowly, said why), never behaviour; specs replay HTTP exchanges, not browser page captures | [0091](adr/0091-run-generated-values-and-browser-recordings-in-specs.md) |
 | 92 | Interface rules are proven by the spec: a ledger rule's `kind` is `business` (default; a use-case test with input it refuses) or `interface` (a route, method or negotiation fact; proven only by the spec cases citing it, no `no_spec`); the Migrator's return lists business rules only | [0092](adr/0092-interface-rules-are-proven-by-the-spec.md) |
+| 93 | Local workers default to no sandbox: `sandbox: none` for new configurations, the mode every working local ticket used; `check` warns on each run and refuses while Copilot's saved sandbox is on; `distro` recommended for isolation | [0093](adr/0093-local-workers-default-to-no-sandbox.md) |
 
 ---
 

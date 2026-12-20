@@ -18,7 +18,7 @@ Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
   max_parallel: 3                 # capped by each target profile's concurrency.max_parallel_workers
   lease_minutes: 30
   session_minutes: 120             # or unlimited
-  sandbox: copilot                # copilot (Copilot CLI's local sandbox) | distro (a WSL distribution kept for
+  sandbox: none                   # copilot (Copilot CLI's local sandbox) | distro (a WSL distribution kept for
                                   # the worker, ADR-0088: Copilot runs without --sandbox) | none (unsandboxed and
                                   # unchecked: agents run with your full rights) | sbx (Docker Sandboxes)
   agent_command: [copilot, --sandbox, "--agent={agent}", --allow-all-tools, --no-ask-user, "--log-dir={log_dir}",
@@ -63,7 +63,7 @@ ROLE = re.compile(r"\*\*Role:\*\*\s*`(afs-[a-z-]+)`")
 BASE = re.compile(r"\*\*Base branch:\*\*\s*`([^`\s]+)`")
 STAMP = "%Y%m%dT%H%MZ"
 DEFAULTS = {"work_root": "~/afs-work", "interval": 60, "max_parallel": 3, "lease_minutes": 30,
-            "session_minutes": 120, "sandbox": "copilot",
+            "session_minutes": 120, "sandbox": "none",       # ADR-0093: the mode that has run real tickets
             "agent_command": ["copilot", "--sandbox", "--agent={agent}", "--allow-all-tools", "--no-ask-user",
                               "--log-dir={log_dir}", "-p", "{prompt}"]}
 
