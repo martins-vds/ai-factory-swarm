@@ -51,6 +51,12 @@ jobs:
           # A target that tests its UI in a browser lists Playwright in its dev requirements; its browser
           # isn't a pip package, so install it here (sessions can't edit this generated file).
           if python -c "import playwright" 2>/dev/null; then python -m playwright install --with-deps chromium; fi
+      # The runner carries several JDKs: select the one the profile declares before the runtime gate and the
+      # legacy app run (ADR-0089), in its own step so the next ones see JAVA_HOME and the PATH.
+      - name: Runtimes the profile declares
+        run: |
+          python .migration/harness/tools/afs-session-setup runtimes --home "$HOME/.afs" \
+            --env-file "$GITHUB_ENV" --path-file "$GITHUB_PATH"
       - name: Start real test services
         run: python .migration/harness/tools/afs-services up
       - name: Run fresh acceptance gates, including full mutation

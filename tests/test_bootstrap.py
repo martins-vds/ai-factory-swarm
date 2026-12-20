@@ -172,6 +172,13 @@ class BootstrapTest(unittest.TestCase):
         gates = (self.target / ".github/workflows/afs-harness-check.yml").read_text()
         self.assertLess(gates.index("afs-session-setup runtimes"), gates.index("check_runtime.py"),
                         "CI selects the declared JDK before checking it (ADR-0089)")
+        acceptance = (self.target / ".github/workflows/afs-acceptance.yml").read_text()
+        self.assertLess(acceptance.index("afs-session-setup runtimes"), acceptance.index("afs-acceptance run"),
+                        "so do the acceptance gates, whose runtime gate failed on LI-ACCEPT2")
+        for wf in sorted((self.target / ".github/workflows").glob("*.yml")):
+            text = wf.read_text()
+            if "check_runtime.py" in text or "afs-acceptance run" in text:
+                self.assertIn("afs-session-setup runtimes", text, f"{wf.name} checks runtimes it never selects")
         manifest = json.loads((self.target / ".migration/harness/installed.json").read_text())
         self.assertIn(bootstrap.SESSION_PINS, [e["path"] for e in manifest["entries"]], "drift-checked")
 
