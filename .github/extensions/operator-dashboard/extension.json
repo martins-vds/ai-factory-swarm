@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "operator-dashboard",
+      "displayName": "Operator dashboard",
+      "description": "Read-only view of what waits on the operator and the cloud and local agent sessions, with their activity and cost.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "dataset_status",
+          "description": "Read dataset source, freshness, and row counts."
+        }
+      ]
+    }
+  ]
+}

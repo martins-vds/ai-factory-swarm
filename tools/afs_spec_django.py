@@ -139,8 +139,10 @@ class DjangoAdapter:
         method = h["method"].lower()
         if "json" in h:
             resp = client.generic(h["method"], h["path"], json.dumps(h["json"]), content_type="application/json", **extra)
-        elif method == "get":
-            resp = client.get(h["path"], h.get("form") or {}, **extra)
+        elif method in ("get", "head"):
+            resp = getattr(client, method)(h["path"], h.get("form") or {}, **extra)
+        elif method == "options":       # Django's options() takes a raw body, not a form
+            resp = client.options(h["path"], **extra)
         else:
             resp = getattr(client, method)(h["path"], h.get("form") or {}, **extra)
         text = resp.content.decode("utf-8", errors="replace") if hasattr(resp, "content") else ""

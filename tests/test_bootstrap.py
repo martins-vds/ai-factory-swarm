@@ -168,7 +168,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("pip install -q " + " ".join(pins["pip_packages"]), steps)
         self.assertEqual(pins["source_build_outputs"], ["target/"])
         self.assertIn("aarch64", pins["rtk"]["assets"], "ADR-0086: a local session on ARM gets an ARM build")
-        self.assertIn("afs-session-setup services snapshot understand", steps)
+        self.assertIn("afs-session-setup runtimes services snapshot understand", steps)
         manifest = json.loads((self.target / ".migration/harness/installed.json").read_text())
         self.assertIn(bootstrap.SESSION_PINS, [e["path"] for e in manifest["entries"]], "drift-checked")
 

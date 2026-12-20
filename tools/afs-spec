@@ -116,6 +116,9 @@ def ledger_field(ledger_dir, capability, key):
     return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(key)
 
 
+HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")   # as spec.schema.json allows
+
+
 def load_exchange(root, replay):
     """The recorded exchange a replay case names, or a SpecError saying what is wrong."""
     path = pathlib.Path(root) / replay["recording"]
@@ -130,8 +133,7 @@ def load_exchange(root, replay):
         raise SpecError(f"recording {replay['recording']!r} has no exchange {replay['exchange']!r} with a request "
                         f"and a response (it has: {', '.join(list(doc)[:8]) if isinstance(doc, dict) else 'no names'})")
     req = ex["request"]
-    if not str(req.get("path", "")).startswith("/") or str(req.get("method", "")).upper() not in (
-            "GET", "POST", "PUT", "PATCH", "DELETE"):
+    if not str(req.get("path", "")).startswith("/") or str(req.get("method", "")).upper() not in HTTP_METHODS:
         raise SpecError(f"exchange {replay['exchange']!r} in {replay['recording']!r} needs request.method and a "
                         "request.path starting with /")
     return ex
@@ -223,7 +225,7 @@ def ledger_doc(ledger_dir, capability):
 def endpoint_of(entry):
     """`METHOD /path` from a ledger entry's `source.graph_node` (`endpoint:<file>:METHOD /path`), else None."""
     node = str(((entry.get("source") or {}).get("graph_node")) or "")
-    m = re.match(r"^endpoint:.*?:((?:GET|POST|PUT|PATCH|DELETE) /\S*)$", node)
+    m = re.match(r"^endpoint:.*?:((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /\S*)$", node)
     return m.group(1) if m else None
 
 

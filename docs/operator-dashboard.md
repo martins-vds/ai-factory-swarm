@@ -4,6 +4,10 @@ Open the **Operator dashboard** canvas (`operator-dashboard`) in a Copilot sessi
 two things (ADR-0083): what waits on you, and what your cloud and local agents are doing. The canvas only reads
 and links. It can't approve runs, merge PRs, assign agents, cancel work or sign off on a slice.
 
+The project extension advertises the canvas via `extension.json` and starts when it is opened. Its manifest uses
+the compatible `version: 1` spelling supported by the Copilot CLI; the extension uses the runtime-provided
+`@microsoft/copilot-sdk` and does not need a separate SDK installation.
+
 On the machine running the extension, install Python 3 and sign in to `gh` with an account that can read the
 pilot target, the synthetic target and the swarm repository. While the canvas is visible, it refreshes sessions
 about every two minutes and Needs about every ten. Every GitHub request goes through the local generator using

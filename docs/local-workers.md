@@ -205,7 +205,8 @@ version differs.
 | `afs-worker stop --session HM-07` | Stops one session (by ticket, `owner/repo#7` or `#7`) and hands its ticket off. The loop and the other sessions carry on. |
 | `afs-worker stop --sessions` | Also stops every session now and hands its ticket off. |
 | `afs-worker drain` | Claims nothing new; the loop exits once its sessions end (before a reboot, say). |
-| `afs-worker status` / `logs` | The loop, the sessions it holds (ticket, pid, lease, deadline, log); follow the log. |
+| `afs-worker status` | The loop and the sessions it holds (ticket, pid, lease, deadline, log). |
+| `afs-worker logs [SESSION]` | Follow a session's `session.log`, named as `stop --session` takes it (ticket, `owner/repo#7` or `#7`); for a ticket no longer held, its newest session. With no session: list the held sessions' logs, then follow the loop's own log, which only `start` writes. |
 | `afs-worker update [X.Y.Z]` | Download a release (latest by default), verify its checksum, install it, and restart if it was running. |
 
 Each session writes its own log to `~/afs-work/logs/<ticket>-<time>/`. That folder holds `session.log` (the
