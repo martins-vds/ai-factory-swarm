@@ -516,6 +516,7 @@ def run_session(record_path):
         r = subprocess.run(rec["command"], cwd=ws, env=session_env(os.environ, setup["env"], setup["path"]))
     finally:
         subprocess.run(setup["down"], cwd=ws)
+    add_copilot_summary(ws, logs / "session.log")
     finish = commit_session_records(ws, rec["branch"], rec["ticket"])
     print(f"afs-worker session: {finish}", flush=True)
     write_json(logs / "result.json", {"outcome": "ok" if r.returncode == 0 else f"exit {r.returncode}",
@@ -560,6 +561,65 @@ def session_env(base, env_file, path_file):
 COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
 
 
+SUMMARY_CREDITS = re.compile(r"^\s*AI Credits\s+([\d.,]+)\s*(?:\(([^)]*)\))?", re.M)
+SUMMARY_TOKENS = re.compile(
+    r"^\s*Tokens\s+\u2191\s*([\d.]+[kmb]?)\s*(?:\(([\d.]+[kmb]?) cached(?:,\s*([\d.]+[kmb]?) written)?\))?"
+    r"\s*\u2022\s*\u2193\s*([\d.]+[kmb]?)(?:\s*\(([\d.]+[kmb]?) reasoning\))?", re.M | re.I)
+
+
+def amount(text):
+    """`1.7m` -> 1700000, `72.3k` -> 72300, `9.9k` -> 9900, `512` -> 512 (the CLI rounds what it shows)."""
+    if text is None:
+        return None
+    scale = {"k": 1e3, "m": 1e6, "b": 1e9}.get(text[-1].lower(), 1)
+    return int(round(float(text.rstrip("kmbKMB")) * scale))
+
+
+def copilot_summary(text):
+    """Copilot CLI's exit summary (`AI Credits 15.37 (4m 16s)`, `Tokens ↑ 1.7m (1.6m cached, 72.3k written) •
+    ↓ 9.9k (1.9k reasoning)`), the last one in the session's log, or None. Shown rounded, and not a documented
+    format, so it is recorded as unverified next to the hook's usage checkpoint (ADR-0082)."""
+    credits = list(SUMMARY_CREDITS.finditer(text))
+    tokens = list(SUMMARY_TOKENS.finditer(text))
+    if not credits and not tokens:
+        return None
+    out = {"source": "Copilot CLI exit summary (rounded, undocumented)", "verified": False}
+    if credits:
+        c = credits[-1]
+        out["ai_credits"] = float(c.group(1).replace(",", ""))
+        if c.group(2):
+            out["duration"] = c.group(2).strip()
+    if tokens:
+        t = tokens[-1]
+        out["tokens"] = {k: amount(v) for k, v in zip(("input", "cached", "written", "output", "reasoning"),
+                                                       t.groups()) if v is not None}
+    return out
+
+
+def add_copilot_summary(ws, log):
+    """Put Copilot's exit summary into the session's new cost records, before the session commits them."""
+    try:
+        text = pathlib.Path(log).read_bytes()[-65536:].decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    summary = copilot_summary(text)
+    if not summary:
+        return None
+    status = subprocess.run(["git", "-C", str(ws), "status", "--porcelain", "--untracked-files=all", "--",
+                             ".migration/costs"], capture_output=True, text=True).stdout
+    for line in status.splitlines():
+        name = line[3:].strip()
+        if COST_RECORD.fullmatch(name):
+            path = pathlib.Path(ws) / name
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            record["copilot_summary"] = summary
+            path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
 def commit_session_records(ws, branch, ticket):
     """The session's own last step, as Copilot's final commit is in the cloud: the cost hook writes
     .migration/costs/<session>.json at sessionEnd, after the agent pushed, so the session commits those records
@@ -582,6 +642,25 @@ def commit_session_records(ws, branch, ticket):
     except subprocess.CalledProcessError as e:
         return f"couldn't commit the session record: {(e.stderr or e.stdout or str(e)).strip()}"
     return f"committed {', '.join(files)} to {branch}"
+
+
+def session_pulls(pulls, launched_at):
+    """The PRs this session opened on its branch: those created since it launched. A rerun of a ticket reuses the
+    branch name, and an earlier session's closed PR on it isn't this session's. A record from before launched_at
+    was kept counts open PRs only."""
+    pulls = list(pulls or [])
+    if not launched_at:
+        return [p for p in pulls if p.get("state", "open") == "open"]
+    since = dt.datetime.fromisoformat(launched_at)
+    out = []
+    for p in pulls:
+        created = p.get("created_at")
+        if not created:
+            out.append(p)
+            continue
+        if dt.datetime.fromisoformat(created.replace("Z", "+00:00")) >= since:
+            out.append(p)
+    return out
 
 
 # ---- the controller -----------------------------------------------------------------------------------------
@@ -661,7 +740,7 @@ class Worker:
             problems.append("the worker's lease label was removed during the session")
         if foreign:
             problems.append("other lease labels appeared during the session: " + ", ".join(foreign))
-        pulls = list(self.t.pulls_for(repo, branch))
+        pulls = session_pulls(self.t.pulls_for(repo, branch), rec.get("launched_at"))
         if len(pulls) > 1:
             problems.append(f"the session opened {len(pulls)} PRs for {branch}")
         pushed = self.t.branch_exists(repo, branch)
@@ -742,6 +821,7 @@ class Worker:
             command = [c for c in command if c != "--sandbox"]
         rec.update(reach="ports" if self.cfg["sandbox"] in UNSANDBOXED else "sockets")
         rec.update(workspace=str(ws), logs=str(logs), command=command, clone=self.t.clone_command(rec["repo"], ws),
+                   launched_at=self.clock().isoformat(),
                    deadline=(d.isoformat() if (d := deadline_for(self.cfg, self.clock())) else None))
         self.records.save(rec)                            # write-ahead: what is about to run
         pid, start = self.procs.launch(self.self_cmd + ["_session", str(self.records.path(rec["repo"], rec["number"]))],

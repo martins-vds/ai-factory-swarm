@@ -49,3 +49,9 @@ Four things stood in the way:
 - A verdict needs the billing data, so `BILLING_READ_TOKEN` must be set (operator checklist). Without it, credits
   stay unverified, honestly.
 - If GitHub changes or documents the checkpoint fields, the verdicts show whether the reading still holds.
+
+## Amendment (2026-12-19): Copilot's exit summary
+A local session also records Copilot CLI's exit summary in its cost record as `copilot_summary`: AI credits,
+duration and tokens (input, cached, written, output, reasoning), parsed from the last summary in the
+session's log before the session commits its records. The CLI rounds what it shows (`1.7m`) and the format
+isn't documented, so it is `verified: false` beside the hook's `usage_checkpoint`.
