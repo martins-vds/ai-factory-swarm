@@ -4,11 +4,13 @@ local worker session gets from afs-worker (ADR-0085). One script, so both kinds 
 
   afs-session-setup STEP... [--home DIR] [--env-file F] [--path-file F] [--isolate NAME]
 
-Steps, run in the order given (`all` = source rtk python services snapshot understand):
+Steps, run in the order given (`all` = source rtk python runtimes services snapshot understand):
   source      check out the pinned source (.migration/source.lock) read-only into .source, git-excluded
   rtk         install the pinned RTK into DIR/bin
   python      a uv virtual environment in DIR/venv with the pinned Python, the harness packages and the target's
               dev requirements (Playwright's browser too, when the requirements bring Playwright)
+  runtimes    the JDK the profile declares (target.stacks, or source.stacks for the legacy app) as JAVA_HOME, its
+              bin first on the PATH, from a runner's JAVA_HOME_<v>_* or /usr/lib/jvm (ADR-0089)
   services    start the profile's test services (afs-services up)
   snapshot    fetch the newest data snapshot, when the profile defines data.snapshot
   understand  Understand Anything at its pinned commit, patched, in DIR/understand-anything
@@ -33,6 +35,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -45,7 +48,7 @@ import afs_sockets  # noqa: E402  (beside this script, in the harness's tools)
 
 HARNESS = pathlib.Path(".migration/harness")
 PINS = HARNESS / "session-setup.json"
-STEPS = ("source", "rtk", "python", "services", "snapshot", "understand")
+STEPS = ("source", "rtk", "python", "runtimes", "services", "snapshot", "understand")
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
 EXCLUDE_MARK = "# afs-session-setup"
 REACH = ("sockets", "ports")
@@ -81,6 +84,27 @@ def run(cmd, **kw):
 def load_yaml(path):
     import yaml
     return yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}
+
+
+def jdk_version(home):
+    """The major version `<home>/bin/java -version` reports, or None."""
+    java = pathlib.Path(home) / "bin/java"
+    if not java.exists():
+        return None
+    r = subprocess.run([str(java), "-version"], capture_output=True, text=True)
+    m = re.search(r'version "(?:1\.)?(\d+)', r.stdout + r.stderr)
+    return m.group(1) if m else None
+
+
+def find_jdk(want, env=None, jvm_dir=pathlib.Path("/usr/lib/jvm")):
+    """A JDK whose java reports major version `want`: a GitHub runner's JAVA_HOME_<want>_<arch> first, then
+    /usr/lib/jvm (Debian and Ubuntu packages, Temurin)."""
+    env = os.environ if env is None else env
+    candidates = [env[k] for k in sorted(env) if re.fullmatch(rf"JAVA_HOME_{want}_[A-Z0-9]+", k)]
+    if jvm_dir.is_dir():
+        candidates += [str(d) for d in sorted(jvm_dir.iterdir())
+                       if d.is_dir() and re.search(rf"(?:^|[-_.]){want}(?:[-_.]|$)", d.name)]
+    return next((c for c in candidates if jdk_version(c) == str(want)), None)
 
 
 def read_lock(root):
@@ -226,6 +250,24 @@ class Setup:
             run([py, "-m", "playwright", "install", "chromium"],
                 env={**os.environ, **({"PLAYWRIGHT_BROWSERS_PATH": self.env["PLAYWRIGHT_BROWSERS_PATH"]}
                                       if self.sandboxed else {})})
+
+    def step_runtimes(self):
+        profile_path = self.root / ".migration/profile.yaml"
+        if not (self.root / HARNESS / "tools/check_runtime.py").is_file() or not profile_path.is_file():
+            self.out("runtimes: harness not installed yet; skipped")
+            return
+        import check_runtime
+        want = next((v for rt, v, _ in check_runtime.checked(load_yaml(profile_path)) if rt == "java"), None)
+        if not want:
+            self.out("runtimes: the profile declares no Java")
+            return
+        home = find_jdk(want)
+        if not home:
+            raise SetupError(f"runtimes: the profile declares java-{want}, and no JDK {want} was found (a runner's "
+                             f"JAVA_HOME_{want}_*, or /usr/lib/jvm); install it, e.g. openjdk-{want}-jdk")
+        self.export(JAVA_HOME=home)
+        self.add_path(pathlib.Path(home) / "bin")
+        self.out(f"runtimes: java {want} at {home}")
 
     def compose_env(self):
         env = dict(os.environ)

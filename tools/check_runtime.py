@@ -42,6 +42,26 @@ def declared(profile):
     return out
 
 
+def checked(profile):
+    """[(runtime, version, side)]: the target's runtimes, then the source's for runtimes the target doesn't
+    declare. The source's run the legacy app (characterization, slice acceptance), so they must be right too;
+    where both declare one, only the target's can be on the PATH."""
+    target = declared(profile)
+    names = {rt for rt, _ in target}
+    source = [(rt, v) for rt, v in runtimes_in(((profile.get("source") or {}).get("stacks")) or [])
+              if rt not in names]
+    return [(rt, v, "target") for rt, v in target] + [(rt, v, "source") for rt, v in source]
+
+
+def runtimes_in(entries):
+    out = []
+    for entry in entries if isinstance(entries, list) else [e for v in entries.values() for e in (v or [])]:
+        m = STACK.match(str(entry).strip().lower())
+        if m:
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
 def python_version(profile, default="3.12"):
     """The Python version bootstrap writes into the generated workflows."""
     return next((v for rt, v in declared(profile) if rt == "python"), default)
@@ -66,12 +86,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     profile = yaml.safe_load(pathlib.Path(a.profile).read_text(encoding="utf-8")) or {}
     problems, ok = [], []
-    for runtime, want in declared(profile):
+    for runtime, want, side in checked(profile):
         got = actual(runtime)
+        label = runtime if side == "target" else f"{runtime} (source)"
         if matches(want, got):
-            ok.append(f"{runtime} {got}")
+            ok.append(f"{label} {got}")
         else:
-            problems.append(f"runtime {runtime}: profile declares {want}, found {got or 'none on PATH'}")
+            problems.append(f"runtime {label}: profile declares {want}, found {got or 'none on PATH'}")
     for p in problems:
         print(p, file=sys.stderr)
     print(f"runtimes {'OK' if not problems else 'MISMATCH'}: " + (", ".join(ok) or "none declared"))
