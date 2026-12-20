@@ -34,6 +34,8 @@ boundary, and inside it the environment is ordinary.
 2. **The distribution must not reach Windows.** `[automount] enabled=false` and `[interop] enabled=false` in
    its `/etc/wsl.conf`. `afs-worker check` refuses to claim work in distro mode while Windows drives are
    mounted or interop is on. A plain Linux machine or VM passes; nothing there can tell more.
+   It also refuses while Copilot's saved setting (`sandbox.enabled` in `~/.copilot/settings.json`) is on:
+   that setting sandboxes every session even without `--sandbox`, and no flag turns it off for one run.
 3. **Copilot's own permission checks stay:** `--allow-all-tools` for non-interactive runs, its path checks
    bounded to the working folder, `--no-ask-user`.
 4. **Each session reaches its services by port.** `afs-session-setup --isolate NAME --reach ports` keeps the

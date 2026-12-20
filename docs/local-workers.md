@@ -80,7 +80,10 @@ the simpler boundary, the way a runner machine is for the cloud agent.
 
    Then sign in: `gh auth login`, `gh auth setup-git`, and `/login` in `copilot`. Nothing else lives there: no
    SSH keys, other repos or personal files, since agents run with full rights inside it.
-5. `afs-worker configure --sandbox distro`, then `afs-worker check`.
+5. Turn Copilot's saved sandbox setting off in this distribution: `copilot`, then `/sandbox disable`. A saved
+   `sandbox.enabled` sandboxes every session even without `--sandbox`, so `check` refuses distro mode while
+   it's on.
+6. `afs-worker configure --sandbox distro`, then `afs-worker check`.
 
 The distribution can't open a Windows browser for sign-ins, since interop is off. `gh auth login` prints a code
 to enter at github.com/login/device in any browser.

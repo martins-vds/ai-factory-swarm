@@ -598,16 +598,23 @@ class RealProcessTest(unittest.TestCase):
         (proc / "version").write_text("Linux version 6.6.87.2-microsoft-standard-WSL2")
         (proc / "mounts").write_text("C:\\ /mnt/c 9p rw,relatime 0 0\nnone /usr/lib/wsl/drivers 9p ro 0 0\n")
         (proc / "sys/fs/binfmt_misc/WSLInterop").write_text("enabled\ninterpreter /init\n")
-        problems = aw.distro_problems(proc)
+        none = self.tmp / "no-settings.json"
+        problems = aw.distro_problems(proc, none)
         self.assertEqual(len(problems), 2)
         self.assertIn("/mnt/c", problems[0])
         self.assertIn("interop", problems[1])
         (proc / "mounts").write_text("none /usr/lib/wsl/drivers 9p ro 0 0\n")
         (proc / "sys/fs/binfmt_misc/WSLInterop").write_text("disabled\n")
-        self.assertEqual(aw.distro_problems(proc), [], "locked down: a boundary")
+        self.assertEqual(aw.distro_problems(proc, none), [], "locked down: a boundary")
+        saved = self.tmp / "settings.json"
+        saved.write_text('{"sandbox": {"enabled": true}}')
+        self.assertIn("/sandbox disable", aw.distro_problems(proc, saved)[0],
+                      "a saved sandbox setting would sandbox the session anyway")
+        saved.write_text('{"sandbox": {"enabled": false}}')
+        self.assertEqual(aw.distro_problems(proc, saved), [])
         (proc / "version").write_text("Linux version 6.8.0-generic")
         (proc / "mounts").write_text("C:\\ /mnt/c 9p rw 0 0\n")
-        self.assertEqual(aw.distro_problems(proc), [], "not WSL: a dedicated machine, nothing more to check")
+        self.assertEqual(aw.distro_problems(proc, none), [], "not WSL: a dedicated machine, nothing more to check")
 
     def test_distro_mode_runs_copilot_without_its_sandbox_and_reaches_services_by_port(self):
         tool = self.tmp / "ws" / aw.SETUP_TOOL

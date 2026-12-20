@@ -251,10 +251,27 @@ def auth_problems(run=subprocess.run, env=None, which=shutil.which):
     return problems
 
 
-def distro_problems(proc=pathlib.Path("/proc")):
+def copilot_sandbox_saved(settings=None):
+    """Copilot CLI's saved setting sandboxes every session, with or without --sandbox: there's no flag to turn it
+    off for one run. settings: ~/.copilot/settings.json, or $COPILOT_HOME's."""
+    if settings is None:
+        home = os.environ.get("COPILOT_HOME") or os.path.expanduser("~/.copilot")
+        settings = pathlib.Path(home) / "settings.json"
+    try:
+        data = json.loads(pathlib.Path(settings).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    sandbox = data.get("sandbox") if isinstance(data, dict) else None
+    return bool(isinstance(sandbox, dict) and sandbox.get("enabled"))
+
+
+def distro_problems(proc=pathlib.Path("/proc"), settings=None):
     """sandbox: distro runs agents unsandboxed in a WSL distribution kept for the worker (ADR-0088). It is a
     boundary only if the agent can't reach Windows: no Windows drives mounted, no Windows programs runnable."""
     problems = []
+    if copilot_sandbox_saved(settings):
+        problems.append("sandbox: distro, but Copilot CLI's saved setting still sandboxes every session (sandbox."
+                        "enabled in ~/.copilot/settings.json): run `copilot`, then `/sandbox disable`")
     version = proc / "version"
     wsl = version.exists() and "microsoft" in version.read_text(errors="replace").lower()
     if not wsl:
