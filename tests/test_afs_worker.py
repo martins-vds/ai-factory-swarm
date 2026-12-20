@@ -138,11 +138,11 @@ class FakeProcs:
             aw.write_json(pathlib.Path(rec["logs"]) / "result.json", {"outcome": outcome})
 
 
-def worker(tracker, clock, procs=None, worker_id="wsl-a", tmp=None, **over):
+def worker(tracker, clock, procs=None, worker_id="wsl-a", tmp=None, log=None, **over):
     import tempfile
     tmp = pathlib.Path(tmp or tempfile.mkdtemp())
     return aw.Worker(config(worker_id=worker_id, work_root=str(tmp / "work"), state_dir=str(tmp / "sessions"), **over),
-                     tracker=tracker, procs=procs or FakeProcs(), clock=clock, log=lambda *_: None,
+                     tracker=tracker, procs=procs or FakeProcs(), clock=clock, log=log or (lambda *_: None),
                      sleep=lambda *_: None)
 
 
@@ -296,6 +296,8 @@ class ControllerTest(unittest.TestCase):
 
     def test_a_session_that_pushes_and_opens_its_pr_is_delivered_and_forgotten(self):
         self.w.tick()
+        ws = pathlib.Path(self.rec()["workspace"])
+        ws.mkdir(parents=True, exist_ok=True)
         self.push_and_open()
         self.procs.end(self.rec())
         self.w.tick()
@@ -304,6 +306,7 @@ class ControllerTest(unittest.TestCase):
         self.assertNotIn(aw.CLAIMED, labels)
         self.assertEqual(self.leases(), [])
         self.assertIsNone(self.rec())
+        self.assertFalse(ws.exists(), "a delivered session's clone is removed: its work is on its branch")
 
     def test_a_pushed_branch_without_a_pr_gets_one_from_the_worker(self):
         self.w.tick()
@@ -494,6 +497,43 @@ class ControllerTest(unittest.TestCase):
         self.w.tick()
         self.assertNotEqual(self.rec(8)["lease"], b["lease"])
         self.assertIn(self.rec(8)["lease"], self.t.labels("o/r", 8))
+
+    def test_renewal_and_adoption_are_logged(self):
+        lines = []
+        w = self.new_worker(log=lines.append)
+        w.tick()
+        self.clock.t += dt.timedelta(minutes=12)
+        w.tick()
+        self.assertTrue(any("lease renewed to" in l for l in lines), lines)
+        again = []
+        restarted = self.new_worker(log=again.append)      # a new loop finds the session running
+        restarted.tick()
+        self.assertTrue(any("adopted: session pid" in l for l in again), again)
+        restarted.tick()
+        self.assertEqual(sum("adopted" in l for l in again), 1, "said once per loop")
+
+    def test_clean_removes_old_clones_no_session_holds(self):
+        import os as _os
+        root = pathlib.Path(self.w.cfg["work_root"])
+        self.w.tick()
+        held = pathlib.Path(self.rec()["workspace"])
+        held.mkdir(parents=True, exist_ok=True)
+        old = root / "o__r" / "HM-01-20261201T000000"
+        new = root / "o__r" / "HM-02-20261219T000000"
+        logs = root / "logs" / "HM-01-20261201T000000"
+        for d in (old, new, logs):
+            d.mkdir(parents=True, exist_ok=True)
+        past = 1_700_000_000
+        for d in (old, held, logs):
+            _os.utime(d, (past, past))
+        gone = aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=past + 30 * 86400)
+        self.assertEqual(gone, [str(old)], "the held clone, a recent one and the logs stay")
+        self.assertTrue(new.exists() and held.exists() and logs.exists())
+
+    def test_operator_commands_also_write_the_loop_log(self):
+        log = self.tmp / "worker.log"
+        aw.loop_log(str(log))("o/r#7: stopped by the operator")
+        self.assertRegex(log.read_text(), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ o/r#7: stopped by the operator\n$")
 
     def test_expired_lease_labels_are_swept_from_the_repository(self):
         self.t.extra_labels = ["afs:lease:wsl-old:20261218T2000Z", "afs:lease:wsl-a:20991231T2359Z", "afs:claimed"]
