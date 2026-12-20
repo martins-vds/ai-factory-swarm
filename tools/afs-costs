@@ -44,6 +44,9 @@ def session_credits(record):
     point = (record.get("usage_checkpoint") or {}).get("credits") if isinstance(record, dict) else None
     if point is not None:
         return float(point), "usage_checkpoint"
+    records = (record.get("usage_records") or {}).get("credits") if isinstance(record, dict) else None
+    if records is not None:
+        return float(records), "usage_records"
     cli = (record.get("copilot_summary") or {}).get("ai_credits") if isinstance(record, dict) else None
     if cli is not None:
         return float(cli), "copilot_summary"
@@ -54,6 +57,8 @@ def cross_check(record, tolerance=0.05):
     """Whether a session's two own figures agree, where it has both; None where it has one or none. The CLI
     shows credits rounded to cents, so tiny sessions get an absolute allowance of a cent."""
     point = (record.get("usage_checkpoint") or {}).get("credits")
+    if point is None:
+        point = (record.get("usage_records") or {}).get("credits")
     cli = (record.get("copilot_summary") or {}).get("ai_credits")
     if point is None or cli is None:
         return None
