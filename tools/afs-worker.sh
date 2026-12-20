@@ -184,14 +184,15 @@ cmd_update() {
   need gh "Install the GitHub CLI and run: gh auth login"
   local tag tmp was_running=""
   if [[ $# -gt 0 ]]; then
-    tag="afs-worker-v${1#v}"
+    local v="${1#afs-worker-}"; tag="afs-worker-v${v#v}"      # 0.3.11, v0.3.11 or afs-worker-v0.3.11
   else
     tag="$(gh release list --repo "$REPO" --limit 100 --json tagName --jq \
       '[.[].tagName | select(startswith("afs-worker-v"))][0] // empty')"
     [[ -n "$tag" ]] || die "no afs-worker release in $REPO"
   fi
   tmp="$(mktemp -d)"; trap "rm -rf '$tmp'" EXIT   # expanded now: at exit the local is gone (set -u)
-  gh release download "$tag" --repo "$REPO" --dir "$tmp" --pattern 'afs-worker-*.tar.gz*'
+  gh release download "$tag" --repo "$REPO" --dir "$tmp" --pattern 'afs-worker-*.tar.gz*' \
+    || die "release $tag not found in $REPO; nothing installed"
   (cd "$tmp" && sha256sum -c ./*.sha256) || die "checksum mismatch for $tag; nothing installed"
   tar -xzf "$tmp"/afs-worker-*.tar.gz -C "$tmp"
   running && { was_running=1; cmd_stop; }
@@ -204,7 +205,7 @@ case "${1:-help}" in
   install) shift; cmd_install "$@" ;;
   setup) shift; cmd_setup "$@" ;;
   configure) shift; worker configure "$@" ;;
-  check|once|run) worker "$1" ;;
+  check|once|run) worker "$@" ;;
   start) cmd_start ;;
   stop) shift; cmd_stop "$@" ;;
   drain) cmd_drain ;;

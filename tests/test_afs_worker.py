@@ -1117,3 +1117,31 @@ class ConfigureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WrapperUpdateTest(unittest.TestCase):
+    """WSL, 2026-12-20: `afs-worker update afs-worker-v0.3.11` looked for afs-worker-vafs-worker-v0.3.11, printed
+    `release not found` and still exited 0."""
+
+    def run_update(self, arg, gh_exit):
+        import os as _os
+        import subprocess as _sp
+        import tempfile as _tf
+        d = pathlib.Path(_tf.mkdtemp())
+        log = d / "gh.log"
+        (d / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {log}\nexit {gh_exit}\n")
+        (d / "gh").chmod(0o755)
+        env = dict(_os.environ, PATH=f"{d}:{_os.environ['PATH']}", AFS_WORKER_HOME=str(d / "home"))
+        r = _sp.run(["bash", str(ROOT / "tools/afs-worker.sh"), "update", arg], env=env, capture_output=True, text=True)
+        return r, log.read_text() if log.exists() else ""
+
+    def test_any_spelling_of_the_version_names_the_same_tag(self):
+        for arg in ("0.3.11", "v0.3.11", "afs-worker-v0.3.11"):
+            with self.subTest(arg=arg):
+                r, calls = self.run_update(arg, 1)
+                self.assertIn("release download afs-worker-v0.3.11 ", calls)
+
+    def test_a_missing_release_fails(self):
+        r, _ = self.run_update("9.9.9", 1)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("release afs-worker-v9.9.9 not found", r.stderr)
