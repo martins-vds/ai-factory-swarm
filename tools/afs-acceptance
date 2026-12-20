@@ -22,6 +22,7 @@ import shutil
 import signal
 import shlex
 import subprocess
+import tempfile
 import sys
 
 import yaml
@@ -361,6 +362,44 @@ def verify(out, commit, run_id, attempt):
     return 0
 
 
+# What may change between an accepted run's commit and HEAD, besides audit outputs: a harness re-pin (its pinned
+# copy and the generated workflows) and session cost records. The code, tests, spec and evidence may not.
+LATER_OK = (".migration/harness/", ".github/", ".migration/costs/")
+
+
+def verify_at(out, commit, run_id, attempt):
+    """Verify a run against the commit it tested. On that commit, as before. On a later commit, where only audit
+    outputs, the harness, workflows or session records changed since (a re-pin: synthetic LI-ACCEPT2), the run is
+    checked in a temporary worktree of its own commit, which must be in this branch's history. Any other change
+    since the run still invalidates it."""
+    full = git("rev-parse", f"{commit}^{{commit}}").decode().strip()
+    head = git("rev-parse", "HEAD").decode().strip()
+    if full == head:
+        return verify(out, commit, run_id, attempt)
+    if subprocess.run(["git", "merge-base", "--is-ancestor", full, head]).returncode:
+        raise EvidenceError(f"{commit[:12]} isn't in this branch's history: check out a branch that contains it")
+    clean_inputs()                                      # nothing uncommitted may stand between the run and HEAD
+    since = [p for p in git("diff", "--name-only", "-z", full, head).decode().split("\0") if p and not audit_output(p)]
+    changed = [p for p in since if not p.startswith(LATER_OK)]
+    if changed:
+        raise EvidenceError(f"tracked execution inputs changed since {commit[:12]}: " + ", ".join(changed[:10])
+                            + (" …" if len(changed) > 10 else "") + "; run acceptance again on this commit")
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="afs-verify-"))
+    tree = tmp / "tree"
+    git("worktree", "add", "-q", "--detach", str(tree), full)
+    here = pathlib.Path.cwd()
+    try:
+        os.chdir(tree)
+        rc = verify(pathlib.Path(here, out).resolve(), commit, run_id, attempt)
+    finally:
+        os.chdir(here)
+        subprocess.run(["git", "worktree", "remove", "--force", str(tree)], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"verified at its own commit {full[:12]}; HEAD is {head[:12]}, and since then only the harness, "
+          f"workflows or session records changed ({len(since)} file(s))")
+    return rc
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="operation", required=True)
@@ -380,7 +419,7 @@ def main(argv=None):
     old_handlers = {}
     try:
         if args.operation == "verify":
-            return verify(args.artifact, args.commit, args.run_id, args.attempt)
+            return verify_at(args.artifact, args.commit, args.run_id, args.attempt)
         if args.operation == "fetch":
             fetch(args.run_id, args.attempt, args.dest)
             return 0
