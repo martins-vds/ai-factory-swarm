@@ -173,7 +173,7 @@ its configured value, or takes the default.
 | Seconds between polls | `--interval` | 60 |
 | Lease minutes | `--lease-minutes` | 30 |
 | Session time limit: minutes, or `unlimited` | `--session-minutes` | 120 |
-| Sandbox: `copilot`, `distro`, `none` or `sbx` | `--sandbox` | `copilot` |
+| Sandbox: `copilot`, `distro`, `none` or `sbx` | `--sandbox` | `none` (ADR-0093) |
 
 ```bash
 # interactive: asks for each setting
