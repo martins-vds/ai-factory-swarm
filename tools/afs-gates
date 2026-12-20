@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Run the PR gates the way CI runs them: one command for the gates job and for a session (ADR-0096).
+
+  afs-gates --ticket LI-05                      every PR gate, then the coupling guard
+  afs-gates --ticket LI-05 --only tests,spec    some of them
+
+Each command of the profile's `gates.<gate>` runs through afs-run, named `<gate>-<i>`, in CI's order: build,
+idiom, tests, spec, crap, mutation_changed. Then the coupling guard (afs-test-health --check) runs as
+`test-health` when there are tests. The run names are the ones CI uses, so the finish check matches your
+results to the gates by name. Start the profile's services first (afs-session-setup does in a
+session; the gates job does in CI).
+"""
+import argparse
+import os
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+PR_GATES = ("build", "idiom", "tests", "spec", "crap", "mutation_changed")
+COUPLING = "coupling"
+CI = "GITHUB_ACTIONS" in os.environ
+
+
+def load_gates(profile=".migration/profile.yaml"):
+    import yaml
+    doc = yaml.safe_load(pathlib.Path(profile).read_text(encoding="utf-8")) or {}
+    return doc.get("gates") or {}
+
+
+def annotate(title, text):
+    # annotations are readable through the checks API even when job logs are not
+    tail = text.strip().splitlines()[-25:]
+    msg = "%0A".join(l.replace("%", "%25").replace("\r", "") for l in tail)
+    print(f"::error title={title}::{msg}")
+
+
+def afs_run(ticket, name, cmd, env=None):
+    return subprocess.run([str(HERE / "afs-run"), "--ticket", ticket, "--name", name, "--", *cmd],
+                          capture_output=True, text=True, env=env)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ticket", default=os.environ.get("AFS_TICKET") or ("ci" if CI else None),
+                    help="the ticket the runs are recorded under; default $AFS_TICKET (`ci` in CI)")
+    ap.add_argument("--base", default=os.environ.get("AFS_BASE") or os.environ.get("AFS_BASE_REF"),
+                    help="what mutation on changed code and the coupling guard diff against (AFS_BASE); default "
+                         "$AFS_BASE, then $AFS_BASE_REF, the PR's base the local worker sets")
+    ap.add_argument("--only", help=f"comma-separated subset of {', '.join(PR_GATES + (COUPLING,))}")
+    ap.add_argument("--marker", help="a file that exists once there is target code (e.g. manage.py); without "
+                                     "it there is nothing to gate yet")
+    a = ap.parse_args(argv)
+    if not a.ticket:
+        ap.error("--ticket is required outside CI (or set AFS_TICKET)")
+    if a.marker and not pathlib.Path(a.marker).exists():
+        print(f"{'::notice::' if CI else ''}No target code yet ({a.marker} missing); gates start with the first slice.")
+        return 0
+    wanted = PR_GATES + (COUPLING,)
+    if a.only:
+        wanted = tuple(g.strip() for g in a.only.split(",") if g.strip())
+        unknown = [g for g in wanted if g not in PR_GATES + (COUPLING,)]
+        if unknown:
+            ap.error(f"unknown gate(s): {', '.join(unknown)}")
+    gates = load_gates()
+    env = dict(os.environ, **({"AFS_BASE": a.base} if a.base else {}))
+    results = []
+    for gate in PR_GATES:
+        if gate not in wanted:
+            continue
+        for i, cmd in enumerate(gates.get(gate) or []):
+            r = afs_run(a.ticket, f"{gate}-{i}", ["bash", "-c", cmd], env)
+            print(r.stdout, end="")
+            print(r.stderr, end="", file=sys.stderr)
+            if r.returncode and CI:
+                annotate(f"Gate {gate}-{i} failed ({cmd})", r.stdout + r.stderr)
+            results.append((f"{gate}-{i}", r.returncode))
+    if COUPLING in wanted:
+        if pathlib.Path("tests").is_dir():
+            r = afs_run(a.ticket, "test-health", [sys.executable, str(HERE / "afs-test-health"), "--check"], env)
+            print(r.stdout, end="")
+            print(r.stderr, end="", file=sys.stderr)
+            if r.returncode and CI:
+                annotate("Coupling guard failed", r.stdout + r.stderr)
+            results.append(("test-health", r.returncode))
+        else:
+            print(f"{'::notice::' if CI else ''}No tests yet; no coupling guard.")
+    failed = [n for n, rc in results if rc]
+    print(f"AFS-RESULT gate=gates ran={len(results)} failed={len(failed)}"
+          + (f" failing={','.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    import afs_trace
+    afs_trace.run(main)

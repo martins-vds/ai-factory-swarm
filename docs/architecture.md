@@ -158,6 +158,7 @@ humans, and approved for cutover.
 | 93 | Local workers default to no sandbox: `sandbox: none` for new configurations, the mode every working local ticket used; `check` warns on each run and refuses while Copilot's saved sandbox is on; `distro` recommended for isolation | [0093](adr/0093-local-workers-default-to-no-sandbox.md) |
 | 94 | A PR's new entry points are owned by a slice before it merges: `check_entry_points.py` in the per-PR gates and the finish check builds an endpoints-only graph with the deterministic enrichers at base and head and fails on new endpoints no slice owns | [0094](adr/0094-new-entry-points-are-owned-per-pr.md) |
 | 95 | One graph build for CI and local sessions: `afs-understand` holds the workflow's steps; `--deterministic` (Graphify + enrichers, no LLM), `--working-tree`, `--gate`; local graphs in `.afs-graphs/`, never evidence; session setup installs the hash-pinned Graphify (ARM hashes added) | [0095](adr/0095-one-graph-build-for-ci-and-local-sessions.md) |
+| 96 | The PR's checks run in a session too: `afs-gates` (the PR gates under CI's run names, then the coupling guard), `afs-preflight` (every harness-check tool that needs only the checkout, kept in step with the workflow by a test), `check_pr_hygiene.py` (the three shell checks); the worker sets `AFS_BASE_REF`/`AFS_TICKET`/`AFS_ROLE`; the finish check runs preflight | [0096](adr/0096-the-pr-checks-run-in-a-session-too.md) |
 
 ---
 

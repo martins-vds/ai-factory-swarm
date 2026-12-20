@@ -52,30 +52,17 @@ jobs:
         env:
           GH_TOKEN: ${{{{ github.token }}}}
         run: python .migration/harness/tools/afs-spec rulings
+      # ADR-0096: these checks are tools, so a session runs them too (afs-preflight)
       - name: Session records are append-only
         if: "!cancelled() && github.event_name == 'pull_request'"
-        run: |
-          # ADR-0021: the session hook commits one record per agent session. A PR may add records, never
-          # change or delete one: they are the only trace of what sessions cost and which tools they ran.
-          # Session records only: the daily report and billing files under it are rewritten by the costs workflow.
-          changed=$(git diff --name-only --diff-filter=DMR "origin/${{{{ github.event.pull_request.base.ref }}}}...HEAD" -- .migration/costs/ | grep -E '^\.migration/costs/[^/]+\.json$' || true)
-          if [ -n "$changed" ]; then
-            for f in $changed; do echo "::error file=$f::A session record was changed or deleted; records are append-only (ADR-0021)"; done
-            exit 1
-          fi
+        run: python .migration/harness/tools/check_pr_hygiene.py session-records --base "origin/${{{{ github.event.pull_request.base.ref }}}}"
       # ADR-0077: recorded legacy exchanges are evidence and spec oracles; a change may add them, never rewrite them.
       - name: Recorded exchanges are append-only
         if: "!cancelled() && github.event_name == 'pull_request'"
         run: python .migration/harness/tools/check_recordings.py --base "origin/${{{{ github.event.pull_request.base.ref }}}}"
       - name: No unopened quirk drafts
         if: "!cancelled()"   # every check reports, not only the first that fails
-        run: |
-          # Quirk drafts are an outbox: the orchestrator opens each as an issue, links it in the ledger and
-          # removes the file. A PR that still carries drafts is not ready to merge.
-          if ls .migration/quirks/*.md >/dev/null 2>&1; then
-            for f in .migration/quirks/*.md; do echo "::error file=$f::Quirk draft not yet opened as an issue: $f"; done
-            exit 1
-          fi
+        run: python .migration/harness/tools/check_pr_hygiene.py quirk-drafts
       - name: Compose file defines the profile's test services, each with a healthcheck
         if: "!cancelled()"   # every check reports, not only the first that fails
         run: python .migration/harness/tools/afs-services lint
@@ -110,9 +97,7 @@ jobs:
             "https://github.com/{rtk_repo}/releases/download/v{rtk_version}/{rtk_asset}"
           tar -xzf "$d/{rtk_asset}" -C "$d"
           rtk="$(find "$d" -type f -name rtk | head -1)"; chmod +x "$rtk"
-          "$rtk" init --copilot
-          git diff --exit-code -- .github/copilot-instructions.md .github/hooks/rtk-rewrite.json
-          test -z "$(git status --porcelain -- .github)" || {{ git status --porcelain -- .github; exit 1; }}
+          python .migration/harness/tools/check_pr_hygiene.py rtk-block --rtk "$rtk"
 
   return-contract:
     name: Agent PR commits its return file
@@ -248,6 +233,7 @@ jobs:
         run: python .migration/harness/tools/check_entry_points.py --base "origin/${{{{ github.event.pull_request.base.ref }}}}"
       - name: Start test services from the target's compose file
         run: python .migration/harness/tools/afs-services up
+      # ADR-0096: afs-gates runs the profile's PR gates and the coupling guard; sessions run the same command.
       - name: Run gates through afs-run
         run: |
           if [ ! -f {project_marker} ]; then
@@ -262,28 +248,4 @@ jobs:
           # A target that tests its UI in a browser lists Playwright in its dev requirements; its browser
           # isn't a pip package, so install it here (sessions can't edit this generated file).
           if python -c "import playwright" 2>/dev/null; then python -m playwright install --with-deps chromium; fi
-          python - <<'PY'
-          import subprocess, sys, yaml
-          gates = yaml.safe_load(open(".migration/profile.yaml"))["gates"]
-          rc = 0
-          for gate in ("build", "idiom", "tests", "spec", "crap", "mutation_changed"):
-              for i, cmd in enumerate(gates.get(gate, [])):
-                  r = subprocess.run([".migration/harness/tools/afs-run", "--ticket", "ci", "--name", f"{{gate}}-{{i}}",
-                                      "--", "bash", "-c", cmd], capture_output=True, text=True)
-                  print(r.stdout, end=""); print(r.stderr, end="", file=sys.stderr)
-                  if r.returncode:
-                      # Annotations are readable through the checks API even when job logs are not.
-                      tail = (r.stdout + r.stderr).strip().splitlines()[-25:]
-                      msg = "%0A".join(l.replace("%", "%25").replace("\r", "") for l in tail)
-                      print(f"::error title=Gate {{gate}}-{{i}} failed ({{cmd}})::{{msg}}")
-                  rc = rc or r.returncode
-          sys.exit(rc)
-          PY
-      # ADR-0064: the coupling guard, on the lines this PR added to its tests. It reports (warnings on the PR)
-      # until the profile sets test_health.block, then a finding fails the job.
-      - name: Coupling guard (tests that lean on the code's internals)
-        if: ${{{{ always() }}}}
-        run: |
-          if [ ! -d tests ]; then echo "::notice::No tests yet; nothing to check."; exit 0; fi
-          .migration/harness/tools/afs-run --ticket ci --name test-health -- \
-            python .migration/harness/tools/afs-test-health --check
+          python .migration/harness/tools/afs-gates --ticket ci

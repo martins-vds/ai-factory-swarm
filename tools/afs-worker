@@ -535,7 +535,12 @@ def run_session(record_path):
         sys.stdout.flush()
         if subprocess.run(setup["command"], cwd=ws).returncode:
             return result(f"session setup failed (afs-session-setup; see {logs / 'session.log'})")
-        r = subprocess.run(rec["command"], cwd=ws, env=session_env(os.environ, setup["env"], setup["path"]))
+        env = session_env(os.environ, setup["env"], setup["path"])
+        # what the session's own checks compare against (ADR-0096): afs-preflight, afs-gates, the finish check
+        env.update({k: v for k, v in (("AFS_BASE_REF", f"origin/{rec['base']}" if rec.get("base") else ""),
+                                      ("AFS_TICKET", rec.get("ticket") or ""), ("AFS_ROLE", rec.get("role") or ""))
+                    if v})
+        r = subprocess.run(rec["command"], cwd=ws, env=env)
     finally:
         subprocess.run(setup["down"], cwd=ws)
     add_copilot_summary(ws, logs / "session.log")

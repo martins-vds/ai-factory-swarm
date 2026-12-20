@@ -302,6 +302,21 @@ def names_gate(run, gate):
     return re.search(rf"(?:^|_){re.escape(gate)}(?:_|$)", run) is not None
 
 
+def preflight_failures():
+    """The harness checks CI will fail, from afs-preflight against the PR's base. Only where the base is known
+    (the local worker sets AFS_BASE_REF); the entry-point check is reported on its own."""
+    tool = HERE / "afs-preflight"
+    if not tool.is_file() or not os.environ.get("AFS_BASE_REF"):
+        return []
+    try:
+        r = subprocess.run([sys.executable, str(tool), "--base", os.environ["AFS_BASE_REF"], "--skip", "entry-points"],
+                           capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        return []
+    m = re.search(r"AFS-RESULT check=preflight .*failing=(\S+)", r.stdout)
+    return m.group(1).split(",") if r.returncode == 1 and m else []
+
+
 def unowned_new_entry_points(changed):
     """Endpoints this branch adds that no slice owns, from check_entry_points.py against the newest base point
     (the stack's base tip, or where it left `main`); [] when no code changed or the check can't run."""
@@ -420,6 +435,14 @@ def findings(ticket, role, changed, prompt):
                       + ". CI's entry-point check and the acceptance graph gate will fail (ADR-0094). List each in "
                       "its slice's `entry_points.target` (`.migration/slices/<slice>.yaml`) if your ticket owns "
                       "that file; otherwise write a handoff naming them, so the slice owner adds them."))
+
+    failing = preflight_failures()
+    if failing:
+        found.append(("mechanical", "preflight:" + ",".join(failing),
+                      "CI's harness checks fail on this branch: " + ", ".join(f"`{c}`" for c in failing) + ". Run "
+                      "`python .migration/harness/tools/afs-preflight` to see each failure, fix it, and run it "
+                      "again until it passes (ADR-0096). If a check fails for a reason your ticket can't fix, "
+                      "write a handoff that quotes it."))
 
     spec_changed = [p for p in changed if p.startswith(SPEC_DIR)]
     if spec_changed and role != SPEC_AUTHOR:

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""The harness checks CI runs on a PR, run before you push (ADR-0096).
+
+  afs-preflight --base origin/local/LI-01      against the branch your PR will target
+  afs-preflight                                against $AFS_BASE_REF, else origin/<default branch>
+
+Runs, in CI's order, every check of the afs-harness-check workflow that needs nothing but this checkout (and,
+for a few, `gh` signed in): the same tools with the same arguments. Every check runs and reports; the exit code
+is 1 when any failed. The PR gates themselves (build, tests, mutation…) are `afs-gates`.
+
+Left to CI, because they need the pull request itself or other repositories' state: the stacked-PR base check
+(the PR event), concurrent-work paths (the other open PRs), closing capability-gap issues, and ticket
+reconciliation (issues and PRs as if merged).
+"""
+import argparse
+import os
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+T = ".migration/harness/tools"
+
+# (name, command): {base} is the PR's base ref, {default} the default branch's ref, {default_name} its name,
+# {pr_base_name} the PR base's branch name. The order and the arguments follow templates/target/afs-harness-check.yml.
+CHECKS = (
+    ("state", ["validate.py", ".migration"]),
+    ("spec-rulings", ["afs-spec", "rulings"]),
+    ("session-records", ["check_pr_hygiene.py", "session-records", "--base", "{base}"]),
+    ("recordings", ["check_recordings.py", "--base", "{base}"]),
+    ("quirk-drafts", ["check_pr_hygiene.py", "quirk-drafts"]),
+    ("compose", ["afs-services", "lint"]),
+    ("graphs-fresh", ["check_graph_fresh.py", "--acceptance-since", "{base}"]),
+    ("source-graph-grows", ["preserve_graph.py", "check", "--base", "{base}", "--side", "source"]),
+    ("graph-source", ["graph_gate.py", "--side", "source"]),
+    ("graph-target", ["graph_gate.py", "--side", "target", "--acceptance-since", "{base}"]),
+    ("harness-files", ["check_installed.py"]),
+    ("rtk-block", ["check_pr_hygiene.py", "rtk-block"]),
+    ("return-contract", ["check_return_contract.py", "--base", "{base}"]),
+    ("verified-merge", ["check_verified_merge.py", "--base", "{default}", "--pr-base", "{pr_base_name}",
+                        "--default-branch", "{default_name}"]),
+    ("runtimes", ["check_runtime.py"]),
+    ("entry-points", ["check_entry_points.py", "--base", "{base}"]),
+)
+# the harness-check workflow's tools that only CI can run, and why
+CI_ONLY = {
+    "check_stack_base.py": "reads the pull request event",
+    "check_dispatch_paths.py": "compares against the other open PRs",
+    "close_gap_issues.py": "closes issues on the default branch",
+    "ticket_guard.py": "reconciles issues and PRs as if this PR were merged",
+    "afs-run": "runs the gates: that is afs-gates",
+    "afs-session-setup": "selects the runtimes: a session's setup already did",
+    "afs-test-health": "the coupling guard: that is afs-gates",
+}
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
+
+
+def default_branch():
+    ref = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    return ref.split("/", 1)[1] if ref.startswith("origin/") else "main"
+
+
+def origin_repo():
+    url = git("remote", "get-url", "origin").removesuffix(".git")
+    return url.split("github.com/")[-1].split("github.com:")[-1] if "github.com" in url else ""
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", help="the ref your PR targets, e.g. origin/main or origin/local/LI-01")
+    ap.add_argument("--skip", default="", help=f"comma-separated checks to leave out: {', '.join(n for n, _ in CHECKS)}")
+    ap.add_argument("--only", default="", help="comma-separated checks to run")
+    a = ap.parse_args(argv)
+    default = default_branch()
+    base = a.base or os.environ.get("AFS_BASE_REF") or f"origin/{default}"
+    names = [n for n, _ in CHECKS]
+    skip = {s for s in a.skip.split(",") if s}
+    only = {s for s in a.only.split(",") if s}
+    for s in skip | only:
+        if s not in names:
+            ap.error(f"unknown check `{s}`; the checks are {', '.join(names)}")
+    git("fetch", "-q", "origin")
+    fill = {"base": base, "default": f"origin/{default}", "default_name": default,
+            "pr_base_name": base.removeprefix("origin/")}
+    env = dict(os.environ)
+    if not env.get("GITHUB_REPOSITORY") and origin_repo():
+        env["GITHUB_REPOSITORY"] = origin_repo()      # the return contract reads a sub-issue's parent ticket
+    failed = []
+    for name, cmd in CHECKS:
+        if name in skip or (only and name not in only):
+            continue
+        tool = HERE / cmd[0]
+        argv_ = [sys.executable, str(tool), *[c.format(**fill) for c in cmd[1:]]]
+        print(f"--- {name}: {' '.join([f'{T}/{cmd[0]}', *argv_[2:]])}", flush=True)
+        r = subprocess.run(argv_, env=env)
+        if r.returncode:
+            failed.append(name)
+    print(f"AFS-RESULT check=preflight base={base} failed={len(failed)}" + (f" failing={','.join(failed)}" if failed else ""))
+    if failed:
+        print(f"preflight: {', '.join(failed)} failed; CI will fail the same way. Fix them before you push.",
+              file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    import afs_trace
+    afs_trace.run(main)
