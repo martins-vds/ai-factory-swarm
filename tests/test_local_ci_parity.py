@@ -169,3 +169,25 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CloudSetup(unittest.TestCase):
+    """Synthetic re-pin #242: both failed on GitHub's runner, which has neither uv nor python3.12 nor jsonschema."""
+
+    def steps(self, name):
+        import yaml
+        text = (ROOT / "templates/target" / name).read_text().replace("{{", "{").replace("}}", "}")
+        doc = yaml.safe_load(text.replace("{python_version}", "3.13").replace("{pip_packages}", "jsonschema pyyaml"))
+        return [s for job in doc["jobs"].values() for s in job["steps"]]
+
+    def test_cloud_setup_has_python_312_on_the_path_before_session_setup(self):
+        steps = self.steps("copilot-setup-steps.yml")
+        versions = [str(s.get("with", {}).get("python-version")) for s in steps if "setup-python" in str(s.get("uses"))]
+        self.assertEqual(versions[0], "3.12", "3.12 first, so the job's Python comes first on PATH after it")
+        setup = next(i for i, s in enumerate(steps) if "afs-session-setup" in str(s.get("run")))
+        first = next(i for i, s in enumerate(steps) if "setup-python" in str(s.get("uses")))
+        self.assertLess(first, setup)
+
+    def test_the_entry_point_check_installs_what_graph_gate_imports(self):
+        step = next(s for s in self.steps("afs-harness-check.yml") if s.get("name") == "New entry points are owned by a slice")
+        self.assertLess(step["run"].index("pip install -q jsonschema"), step["run"].index("check_entry_points.py"))
