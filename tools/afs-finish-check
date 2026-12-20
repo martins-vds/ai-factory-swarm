@@ -285,20 +285,38 @@ def journal_runs(ticket):
     return runs
 
 
+def edited_at(path):
+    """When the file's content last changed: its last commit's time if it has no uncommitted edit, otherwise its
+    mtime. A fresh clone sets every mtime to the checkout time, which isn't an edit (LI-03's finishing session)."""
+    dirty = subprocess.run(["git", "status", "--porcelain", "--", path], capture_output=True, text=True)
+    if dirty.returncode == 0 and not dirty.stdout.strip():
+        committed = subprocess.run(["git", "log", "-1", "--format=%ct", "--", path], capture_output=True, text=True)
+        if committed.returncode == 0 and committed.stdout.strip().isdigit():
+            return float(committed.stdout.strip())
+    return pathlib.Path(path).stat().st_mtime
+
+
+def names_gate(run, gate):
+    """A journal run counts for a gate when the gate's name is a whole word of the run's name (`build`,
+    `build-again`, `final-build`), not part of another word (`rebuild`)."""
+    return re.search(rf"(?:^|_){re.escape(gate)}(?:_|$)", run) is not None
+
+
 def stale_gates(ticket, gates, changed):
     """Gates whose last journal run is older than the newest edit to the branch's code: the result no longer
     describes the code CI will check (eval p5w-r2: idiom passed, then mutation-test edits broke ruff)."""
     code = [p for p in changed if not p.startswith(".migration/") and pathlib.Path(p).is_file()]
     if not code:
         return [], None
-    newest_path = max(code, key=lambda p: pathlib.Path(p).stat().st_mtime)
-    newest = pathlib.Path(newest_path).stat().st_mtime
+    edits = {p: edited_at(p) for p in code}
+    newest_path = max(code, key=lambda p: edits[p])
+    newest = edits[newest_path]
     runs = journal_runs(ticket)
     stale = []
     for g in (*EXIT_GATES, "mutation_changed"):
         if not is_number(gates.get(g)):
             continue
-        last = max((at for name, at in runs.items() if name.startswith(g)), default=None)
+        last = max((at for name, at in runs.items() if names_gate(name, g)), default=None)
         if last is not None and last + 1 < newest:
             stale.append(g)
     return stale, newest_path
@@ -376,7 +394,8 @@ def findings(ticket, role, changed, prompt):
                 found.append(("mechanical", "stale-gates:" + ",".join(stale),
                               "You changed `" + newest + "` after your last run of " + ", ".join(f"`{g}`" for g in stale)
                               + ", so those results don't describe the code CI will check. Re-run each through "
-                              "afs-run and copy the new results into your return."))
+                              "afs-run, with the gate's name as a word of the run's name (`--name build`, "
+                              "`--name final-build`), and copy the new results into your return."))
 
     spec_changed = [p for p in changed if p.startswith(SPEC_DIR)]
     if spec_changed and role != SPEC_AUTHOR:

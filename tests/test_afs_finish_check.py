@@ -220,6 +220,41 @@ class FinishCheckTest(unittest.TestCase):
         out, _ = self.run_hook(session="st2")
         self.assertNotIn("after your last run", (out or {}).get("reason", ""))
 
+    def test_a_fresh_clone_and_a_differently_named_run_are_not_stale(self):
+        # LI-03's finishing session: a fresh clone set every mtime to the checkout time, and its build runs were
+        # named final-build and finish-build-2, so a clean build read as stale
+        self.write("src/wizard.py")
+        git(self.repo, "add", "src/wizard.py")
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "code"], cwd=self.repo,
+                       check=True, capture_output=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": "2026-11-21T01:00:00+00:00",
+                            "GIT_AUTHOR_DATE": "2026-11-21T01:00:00+00:00"})
+        now = datetime.datetime(2026, 11, 21, 4, 0, tzinfo=datetime.timezone.utc).timestamp()
+        os.utime(self.repo / "src/wizard.py", (now, now))            # what a checkout does
+        self.returned({"build": 0})
+        self.journal(("2026-11-21T02:00:00+00:00", "final-build", 0))
+        out, _ = self.run_hook(session="fc1")
+        self.assertNotIn("after your last run", (out or {}).get("reason", ""))
+        self.write("src/wizard.py", "edited\n")                       # an uncommitted edit, after these runs
+        edit = datetime.datetime(2026, 11, 21, 3, 0, tzinfo=datetime.timezone.utc).timestamp()
+        os.utime(self.repo / "src/wizard.py", (edit, edit))
+        self.journal(("2026-11-21T02:00:00+00:00", "final-build", 0), ("2026-11-21T03:30:00+00:00", "rebuild", 0))
+        out, _ = self.run_hook(session="fc2")
+        self.assertIn("after your last run of `build`", out["reason"], "`rebuild` isn't a build run")
+        self.assertIn("--name final-build", out["reason"])
+
+    def test_gate_names_match_whole_words(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("afs_finish_check_w", str(TOOL))
+        fc = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_finish_check_w", loader))
+        loader.exec_module(fc)
+        for run in ("build", "build_again", "final_build", "finish_build_2"):
+            self.assertTrue(fc.names_gate(run, "build"), run)
+        for run in ("rebuild", "builder", "spec_rebuild"):
+            self.assertFalse(fc.names_gate(run, "build"), run)
+        self.assertTrue(fc.names_gate("mutation_changed_final", "mutation_changed"))
+
     def test_shared_test_files_from_the_profile_are_in_every_tickets_scope(self):
         (self.repo / ".migration" / "profile.yaml").write_text(yaml.safe_dump({
             "self_heal": {"enabled": True, "max_blocks": 2},
