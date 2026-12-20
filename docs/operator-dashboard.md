@@ -9,8 +9,11 @@ the compatible `version: 1` spelling supported by the Copilot CLI; the extension
 `@microsoft/copilot-sdk` and does not need a separate SDK installation.
 
 On the machine running the extension, install Python 3 and sign in to `gh` with an account that can read the
-pilot target, the synthetic target and the swarm repository. While the canvas is visible, it refreshes sessions
-about every two minutes and Needs about every ten. Every GitHub request goes through the local generator using
+pilot target, the synthetic target and the swarm repository. While the canvas is visible, the default schedule
+refreshes sessions about every two minutes and Needs about every ten. Use **Refresh schedule** to choose manual
+only or refresh both datasets every 1–1440 minutes, and **Refresh now** to request both immediately. The selected
+schedule applies while the page is open; reopening it restores the default. The dashboard still checks its local
+data every 15 seconds to show results and errors. Every GitHub request goes through the local generator using
 `gh api`, so the browser never receives a token. If a refresh fails, the canvas keeps the last good data.
 
 ## What it shows

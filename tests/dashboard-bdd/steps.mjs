@@ -28,8 +28,8 @@ After(async function () {
     if (this.dir) await rm(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-async function open(world, includeLive = false) {
-    world.server = await startServer({ snapshotDir: world.snapshots, includeLive });
+async function open(world, includeLive = false, options = {}) {
+    world.server = await startServer({ snapshotDir: world.snapshots, includeLive, ...options });
     world.page = await browser.newPage();
     world.page.on("request", r => world.network.push({ url: r.url(), method: r.method() }));
     await world.page.clock.install({ time: world.now + 1000 });
@@ -79,6 +79,65 @@ When("the dashboard polls GitHub through the local generator", async function ()
     await open(this, true);
     await isGenerated(this.server);
     await nextPoll(this);
+});
+When("I choose manual refresh", async function () {
+    await this.page.getByLabel("Refresh schedule").selectOption("manual");
+});
+async function observeRefresh(world) {
+    if (world.refreshRequests) return;
+    world.refreshRequests = [];
+    await world.page.route(`${world.server.url}refresh`, async route => {
+        world.refreshRequests.push(route.request().method());
+        await route.fulfill({ status: 202, contentType: "application/json", body: "{}" });
+    });
+}
+When("I refresh the dashboard", async function () {
+    await observeRefresh(this);
+    await this.page.getByRole("button", { name: "Refresh now" }).click();
+});
+When("I set refresh to every {int} minute", async function (minutes) {
+    await observeRefresh(this);
+    await this.page.getByLabel("Refresh schedule").selectOption("interval");
+    await this.page.getByLabel("Interval in minutes").fill(String(minutes));
+});
+Then("both datasets refresh after {int} minute", async function (minutes) {
+    await this.page.clock.runFor(minutes * 60_000 - 1000);
+    assert.deepEqual(this.refreshRequests, []);
+    const response = this.page.waitForResponse(r => r.url() === `${this.server.url}refresh`);
+    await this.page.clock.runFor(1000);
+    await response;
+    assert.deepEqual(this.refreshRequests, ["POST"]);
+});
+Then("no automatic refresh occurs for {int} minutes", async function (minutes) {
+    const count = this.refreshRequests.length;
+    await this.page.clock.runFor(minutes * 60_000);
+    assert.equal(this.refreshRequests.length, count);
+});
+Then("the interval is reported as invalid", async function () {
+    await this.page.getByText("Enter a whole number from 1 to 1440 minutes.", { exact: true }).waitFor();
+});
+Then("a refresh of both datasets is requested", async function () {
+    assert.deepEqual(this.refreshRequests, ["POST"]);
+});
+When("I open the dashboard with fixture generators", async function () {
+    this.generated = { needs: 0, sessions: 0 };
+    const generate = async name => {
+        this.generated[name]++;
+        return JSON.stringify({ rows: [], meta: [{ label: "Generated", value: new Date().toISOString() }] });
+    };
+    await open(this, true, { generate });
+    const deadline = Date.now() + 2000;
+    while ((this.generated.needs < 1 || this.generated.sessions < 1) && Date.now() < deadline) await sleep(20);
+    assert.deepEqual(this.generated, { needs: 1, sessions: 1 });
+    await nextPoll(this);
+});
+When("I click Refresh now", async function () {
+    await this.page.getByRole("button", { name: "Refresh now" }).click();
+});
+Then("both generators run again", async function () {
+    const deadline = Date.now() + 2000;
+    while ((this.generated.needs < 2 || this.generated.sessions < 2) && Date.now() < deadline) await sleep(20);
+    assert.deepEqual(this.generated, { needs: 2, sessions: 2 });
 });
 
 Then("{string} says {string}", async function (id, message) {
@@ -329,11 +388,16 @@ Then("the details show the generator source and the command that actually ran", 
     assert.equal(command, this.commands.needs);
 });
 Then("the canvas has no GitHub write controls or endpoints", async function () {
-    assert.equal(await this.page.locator("button, [role=button], form, input").count(), 0);
+    assert.equal(await this.page.locator("form, [role=button]").count(), 0);
+    assert.deepEqual(await this.page.locator("button").allTextContents(), ["Refresh now"]);
     const links = await this.page.locator("tbody a, #timeline-chart a").evaluateAll(nodes => nodes.map(a => a.getAttribute("href")));
     assert.ok(links.length);
     assert.ok(links.every(url => url.startsWith("#") || new URL(url).origin === "https://github.com"));
     assert.ok(this.network.every(r => r.method === "GET" && r.url.startsWith(this.server.url)));
     const writes = await this.page.request.post(`${this.server.url}data`, { data: { human_check: "passed" } });
     assert.equal(writes.status(), 404);
+    const crossSiteRefresh = await this.page.request.post(`${this.server.url}refresh`, {
+        headers: { origin: "https://example.com", "sec-fetch-site": "cross-site" },
+    });
+    assert.equal(crossSiteRefresh.status(), 404);
 });
