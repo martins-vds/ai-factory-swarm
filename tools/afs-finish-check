@@ -302,6 +302,25 @@ def names_gate(run, gate):
     return re.search(rf"(?:^|_){re.escape(gate)}(?:_|$)", run) is not None
 
 
+def uncommitted():
+    """Changed or new files git would commit (ignored and excluded ones aren't listed)."""
+    return [line[3:].strip().strip('"') for line in git("status", "--porcelain", "--untracked-files=all").splitlines()
+            if line.strip()]
+
+
+def unpushed():
+    """Commits on this branch that its upstream doesn't have. Only where the local worker runs the session
+    (AFS_BASE_REF set): a cloud session's agent pushes through its own tooling."""
+    if not os.environ.get("AFS_BASE_REF"):
+        return 0
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    remote = f"origin/{branch}"
+    has_remote = subprocess.run(["git", "rev-parse", "--verify", "-q", remote], capture_output=True).returncode == 0
+    against = remote if has_remote else os.environ["AFS_BASE_REF"]
+    out = git("rev-list", "--count", f"{against}..HEAD").strip()
+    return int(out) if out.isdigit() else 0
+
+
 def preflight_failures():
     """The harness checks CI will fail, from afs-preflight against the PR's base. Only where the base is known
     (the local worker sets AFS_BASE_REF); the entry-point check is reported on its own."""
@@ -407,7 +426,13 @@ def findings(ticket, role, changed, prompt):
                           "(e.g. `n/a: no mutable code changed`, or `n/a: not run, handed off`). It can't be "
                           "left empty."))
         handoff = doc.get("handoff")
-        if handoff not in (None, "", "none", "null"):
+        no_handoff = handoff in (None, "", "none", "null")
+        if no_handoff and "verdict" in doc and doc.get("verdict") in (None, "", "null"):
+            # synthetic LI-AUDIT2: a return with `verdict: null` and no handoff passed as clean
+            found.append(("mechanical", "no-verdict",
+                          f"`{ret_rel}` has no `verdict:` and no `handoff:`. Finish the work and give its verdict, or "
+                          "write a handoff (afs-handoff), set `handoff:` in your return, and stop."))
+        if not no_handoff:
             hpath = str(handoff).split("#")[0]
             if hpath not in changed:
                 found.append(("stuck", "no-handoff",
@@ -427,6 +452,18 @@ def findings(ticket, role, changed, prompt):
                               + ", so those results don't describe the code CI will check. Re-run each through "
                               "afs-run, with the gate's name as a word of the run's name (`--name build`, "
                               "`--name final-build`), and copy the new results into your return."))
+
+    dirty = uncommitted()
+    if dirty:
+        found.append(("mechanical", "uncommitted:" + ",".join(dirty[:5]),
+                      f"You have uncommitted work ({len(dirty)} file(s), `git status` lists them): " + ", ".join(dirty[:10])
+                      + (f" and {len(dirty) - 10} more" if len(dirty) > 10 else "") + ". Only what you commit "
+                      "and push reaches the PR. Commit it (or remove what doesn't belong), then push."))
+    ahead = unpushed()
+    if ahead:
+        found.append(("mechanical", f"unpushed:{ahead}",
+                      f"{ahead} commit(s) on this branch aren't pushed. Push them: the PR shows only what's on "
+                      "GitHub. If a check stops you from pushing, fix it, or hand off and push the handoff."))
 
     unowned = unowned_new_entry_points(changed)
     if unowned:

@@ -20,6 +20,11 @@ class CheckInputsTest(unittest.TestCase):
         self.assertEqual(check_inputs.candidates(TICKET),
                          [".migration/graphs/source/full/knowledge-graph.json", "docs/adr/0001-*.md"])
 
+    def test_routes_are_not_repo_paths(self):
+        """Synthetic LI-AUDIT2: `/about` and `/about/` in a ticket were reported as missing inputs."""
+        self.assertEqual(check_inputs.candidates("routes `/about`, `/about/` and `/ui/about/`; file `src/a.py`"),
+                         ["src/a.py"])
+
     def test_exit_code_reflects_missing_inputs(self):
         with tempfile.TemporaryDirectory() as t:
             run = lambda: subprocess.run([sys.executable, str(ROOT / "tools/check_inputs.py")], input=TICKET,

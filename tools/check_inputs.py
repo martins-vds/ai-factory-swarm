@@ -28,7 +28,8 @@ def candidates(text):
     seen = []
     for tok in TOKEN.findall(text):
         tok = tok.rstrip(".,;:")
-        if SKIP.search(tok) or not ("/" in tok or tok.startswith(".")):
+        # a token starting with "/" is a route (`/about`, synthetic LI-AUDIT2), never a repo path
+        if SKIP.search(tok) or tok.startswith("/") or not ("/" in tok or tok.startswith(".")):
             continue
         if tok.startswith(OUTPUT_PREFIXES) or tok.startswith("http"):
             continue
