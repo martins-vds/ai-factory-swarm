@@ -585,6 +585,48 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual((gone, kept), ([str(ws)], {}))
         self.assertFalse(ws.exists())
 
+    def clone_with_remote(self, name):
+        import subprocess as _sp
+        root = pathlib.Path(self.w.cfg["work_root"])
+        remote = self.tmp / f"{name}.git"
+        _sp.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        ws = root / "o__r" / name
+        _sp.run(["git", "clone", "-q", str(remote), str(ws)], check=True, capture_output=True)
+        g = lambda *a: _sp.run(["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                               capture_output=True)
+        g("commit", "-q", "--allow-empty", "-m", "base")
+        g("push", "-q", "origin", "HEAD:main")
+        return ws, remote, g
+
+    def clean_later(self, ws, force=False):
+        import os as _os
+        _os.utime(ws, (1_700_000_000, 1_700_000_000))
+        return aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=1_700_000_000 + 30 * 86400, force=force)
+
+    def test_clean_keeps_commits_whose_remote_branch_was_deleted(self):
+        """WSL: a pushed branch deleted on GitHub left a stale origin/ ref, so clean counted the commits as pushed."""
+        import subprocess as _sp
+        ws, remote, g = self.clone_with_remote("LI-X-1")
+        g("checkout", "-q", "-b", "local/LI-X")
+        g("commit", "-q", "--allow-empty", "-m", "work")
+        g("push", "-q", "origin", "local/LI-X")
+        _sp.run(["git", "--git-dir", str(remote), "branch", "-D", "local/LI-X"], check=True, capture_output=True)
+        gone, kept = self.clean_later(ws)
+        self.assertEqual(gone, [])
+        self.assertTrue(any("work" in c for c in kept[str(ws)]))
+
+    def test_clean_keeps_uncommitted_files_but_not_the_hooks_records(self):
+        ws, _, _ = self.clone_with_remote("LI-X-2")
+        (ws / ".migration/costs").mkdir(parents=True)
+        (ws / ".migration/costs/s1.json").write_text("{}")
+        gone, kept = self.clean_later(ws)
+        self.assertEqual((gone, kept), ([str(ws)], {}), "only the hooks' records: nothing to keep")
+        ws, _, _ = self.clone_with_remote("LI-X-3")
+        (ws / "notes.md").write_text("only copy")
+        gone, kept = self.clean_later(ws)
+        self.assertEqual(gone, [])
+        self.assertIn("1 uncommitted file(s), e.g. notes.md", kept[str(ws)])
+
     def test_operator_commands_also_write_the_loop_log(self):
         log = self.tmp / "worker.log"
         aw.loop_log(str(log))("o/r#7: stopped by the operator")

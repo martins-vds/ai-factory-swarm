@@ -1036,20 +1036,32 @@ def remove_tree(path):
     return not os.path.lexists(path)
 
 
-def unpushed_commits(ws):
-    """Commits in a session clone that no remote branch has: maybe the only copy of a handed-off session's work.
-    A folder that isn't a git clone has none."""
+OWN_RECORDS = (".migration/costs/", ".migration/evidence/finish-check/")   # the hooks' records, rewritten at stop
+
+
+def unsaved_work(ws):
+    """What a session clone holds that no remote has: commits no remote branch has (after pruning branches deleted
+    on GitHub) and uncommitted files other than the hooks' records. [] when it holds nothing; a folder that isn't a
+    git clone holds nothing. A failed fetch keeps the clone: it can't be checked (WSL, 2026-12-20)."""
     if not (pathlib.Path(ws) / ".git").exists():
         return []
-    r = subprocess.run(["git", "-C", str(ws), "log", "--format=%h %s", "HEAD", "--not", "--remotes"],
-                       capture_output=True, text=True)
-    return r.stdout.splitlines() if r.returncode == 0 else []
+    git = lambda *a: subprocess.run(["git", "-C", str(ws), *a], capture_output=True, text=True)
+    if git("remote").stdout.strip() and git("fetch", "-q", "--prune", "origin").returncode:
+        return ["couldn't fetch from origin to check what is pushed"]
+    r = git("log", "--format=%h %s", "HEAD", "--not", "--remotes")
+    out = r.stdout.splitlines() if r.returncode == 0 else []
+    dirty = [l[3:].strip().strip('"') for l in git("status", "--porcelain", "--untracked-files=all").stdout.splitlines()
+             if l.strip()]
+    dirty = [f for f in dirty if not f.startswith(OWN_RECORDS)]
+    if dirty:
+        out.append(f"{len(dirty)} uncommitted file(s), e.g. {', '.join(dirty[:3])}")
+    return out
 
 
 def clean(cfg, days, records=None, now_ts=None, force=False):
     """Remove session clones under <work_root> that no held session uses and that are older than `days` days;
-    logs stay. A clone with commits no remote has is kept unless `force`: it can hold the only copy of a
-    handed-off session's work (WSL, 2026-12-20). Returns (removed, kept: {folder: [commit lines]})."""
+    logs stay. A clone holding work no remote has (unsaved_work) is kept unless `force`: it can hold the only copy
+    of a handed-off session's work (WSL, 2026-12-20). Returns (removed, kept: {folder: [what it holds]})."""
     root = pathlib.Path(os.path.expanduser(cfg["work_root"]))
     held = {str(pathlib.Path(r["workspace"])) for r in (records or Records(cfg["state_dir"])).all()
             if r.get("workspace")}
@@ -1060,7 +1072,7 @@ def clean(cfg, days, records=None, now_ts=None, force=False):
             continue
         for ws in sorted(repo_dir.iterdir()):
             if ws.is_dir() and str(ws) not in held and ws.stat().st_mtime < cutoff:
-                commits = [] if force else unpushed_commits(ws)
+                commits = [] if force else unsaved_work(ws)
                 if commits:
                     kept[str(ws)] = commits
                 elif remove_tree(ws):
@@ -1287,7 +1299,7 @@ def main(argv=None):
         gone, kept = clean(cfg, a.days, force=a.force)
         print(f"removed {len(gone)} clone(s) older than {a.days:g} day(s)" + "".join(f"\n  {g}" for g in gone))
         for ws, commits in kept.items():
-            print(f"kept {ws}: {len(commits)} commit(s) no remote has" + "".join(f"\n    {c}" for c in commits[:5]))
+            print(f"kept {ws}: it holds work no remote has" + "".join(f"\n    {c}" for c in commits[:6]))
         if kept:
             print("push or copy that work first, or run `afs-worker clean --force` to remove these clones too")
         return 0
