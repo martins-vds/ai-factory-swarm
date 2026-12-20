@@ -34,6 +34,32 @@ SCOPES = {"user": "users", "organization": "organizations", "enterprise": "enter
 TICKET = re.compile(r"(?i)\b([a-z]{2,6})-(\d+[a-z]?)\b")
 
 
+USD_PER_CREDIT = 0.01      # GitHub's AI credit: one cent
+
+
+def session_credits(record):
+    """(credits, source) for one session record: the hook's usage checkpoint where the session log carried one
+    (cloud sessions), else Copilot CLI's exit summary (local sessions, whose log has no checkpoint), else
+    (None, None). Both are the session's own unverified figures (ADR-0082)."""
+    point = (record.get("usage_checkpoint") or {}).get("credits") if isinstance(record, dict) else None
+    if point is not None:
+        return float(point), "usage_checkpoint"
+    cli = (record.get("copilot_summary") or {}).get("ai_credits") if isinstance(record, dict) else None
+    if cli is not None:
+        return float(cli), "copilot_summary"
+    return None, None
+
+
+def cross_check(record, tolerance=0.05):
+    """Whether a session's two own figures agree, where it has both; None where it has one or none. The CLI
+    shows credits rounded to cents, so tiny sessions get an absolute allowance of a cent."""
+    point = (record.get("usage_checkpoint") or {}).get("credits")
+    cli = (record.get("copilot_summary") or {}).get("ai_credits")
+    if point is None or cli is None:
+        return None
+    return abs(float(point) - float(cli)) <= max(0.01, tolerance * max(float(point), float(cli)))
+
+
 def billing_settings(profile=".migration/profile.yaml"):
     import yaml
     doc = yaml.safe_load(pathlib.Path(profile).read_text(encoding="utf-8")) or {}
@@ -130,24 +156,35 @@ def verify(a):
             continue
         _, billed, _ = day_billed(json.loads(p.read_text(encoding="utf-8")))
         day = by_day.get(p.stem, [])
-        points = [r["usage_checkpoint"]["credits"] for r in day
-                  if isinstance(r.get("usage_checkpoint"), dict) and r["usage_checkpoint"].get("credits") is not None]
+        points = [c for c, _ in map(session_credits, day) if c is not None]
         total = round(sum(points), 4)
         ratio = round(total / billed, 4) if billed else None
         ok = bool(day) and len(points) == len(day) and ratio is not None and abs(ratio - 1) <= a.tolerance
         reason = ("verified" if ok else "no sessions recorded that day" if not day
-                  else f"{len(day) - len(points)} session(s) without a usage checkpoint" if len(points) < len(day)
+                  else f"{len(day) - len(points)} session(s) with no credits of their own" if len(points) < len(day)
                   else "nothing billed to the agent SKU" if not billed
                   else f"sessions' credits are {ratio:.0%} of the bill (tolerance ±{a.tolerance:.0%})")
         verdicts[p.stem] = {"sessions": len(day), "with_checkpoint": len(points), "session_credits": total,
                             "billed_agent_credits": round(billed, 4), "ratio": ratio, "tolerance": a.tolerance,
                             "verified": ok, "reason": reason}
+    # each session's own figures, cross-checked where it has two: weaker than the bill, but needs no token
+    per_session = {}
+    for r in recs:
+        credits, source = session_credits(r)
+        if credits is None:
+            continue
+        agree = cross_check(r, a.tolerance)
+        per_session[r.get("session_id") or r.get("_file", "?")] = {
+            "day": r["day"], "credits": round(credits, 4), "usd": round(credits * USD_PER_CREDIT, 4),
+            "source": source, "cross_checked": agree}
     out = pathlib.Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"schema": "afs-cost-verdicts/1", "days": verdicts}, indent=2, sort_keys=True) + "\n",
-                   encoding="utf-8")
+    out.write_text(json.dumps({"schema": "afs-cost-verdicts/1", "days": verdicts, "sessions": per_session},
+                              indent=2, sort_keys=True) + "\n", encoding="utf-8")
     good = sum(1 for v in verdicts.values() if v["verified"])
-    print(f"AFS-RESULT gate=costs-verify days={len(verdicts)} verified={good}")
+    crossed = [v for v in per_session.values() if v["cross_checked"] is not None]
+    print(f"AFS-RESULT gate=costs-verify days={len(verdicts)} verified={good} sessions={len(per_session)} "
+          f"cross_checked={len(crossed)} agree={sum(1 for v in crossed if v['cross_checked'])}")
     return 0
 
 
