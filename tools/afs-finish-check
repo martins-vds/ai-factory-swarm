@@ -207,7 +207,8 @@ def schemas_dir():
 
 def own_records(ticket, role):
     return {f".migration/returns/{ticket}.{role}.yaml", f".migration/evidence/runs/{ticket}.md",
-            f".migration/evidence/mutants/{ticket}.md", f".migration/handoffs/{ticket}.md"}
+            f".migration/evidence/mutants/{ticket}.md", f".migration/evidence/flaky/{ticket}.md",
+            f".migration/handoffs/{ticket}.md"}
 
 
 # Roles whose return reports changed-code mutation (eval b3b: the most common failure was a return that left it

@@ -286,7 +286,12 @@ def check_verifier_rules(folder, path, doc, errors):
                           f"blocker or major finding with `evidence: {r['test']}`")
     for cap in caps:
         listed = {str(r.get("ledger_rule")) for r in rules if isinstance(r, dict) and r.get("capability") == cap}
-        for lr in ledger_rules_as_of(folder, path, cap):
+        cap_rules = ledger_rules_as_of(folder, path, cap)
+        if cap_rules and all(is_interface(lr) for lr in cap_rules):
+            covered.add(cap)                 # ADR-0092: interface rules only, proven by the spec cases citing them
+        for lr in cap_rules:
+            if is_interface(lr):
+                continue
             if lr["id"] not in listed:
                 errors.append(f"{path}: the ledger lists rule '{lr['id']}' for {cap} ({lr['rule']}); add it to `rules` "
                               f"with `ledger_rule: {lr['id']}` and a use-case test, enforced or not")
@@ -294,6 +299,12 @@ def check_verifier_rules(folder, path, doc, errors):
     if missing:
         errors.append(f"{path}: no rule checked for capability {', '.join(missing)}: add its business rules to "
                       "`rules`, each with a use-case test, or say why it has none under `no_rules`")
+
+
+def is_interface(rule):
+    """ADR-0092: an interface rule (a route, a method, content negotiation) has no use case behind it; the spec
+    cases that cite it prove it, so no use-case test is asked for."""
+    return isinstance(rule, dict) and rule.get("kind") == "interface"
 
 
 def ledger_rules_as_of(folder, path, capability):

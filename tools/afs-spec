@@ -205,7 +205,15 @@ def unspecced_rules(ledger_dir, capability):
     """Rules the ledger says no case can prove (`no_spec: <why>`)."""
     path = pathlib.Path(ledger_dir) / f"{capability}.yaml"
     doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
-    return {r.get("id") for r in doc.get("rules") or [] if isinstance(r, dict) and r.get("no_spec")}
+    # an interface rule's only proof is a spec case (ADR-0092), so `no_spec` doesn't excuse one
+    return {r.get("id") for r in doc.get("rules") or []
+            if isinstance(r, dict) and r.get("no_spec") and r.get("kind") != "interface"}
+
+
+def interface_rules(ledger_dir, capability):
+    path = pathlib.Path(ledger_dir) / f"{capability}.yaml"
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
+    return {r.get("id") for r in doc.get("rules") or [] if isinstance(r, dict) and r.get("kind") == "interface"}
 
 
 def case_rules(case):
@@ -462,9 +470,11 @@ def check(spec_dir, ledger_dir, require=False):
         if require and ledger_field(ledger_dir, cap, "characterization_tier") == "A":
             problems += outcome_problems(path, cap, ledger_doc(ledger_dir, cap), doc, root)
         if require:
+            interface = interface_rules(ledger_dir, cap)
             for rule in sorted((known or set()) - proved.get(cap, set()) - unspecced_rules(ledger_dir, cap)):
-                problems.append(f"{path}: rule {rule!r} of {cap} has no case; add one that proves it, or a "
-                                "`no_spec` reason on the rule in the ledger")
+                problems.append(f"{path}: rule {rule!r} of {cap} has no case; add one that proves it" + (
+                    " (an interface rule's only proof is a spec case, ADR-0092)" if rule in interface else
+                    ", or a `no_spec` reason on the rule in the ledger"))
     return problems
 
 
