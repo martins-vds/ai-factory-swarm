@@ -246,6 +246,16 @@ def _pull_closes_issue(pull, repo, issue_number):
                for match in pattern.finditer(pull.get("body") or ""))
 
 
+def _source_repo(source_issue):
+    """owner/repo (lower case) of a timeline event's source issue or PR, or None when the event doesn't say."""
+    full = (source_issue.get("repository") or {}).get("full_name") if isinstance(source_issue.get("repository"),
+                                                                                  dict) else None
+    if not full:
+        url = source_issue.get("repository_url") or ""
+        full = url.split("/repos/", 1)[1] if "/repos/" in url else None
+    return full.lower() if full else None
+
+
 def _issue_pull_references(repo, issue_number):
     """Return PRs GitHub's issue timeline actually cross-references for this issue."""
     references, page = set(), 1
@@ -259,6 +269,10 @@ def _issue_pull_references(repo, issue_number):
             source = event.get("source")
             source_issue = source.get("issue") if isinstance(source, dict) else None
             if not isinstance(source_issue, dict) or not source_issue.get("pull_request"):
+                continue
+            if _source_repo(source_issue) not in (None, repo.lower()):
+                # synthetic LI-ACCEPT2: a PR in another repository cross-referenced #65, and its number was
+                # looked up as a PR here (a 404, or worse, an unrelated PR with the same number)
                 continue
             number = source_issue.get("number")
             if type(number) is int and number > 0:

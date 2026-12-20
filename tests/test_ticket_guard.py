@@ -1375,3 +1375,25 @@ class MergedFailedAuditTest(unittest.TestCase):
         self.assertFalse(self.run_check("afs-auditor", "gaps-remain", merged=False))
         self.assertFalse(self.run_check("afs-verifier", "changes-required"))
         self.assertFalse(self.run_check("afs-migrator", None, extra="handoff: blocked\n"))
+
+
+class ForeignCrossReferenceTest(unittest.TestCase):
+    """Synthetic LI-ACCEPT2: a PR in martins-vds/ai-factory-eval cross-referenced #65; its number (235) was then
+    looked up as a PR of the target, where #235 is an issue (404)."""
+
+    def test_only_this_repositorys_pull_requests_count(self):
+        def event(number, repo=None, url=None):
+            issue = {"number": number, "pull_request": {"url": "u"}}
+            if repo:
+                issue["repository"] = {"full_name": repo}
+            if url:
+                issue["repository_url"] = url
+            return {"event": "cross-referenced", "source": {"issue": issue}}
+
+        timeline = [event(235, repo="martins-vds/ai-factory-eval"),
+                    event(236, url="https://api.github.com/repos/martins-vds/ai-factory-eval"),
+                    event(103, repo="Martins-VDS/Synthetic"),
+                    event(104, url="https://api.github.com/repos/martins-vds/synthetic"),
+                    event(105)]
+        with mock.patch.object(ticket_guard, "gh", return_value=timeline):
+            self.assertEqual(ticket_guard._issue_pull_references("martins-vds/synthetic", 65), [103, 104, 105])
