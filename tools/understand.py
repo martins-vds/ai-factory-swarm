@@ -118,7 +118,7 @@ async def run(a):
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# Understand Anything run", "",
              f"- Directory: `{a.dir}`", f"- Plugin: `{a.plugin}`", f"- Model: {a.model or 'default'}", ""]
-    async with CopilotClient(github_token=os.environ.get(a.token_env),
+    async with CopilotClient(github_token=os.environ.get(a.token_env) or None,
                              builtin_plugin_directories=(str(a.plugin),)) as client:
         for name, prompt in prompts_for(a.domain_entry_points):
             await run_step(client, name, prompt, a, out, lines)
@@ -173,8 +173,9 @@ def main():
         print(f"understand: invalid domain entry point: {exc}", file=sys.stderr)
         return 2
     if not os.environ.get(a.token_env):
-        print(f"understand: environment variable {a.token_env} is empty", file=sys.stderr)
-        return 1
+        # ADR-0095: a local session's SDK signs in as the user the Copilot CLI is signed in as (verified on WSL,
+        # 2026-12-20); CI always sets the token
+        print(f"understand: {a.token_env} is empty; the Copilot SDK uses the signed-in Copilot user", flush=True)
     try:
         return asyncio.run(run(a))
     except Exception:

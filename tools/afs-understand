@@ -22,7 +22,8 @@ the graph it judges in CI, for the exact commit it accepts (ADR-0035). A --worki
 
 Needs: Graphify (env AFS_GRAPHIFY, or `graphify` on the PATH; afs-session-setup's `graphify` step installs the
 pinned one). Without --deterministic also: Understand Anything (env AFS_UNDERSTAND_ANYTHING; the `understand`
-step) and the Copilot SDK with a token in GITHUB_TOKEN (or --token-env).
+step) and the Copilot SDK, which uses GITHUB_TOKEN (or --token-env) when set and otherwise the user the Copilot
+CLI is signed in as. Don't point the SDK at the installed CLI (COPILOT_CLI_PATH): it runs its own runtime.
 """
 import argparse
 import json
@@ -134,8 +135,8 @@ def understand(a, analyze, out, events):
         raise BuildError("Understand Anything isn't set up (AFS_UNDERSTAND_ANYTHING; afs-session-setup's "
                          "`understand` step). For a quick check without it, add --deterministic")
     if not os.environ.get(a.token_env):
-        raise BuildError(f"the Copilot SDK needs a token in {a.token_env}. For a quick check without it, add "
-                         "--deterministic")
+        say(f"understand: no token in {a.token_env}; the Copilot SDK signs in as your Copilot CLI user. This "
+            "costs AI credits; --deterministic doesn't")
     cmd = [a.python or os.environ.get("AFS_UNDERSTAND_PYTHON") or sys.executable, HERE / "understand.py", "--dir", analyze, "--plugin", plugin, "--out", out,
            "--token-env", a.token_env]
     for e in a.domain_entry_point:

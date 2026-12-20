@@ -91,13 +91,16 @@ class Build(unittest.TestCase):
         r = self.run_tool("--side", "target", "--deterministic", "--working-tree", "--gate")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_a_full_build_without_a_token_says_how_to_check_without_one(self):
+    def test_a_full_build_without_a_token_uses_the_signed_in_user(self):
+        """WSL, 2026-12-20: the SDK signs in as the Copilot CLI user when no token is set."""
         plugin = self.d.parent / f"{self.d.name}-ua"
         plugin.mkdir()
-        r = self.run_tool("--side", "target", "--plugin", str(plugin))
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("GITHUB_TOKEN", r.stderr)
-        self.assertIn("--deterministic", r.stderr)
+        fake = self.d.parent / f"{self.d.name}-py"
+        fake.write_text("#!/bin/sh\necho \"TOKEN=[$GITHUB_TOKEN]\"\nexit 3\n")
+        fake.chmod(0o755)
+        r = self.run_tool("--side", "target", "--plugin", str(plugin), "--python", str(fake))
+        self.assertIn("signs in as your Copilot CLI user", r.stdout)
+        self.assertIn("TOKEN=[]", r.stdout, "understand.py ran, with no token")
 
     def test_no_graphify_names_the_setup_step(self):
         r = self.run_tool("--side", "target", "--deterministic", env={"PATH": "/usr/bin:/bin"})

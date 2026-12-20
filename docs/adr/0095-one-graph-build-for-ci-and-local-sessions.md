@@ -47,5 +47,8 @@ Graphify. LI-03 had the same gap: its unowned routes showed up only at acceptanc
 - A Migrator, Planner or Auditor can check routes, data paths and ownership before handing in work. Their
   agent files say how.
 - The workflow and local sessions can't drift apart: there is one build.
-- Not yet verified: whether a full local build can use the operator's signed-in Copilot CLI instead of a token
-  in `GITHUB_TOKEN`. Until it is, local sessions use `--deterministic`.
+- Locally, the full build needs no token. With `GITHUB_TOKEN` unset, the Copilot SDK signs in as the user the
+  Copilot CLI is signed in as. Verified on WSL ARM on 2026-12-20: about 5.6 AI credits for a one-line prompt.
+  - The SDK runs its own runtime. Pointing it at the installed CLI fails on a protocol version mismatch, so
+    `COPILOT_CLI_PATH` stays unset.
+  - Untested inside Copilot's sandbox, which hides the home folder where the sign-in lives.
