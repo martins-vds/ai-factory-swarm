@@ -80,13 +80,22 @@ Then delete the downloaded `.pem`, or keep it in a password manager.
 GitHub App". With no stacked PRs, it reports none and passes. When it's green, delete the old `AFS_STACK_TOKEN`
 secret if the repository has one. The workflow still uses that secret, with a warning, when the app isn't set up.
 
+**Reading a private source (ADR-0098).** The workflows that check out the pinned source (Copilot setup steps,
+AFS understand, AFS snapshot) ask the app for a token first, limited to the source repository and Contents:
+Read. Install the app on the source repository too (**Install App** → your account → add the source repository).
+For Copilot setup steps, also add `AFS_APP_PRIVATE_KEY` to the target's `copilot` environment (Settings →
+Environments → `copilot`), because that job's secrets come from there. If the app isn't set up or isn't
+installed on the source, the workflows fall back to `SOURCE_READ_TOKEN`, with a warning, and then to their own
+token, which reads only public sources. Once the app works, you can delete `SOURCE_READ_TOKEN`.
+
 **Keep it safe.**
 - **The private key is the credential.** Anyone holding it can mint tokens for every repository the app is
   installed on. So install it only on targets.
 - **Protect `main`** with a ruleset that requires a pull request (ADR-0039). The refresh only pushes to PR
   branches, so even a leaked key can't change `main`.
 - **Stricter isolation:** create one app per target repository, so a key leaked from one target can't touch
-  another.
+  another. A key can mint any permission the app has on every repository it's installed on, including the source.
+  To keep the source strictly read-only, use a second app with only Contents: Read for sources.
 - **Rotate the key:** generate a new private key, update `AFS_APP_PRIVATE_KEY` in each target, then delete the old
   key on the app's page. The client ID doesn't change.
 
