@@ -449,3 +449,41 @@ class IdentifyTicketTest(unittest.TestCase):
         self.assertEqual(self.fc.identify(self.args, self.changed, "")[0], "HM-SIGNOFF")
         self.fc.added_paths = lambda: []
         self.assertEqual(self.fc.identify(self.args, self.changed, "")[0], "HM-ACCEPT")   # the old order, unchanged
+
+
+class EntryPointsTest(unittest.TestCase):
+    """ADR-0094: a session that adds routes no slice owns hears it before it finishes, not at acceptance."""
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        import types
+        loader = importlib.machinery.SourceFileLoader("afs_finish_check_ep", str(TOOL))
+        self.fc = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_finish_check_ep", loader))
+        loader.exec_module(self.fc)
+        self.fc.base_points = lambda branch: ["abc"]
+        self.fc.git = lambda *a: "1700000000" if a[0] == "show" else "work"
+        self.calls = []
+
+        def run(cmd, **kw):
+            self.calls.append(cmd)
+            return types.SimpleNamespace(returncode=self.code, stdout=self.out, stderr="")
+        self.fc.subprocess = types.SimpleNamespace(run=run)
+
+    def test_new_unowned_endpoints_are_named(self):
+        self.code, self.out = 1, ("::error file=src/a/urls.py::endpoint=GET /about is new in this PR and owned by no "
+                                  "slice: list it\n::error file=src/a/urls.py::endpoint=HEAD /about/ is new in this PR "
+                                  "and owned by no slice: list it\nAFS-RESULT gate=entry-points\n")
+        self.assertEqual(self.fc.unowned_new_entry_points(["src/a/urls.py"]),
+                         ["endpoint=GET /about", "endpoint=HEAD /about/"])
+        self.assertEqual(self.calls[0][-2:], ["--base", "abc"])
+
+    def test_a_clean_or_broken_check_adds_nothing(self):
+        for code in (0, 2):
+            self.code, self.out = code, ""
+            self.assertEqual(self.fc.unowned_new_entry_points(["src/a/urls.py"]), [])
+
+    def test_only_harness_files_changed_skips_the_check(self):
+        self.code, self.out = 1, "::error file=x::endpoint=GET /x is new in this PR"
+        self.assertEqual(self.fc.unowned_new_entry_points([".migration/returns/X.yaml"]), [])
+        self.assertEqual(self.calls, [])
