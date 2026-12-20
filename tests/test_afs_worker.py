@@ -127,7 +127,7 @@ class FakeProcs:
     def alive(self, pid, start):
         return start is not None and self.running.get(pid) == start
 
-    def stop(self, pid, start, grace=10):
+    def stop(self, pid, start, grace=10, token=None):
         if self.alive(pid, start):
             del self.running[pid]
             self.stopped.append(pid)
@@ -1145,3 +1145,69 @@ class WrapperUpdateTest(unittest.TestCase):
         r, _ = self.run_update("9.9.9", 1)
         self.assertEqual(r.returncode, 1)
         self.assertIn("release afs-worker-v9.9.9 not found", r.stderr)
+
+
+class StoppedSessionTest(unittest.TestCase):
+    """DR-04 (continuous loop, time limit): the agent's `afs-run ... sleep 480` ran in a session of its own and
+    outlived the stop; and the stopped session left no cost record."""
+
+    def test_a_stop_also_ends_what_escaped_the_group_and_nothing_else(self):
+        import os as _os
+        import subprocess as _sp
+        import time as _t
+        token = "t0k" + str(_os.getpid())
+        env = dict(_os.environ, AFS_SESSION_TOKEN=token)
+        # the session: its own process group, which starts a command in a session of its own (as Copilot's shell does)
+        session = _sp.Popen(["bash", "-c", "setsid sleep 300 & sleep 300"], env=env, start_new_session=True)
+        bystander = _sp.Popen(["sleep", "300"], start_new_session=True)
+        try:
+            _t.sleep(0.5)
+            procs = aw.Procs()
+            marked = procs.marked(token)
+            self.assertGreaterEqual(len(marked), 3, "bash, its sleep, and the escaped sleep")
+            self.assertNotIn(bystander.pid, marked)
+            procs.children[session.pid] = session
+            procs.stop(session.pid, procs.start_time(session.pid), grace=2, token=token)
+            _t.sleep(0.3)
+            self.assertEqual(procs.marked(token), [], "nothing of the session is left")
+            self.assertIsNone(bystander.poll(), "a process without the token is left alone")
+        finally:
+            bystander.kill()
+            for pid in aw.Procs.marked(token):
+                _os.kill(pid, 9)
+
+    def test_the_stopped_sessions_cost_is_recorded_from_copilots_own_log(self):
+        import json as _json
+        import tempfile as _tf
+        tmp = pathlib.Path(_tf.mkdtemp())
+        ws = tmp / "work/o__r/DR-04-1"
+        (ws / ".migration/harness/tools").mkdir(parents=True)
+        (ws / ".migration/harness/tools/afs-cost-hook").write_text(
+            "import json, pathlib, sys\np = json.load(sys.stdin)\n"
+            "pathlib.Path('.migration/costs').mkdir(parents=True, exist_ok=True)\n"
+            "pathlib.Path('.migration/costs/' + p['sessionId'] + '.json').write_text(json.dumps(p))\n")
+        home = tmp / "copilot"
+        for sid, text in (("other", "/elsewhere"), ("abc", f"{{\"cwd\": \"{ws.resolve()}\"}}")):
+            (home / "session-state" / sid).mkdir(parents=True)
+            (home / "session-state" / sid / "events.jsonl").write_text(text + "\n")
+        pushed = []
+        real_push, real_home = aw.push_cost_records, os.environ.get("COPILOT_HOME")
+        aw.push_cost_records = lambda w: pushed.append(w) or "pushed afs/costs/abc"
+        os.environ["COPILOT_HOME"] = str(home)
+        try:
+            note = aw.record_stopped_session({"workspace": str(ws), "launched_at": "2020-01-01T00:00:00+00:00"})
+        finally:
+            aw.push_cost_records = real_push
+            if real_home is None:
+                os.environ.pop("COPILOT_HOME", None)
+            else:
+                os.environ["COPILOT_HOME"] = real_home
+        self.assertEqual(note, "recorded the stopped session abc; pushed afs/costs/abc")
+        record = _json.loads((ws / ".migration/costs/abc.json").read_text())
+        self.assertTrue(record["transcriptPath"].endswith("session-state/abc/events.jsonl"))
+        self.assertEqual(pushed, [str(ws)])
+
+    def test_the_worker_stops_through_one_path_that_sweeps_and_records(self):
+        text = (ROOT / "tools/afs-worker").read_text()
+        self.assertEqual(text.count("self.procs.stop("), 1, "every stop goes through stop_session")
+        self.assertIn('("AFS_SESSION_TOKEN", rec.get("session_token")', text)

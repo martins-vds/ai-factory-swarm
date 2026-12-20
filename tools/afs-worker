@@ -55,6 +55,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import uuid
 
 import yaml
 
@@ -412,9 +413,50 @@ class Procs:
             return False
         return bool(pid) and start is not None and self.start_time(pid) == start
 
-    def stop(self, pid, start, grace=10):
-        """End the session's whole process group: TERM, then KILL whatever is left after `grace` seconds."""
+    @staticmethod
+    def marked(token, proc=pathlib.Path("/proc")):
+        """Processes whose environment carries the session's AFS_SESSION_TOKEN, other than this one: what a session
+        started, including those in a process group or session of their own (DR-04: Copilot's shell tool starts
+        each command in a new session, so `afs-run ... sleep 480` outlived the stop). Only a session's own
+        processes inherit the token, so nothing else on the machine matches."""
+        needle = f"AFS_SESSION_TOKEN={token}".encode()
+        found = []
+        for entry in proc.iterdir() if token and proc.is_dir() else []:
+            if not entry.name.isdigit() or int(entry.name) == os.getpid():
+                continue
+            try:
+                if needle in (entry / "environ").read_bytes().split(b"\0"):
+                    found.append(int(entry.name))
+            except OSError:
+                continue
+        return found
+
+    def sweep(self, token, grace=5):
+        """TERM, then KILL, every process still carrying the session's token."""
+        pids = self.marked(token)
+        if not pids:
+            return []
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline and self.marked(token):
+            time.sleep(0.2)
+        left = self.marked(token)
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        return pids
+
+    def stop(self, pid, start, grace=10, token=None):
+        """End the session's whole process group: TERM, then KILL whatever is left after `grace` seconds. Then
+        whatever escaped the group but carries the session's token."""
         if not pid or not self.alive(pid, start):
+            self.sweep(token)
             return
         try:
             os.killpg(pid, signal.SIGTERM)
@@ -428,6 +470,7 @@ class Procs:
         except (ProcessLookupError, PermissionError):
             pass
         self.alive(pid, start)
+        self.sweep(token)
 
 
 class Records:
@@ -539,7 +582,8 @@ def run_session(record_path):
         env = session_env(os.environ, setup["env"], setup["path"])
         # what the session's own checks compare against (ADR-0096): afs-preflight, afs-gates, the finish check
         env.update({k: v for k, v in (("AFS_BASE_REF", f"origin/{rec['base']}" if rec.get("base") else ""),
-                                      ("AFS_TICKET", rec.get("ticket") or ""), ("AFS_ROLE", rec.get("role") or ""))
+                                      ("AFS_TICKET", rec.get("ticket") or ""), ("AFS_ROLE", rec.get("role") or ""),
+                                      ("AFS_SESSION_TOKEN", rec.get("session_token") or ""))
                     if v})
         r = subprocess.run(rec["command"], cwd=ws, env=env)
     finally:
@@ -713,6 +757,48 @@ def push_cost_records(ws):
     return f"pushed {', '.join(COSTS_BRANCH + s for s in pushed)}" if pushed else "no session record to push"
 
 
+def copilot_session_log(workspace, since, home=None):
+    """The events.jsonl of the Copilot session that ran in `workspace`: the newest under ~/.copilot/session-state
+    changed since the session launched whose log names the clone."""
+    home = pathlib.Path(home or os.environ.get("COPILOT_HOME") or os.path.expanduser("~/.copilot"))
+    ws = str(pathlib.Path(workspace).resolve())
+    best = None
+    for log in (home / "session-state").glob("*/events.jsonl"):
+        try:
+            mtime = log.stat().st_mtime
+            if since and mtime < since:
+                continue
+            with open(log, encoding="utf-8", errors="replace") as fh:
+                head = fh.read(200_000)
+        except OSError:
+            continue
+        if ws in head and (best is None or mtime > best[0]):
+            best = (mtime, log)
+    return best[1] if best else None
+
+
+def record_stopped_session(rec):
+    """A session the worker stopped (time limit, abort, cancel) never reaches Copilot's sessionEnd, so its cost
+    hook never runs and Copilot prints no summary (DR-04: a time-limit handoff left no record). Run the clone's
+    cost hook on the session's own event log instead, then push the record to afs/costs/<session> (ADR-0097)."""
+    ws = rec.get("workspace")
+    hook = pathlib.Path(ws or "") / ".migration/harness/tools/afs-cost-hook"
+    if not ws or not hook.is_file():
+        return None
+    since = None
+    if rec.get("launched_at"):
+        since = dt.datetime.fromisoformat(rec["launched_at"]).timestamp() - 60
+    log = copilot_session_log(ws, since)
+    if not log:
+        return "no Copilot session log found for the stopped session; its cost is unknown"
+    payload = json.dumps({"sessionId": log.parent.name, "transcriptPath": str(log)})
+    r = subprocess.run([sys.executable, str(hook), "--event", "stopped", "--grace", "0"], cwd=ws, input=payload,
+                       capture_output=True, text=True, env={**os.environ, "AFS_COST_GRACE": "0"})
+    if r.returncode:
+        return f"couldn't record the stopped session's cost: {(r.stderr or r.stdout).strip()[:300]}"
+    return f"recorded the stopped session {log.parent.name}; {push_cost_records(ws)}"
+
+
 def session_pulls(pulls, launched_at):
     """The PRs this session opened on its branch: those created since it launched. A rerun of a ticket reuses the
     branch name, and an earlier session's closed PR on it isn't this session's. A record from before launched_at
@@ -863,6 +949,14 @@ class Worker:
         return final, problems
 
     # -- reconcile one session
+    def stop_session(self, rec):
+        """Stop a running session: its process group, then whatever escaped it (its token), then record what it
+        cost from Copilot's own event log, since a stopped session never reaches its sessionEnd hook (DR-04)."""
+        self.procs.stop(rec.get("pid"), rec.get("start"), token=rec.get("session_token"))
+        note = record_stopped_session(rec)
+        if note:
+            self.log(f"{rec['repo']}#{rec['number']}: {note}")
+
     def reconcile(self, rec):
         repo, number = rec["repo"], rec["number"]
         issue = self.t.issue(repo, number)
@@ -871,14 +965,14 @@ class Worker:
         if issue.get("state") != "open" or LOCAL not in labels:
             # desired: no session. Closing the issue or removing afs:worker:local cancels it.
             if running:
-                self.procs.stop(rec.get("pid"), rec.get("start"))
+                self.stop_session(rec)
             self.release(repo, number, rec["lease"])
             self.records.drop(rec)
             self.log(f"{repo}#{number}: cancelled (issue closed or {LOCAL} removed); session stopped")
             return "cancelled"
         if rec["lease"] not in labels:
             if running:
-                self.procs.stop(rec.get("pid"), rec.get("start"))
+                self.stop_session(rec)
             return self.deliver(rec, "stopped", ["the worker's lease label was removed; the session was stopped"])[0]
         if not running:
             started = read_json(pathlib.Path(rec["logs"]) / "started.json") if rec.get("logs") else None
@@ -889,7 +983,7 @@ class Worker:
                 return self.launch(rec)
         if self.procs.alive(rec["pid"], rec["start"]):
             if rec.get("deadline") and self.clock() >= dt.datetime.fromisoformat(rec["deadline"]):
-                self.procs.stop(rec["pid"], rec["start"])
+                self.stop_session(rec)
                 return self.deliver(rec, "timeout",
                                     [f"the session exceeded session_minutes ({self.cfg['session_minutes']}); "
                                      "it was stopped"])[0]
@@ -979,6 +1073,7 @@ class Worker:
             if not lease:
                 continue
             rec = {"repo": repo, "number": issue["number"], "ticket": ticket, "role": role,
+                   "session_token": uuid.uuid4().hex,
                    "base": base or self.t.default_branch(repo), "branch": f"local/{ticket}", "lease": lease,
                    "body": issue.get("body") or "", "phase": "claimed"}
             self.records.save(rec)
@@ -1033,7 +1128,7 @@ class Worker:
                 if not rec:
                     continue
                 if rec.get("phase") == "running":
-                    self.procs.stop(rec.get("pid"), rec.get("start"))
+                    self.stop_session(rec)
                 self.release(rec["repo"], rec["number"], rec["lease"], HANDOFF, ["stopped by the operator"])
                 self.records.drop(rec)
                 stopped.append(rec)
