@@ -67,6 +67,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/rtk" --version
 
+      # ADR-0095: Python 3.12 for afs-session-setup's graphify step (the Graphify lock's wheels are for 3.12; the
+      # runner has no uv). Set up before the job's Python, which takes PATH after it; python3.12 stays on PATH.
+      - uses: actions/setup-python@v5
+        with: {{ python-version: "3.12" }}
       - uses: actions/setup-python@v5
         with: {{ python-version: "{python_version}" }}
 
