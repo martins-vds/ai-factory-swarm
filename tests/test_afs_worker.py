@@ -234,6 +234,18 @@ class ControllerTest(unittest.TestCase):
         self.assertIn("--agent=afs-migrator", rec["command"])
         self.assertEqual((rec["phase"], rec["branch"], rec["base"]), ("running", "local/HM-07", "main"))
 
+    def test_the_sandbox_setting_decides_copilots_sandbox_and_how_services_are_reached(self):
+        self.w.tick()
+        self.assertIn("--sandbox", self.rec()["command"])
+        self.assertEqual(self.rec()["reach"], "sockets", "Copilot's sandbox: socket files (ADR-0087)")
+        self.t.add_issue(8)
+        w = self.new_worker(sandbox="distro")
+        w.tick()
+        rec = w.records.get("o/r", 8)
+        self.assertNotIn("--sandbox", rec["command"], "the dedicated distribution is the boundary (ADR-0088)")
+        self.assertIn("--allow-all-tools", rec["command"])
+        self.assertEqual(rec["reach"], "ports")
+
     def test_a_session_that_pushes_and_opens_its_pr_is_delivered_and_forgotten(self):
         self.w.tick()
         self.push_and_open()
@@ -579,6 +591,33 @@ class RealProcessTest(unittest.TestCase):
         p.wait(timeout=20)
         self.assertEqual([c.split()[0] for c in (self.tmp / "setup-calls.txt").read_text().splitlines()],
                          ["all", "down"])
+
+    def test_distro_mode_refuses_a_distro_that_reaches_windows(self):
+        proc = self.tmp / "proc"
+        (proc / "sys/fs/binfmt_misc").mkdir(parents=True)
+        (proc / "version").write_text("Linux version 6.6.87.2-microsoft-standard-WSL2")
+        (proc / "mounts").write_text("C:\\ /mnt/c 9p rw,relatime 0 0\nnone /usr/lib/wsl/drivers 9p ro 0 0\n")
+        (proc / "sys/fs/binfmt_misc/WSLInterop").write_text("enabled\ninterpreter /init\n")
+        problems = aw.distro_problems(proc)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("/mnt/c", problems[0])
+        self.assertIn("interop", problems[1])
+        (proc / "mounts").write_text("none /usr/lib/wsl/drivers 9p ro 0 0\n")
+        (proc / "sys/fs/binfmt_misc/WSLInterop").write_text("disabled\n")
+        self.assertEqual(aw.distro_problems(proc), [], "locked down: a boundary")
+        (proc / "version").write_text("Linux version 6.8.0-generic")
+        (proc / "mounts").write_text("C:\\ /mnt/c 9p rw 0 0\n")
+        self.assertEqual(aw.distro_problems(proc), [], "not WSL: a dedicated machine, nothing more to check")
+
+    def test_distro_mode_runs_copilot_without_its_sandbox_and_reaches_services_by_port(self):
+        tool = self.tmp / "ws" / aw.SETUP_TOOL
+        tool.parent.mkdir(parents=True)
+        tool.write_text("")
+        (self.tmp / "logs").mkdir()
+        setup = aw.session_setup(self.tmp / "ws", self.tmp / "logs", "ports")
+        self.assertEqual(setup["command"][setup["command"].index("--reach") + 1], "ports")
+        self.assertNotIn("--reach", aw.session_setup(self.tmp / "ws", self.tmp / "logs")["command"],
+                         "older target harness copies don't know --reach")
 
     def test_session_env_applies_exports_and_puts_the_newest_path_entry_first(self):
         env, path = self.tmp / "e", self.tmp / "p"

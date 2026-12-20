@@ -18,7 +18,8 @@ Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
   max_parallel: 3                 # capped by each target profile's concurrency.max_parallel_workers
   lease_minutes: 30
   session_minutes: 120             # or unlimited
-  sandbox: copilot                # copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)
+  sandbox: copilot                # copilot (Copilot CLI's local sandbox) | distro (a WSL distribution kept for
+                                  # the worker, ADR-0088: Copilot runs without --sandbox) | sbx (Docker Sandboxes)
   agent_command: [copilot, --sandbox, "--agent={agent}", --allow-all-tools, --no-ask-user, "--log-dir={log_dir}",
                   -p, "{prompt}"]
 
@@ -250,6 +251,31 @@ def auth_problems(run=subprocess.run, env=None, which=shutil.which):
     return problems
 
 
+def distro_problems(proc=pathlib.Path("/proc")):
+    """sandbox: distro runs agents unsandboxed in a WSL distribution kept for the worker (ADR-0088). It is a
+    boundary only if the agent can't reach Windows: no Windows drives mounted, no Windows programs runnable."""
+    problems = []
+    version = proc / "version"
+    wsl = version.exists() and "microsoft" in version.read_text(errors="replace").lower()
+    if not wsl:
+        return problems                  # a dedicated Linux machine or VM: nothing here can tell more
+    mounts = proc / "mounts"
+    drives = []
+    if mounts.exists():
+        for line in mounts.read_text(errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) > 2 and parts[2] in ("drvfs", "9p") and parts[1].startswith("/mnt/"):
+                drives.append(parts[1])
+    if drives:
+        problems.append(f"sandbox: distro, but Windows drives are mounted ({', '.join(sorted(drives))}): set "
+                        "[automount] enabled=false in /etc/wsl.conf, then `wsl --terminate <distro>`")
+    interop = proc / "sys/fs/binfmt_misc/WSLInterop"
+    if interop.exists() and interop.read_text(errors="replace").startswith("enabled"):
+        problems.append("sandbox: distro, but Windows interop is on (agents could start Windows programs): set "
+                        "[interop] enabled=false in /etc/wsl.conf, then `wsl --terminate <distro>`")
+    return problems
+
+
 def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None, auth=None):
     """Problems that stop this machine from claiming work. A machine that can't sandbox never claims."""
     problems = []
@@ -277,8 +303,10 @@ def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None, auth
     elif cfg["sandbox"] == "sbx":
         if not which("sbx"):
             problems.append("sandbox: sbx needs the Docker Sandboxes CLI (sbx) on the PATH")
+    elif cfg["sandbox"] == "distro":
+        problems += distro_problems()
     else:
-        problems.append(f"unknown sandbox {cfg['sandbox']!r}: use copilot or sbx")
+        problems.append(f"unknown sandbox {cfg['sandbox']!r}: use copilot, distro or sbx")
     agent = (cfg.get("agent_command") or [None])[0]
     if not agent or not which(agent):
         problems.append(f"agent CLI {agent!r} isn't on the PATH")
@@ -448,7 +476,7 @@ def run_session(record_path):
     problem = agent_problem(ws, rec.get("role"))
     if problem:
         return result(problem)
-    setup = session_setup(ws, logs)
+    setup = session_setup(ws, logs, rec.get("reach", "sockets"))
     if setup is None:
         return result(f"the target has no {SETUP_TOOL}, which prepares a local session (ADR-0085); re-pin its "
                       "harness")
@@ -471,7 +499,7 @@ def run_session(record_path):
 SETUP_TOOL = ".migration/harness/tools/afs-session-setup"
 
 
-def session_setup(ws, logs):
+def session_setup(ws, logs, reach="sockets"):
     """The commands that prepare the clone like a cloud session (ADR-0085): pinned source, RTK and a uv venv under
     the clone's .afs-local/, and the test services as the session's own compose project. None when the target's
     harness predates the script."""
@@ -484,6 +512,8 @@ def session_setup(ws, logs):
         f.write_text("", encoding="utf-8")
     name = re.sub(r"[^a-z0-9-]", "-", logs.name.lower())
     common = ["--root", str(ws), "--home", str(ws / ".afs-local"), "--isolate", name]
+    if reach != "sockets":      # older target harness copies know only sockets (ADR-0087); pass it only when needed
+        common += ["--reach", reach]
     return {"command": [sys.executable, str(tool), "all", *common, "--env-file", str(env), "--path-file", str(path)],
             "down": [sys.executable, str(tool), "down", *common], "env": env, "path": path}
 
@@ -680,6 +710,10 @@ class Worker:
                    .replace("{prompt}", prompt) for part in self.cfg["agent_command"]]
         if self.cfg["sandbox"] == "sbx":
             command = ["sbx", "run", "--workspace", str(ws), "--"] + command
+        elif self.cfg["sandbox"] == "distro":
+            # ADR-0088: the dedicated distribution is the boundary, as a runner machine is for the cloud agent
+            command = [c for c in command if c != "--sandbox"]
+        rec.update(reach="ports" if self.cfg["sandbox"] == "distro" else "sockets")
         rec.update(workspace=str(ws), logs=str(logs), command=command, clone=self.t.clone_command(rec["repo"], ws),
                    deadline=(d.isoformat() if (d := deadline_for(self.cfg, self.clock())) else None))
         self.records.save(rec)                            # write-ahead: what is about to run
@@ -839,8 +873,9 @@ def _targets(value):
 
 def _sandbox(text):
     v = str(text).strip()
-    if v not in ("copilot", "sbx"):
-        raise ValueError("copilot (Copilot CLI's local sandbox) or sbx (Docker Sandboxes)")
+    if v not in ("copilot", "distro", "sbx"):
+        raise ValueError("copilot (Copilot CLI's local sandbox), distro (a WSL distribution kept for the worker, "
+                         "ADR-0088) or sbx (Docker Sandboxes)")
     return v
 
 
@@ -881,7 +916,8 @@ SETTINGS = [
     ("lease_minutes", "Lease minutes", _int(6), "a claim lapses this long after its last renewal"),
     ("session_minutes", "Session time limit (minutes, or unlimited)", _session_minutes,
      "a longer session is stopped and handed off; unlimited: it runs until it ends"),
-    ("sandbox", "Sandbox (copilot or sbx)", _sandbox, "copilot (Copilot CLI's local sandbox) | sbx (Docker Sandboxes)"),
+    ("sandbox", "Sandbox (copilot, distro or sbx)", _sandbox,
+     "copilot (Copilot CLI's local sandbox) | distro (a WSL distribution kept for the worker) | sbx (Docker Sandboxes)"),
 ]
 
 

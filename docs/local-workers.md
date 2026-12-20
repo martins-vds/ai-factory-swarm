@@ -43,10 +43,49 @@ sudo apt install -y openjdk-17-jdk maven
 
 Each session prepares its own clone with `afs-session-setup`, as a cloud session does (ADR-0085): the pinned
 source read-only in `.source`, RTK and a uv venv with the pinned Python under the clone's `.afs-local/`, and the
-test services as the session's own compose project. The only thing kept in your home folder is Playwright's browser
-cache (`~/.cache/ms-playwright`), shared by sessions.
+test services as the session's own compose project.
 
-### Copilot's sandbox settings (once, interactively)
+### A dedicated distribution (`sandbox: distro`, recommended on WSL, ADR-0088)
+
+Copilot CLI's sandbox on Linux hides the home folder, blocks every TCP port on the machine and ends background
+processes, so most of a session's tools need workarounds there. A WSL distribution kept only for the worker is
+the simpler boundary, the way a runner machine is for the cloud agent.
+
+1. In Windows PowerShell: `wsl --install -d Ubuntu-24.04 --name afs`, and create its user when asked.
+2. In the new distribution, write `/etc/wsl.conf` (e.g. `sudo nano /etc/wsl.conf`) with your user name:
+
+   ```ini
+   [boot]
+   systemd=true
+
+   [automount]
+   enabled=false
+   mountFsTab=false
+
+   [interop]
+   enabled=false
+   appendWindowsPath=false
+
+   [user]
+   default=<your user name>
+   ```
+3. In PowerShell: `wsl --terminate afs`, then open the distribution again. `/mnt/c` is gone and Windows programs
+   no longer start from it. `afs-worker check` refuses to claim work otherwise.
+4. Install only what the worker needs:
+   - the prerequisites above, with Docker Engine inside the distribution (`docker.io` and
+     `docker-compose-v2`, your user in the `docker` group);
+   - uv, gh and Copilot CLI;
+   - the target's stack, such as a JDK and Maven;
+   - the worker.
+
+   Then sign in: `gh auth login`, `gh auth setup-git`, and `/login` in `copilot`. Nothing else lives there: no
+   SSH keys, other repos or personal files, since agents run with full rights inside it.
+5. `afs-worker configure --sandbox distro`, then `afs-worker check`.
+
+The distribution can't open a Windows browser for sign-ins, since interop is off. `gh auth login` prints a code
+to enter at github.com/login/device in any browser.
+
+### Copilot's sandbox settings (`sandbox: copilot`, once, interactively)
 
 These settings are per user and per machine (the `sandbox` key of `~/.copilot/settings.json`). The worker passes
 `--sandbox` on every session anyway, so a session is sandboxed whatever the saved setting. Start `copilot` and
@@ -124,7 +163,7 @@ its configured value, or takes the default.
 | Seconds between polls | `--interval` | 60 |
 | Lease minutes | `--lease-minutes` | 30 |
 | Session time limit: minutes, or `unlimited` | `--session-minutes` | 120 |
-| Sandbox: `copilot` or `sbx` | `--sandbox` | `copilot` |
+| Sandbox: `copilot`, `distro` or `sbx` | `--sandbox` | `copilot` |
 
 ```bash
 # interactive: asks for each setting
