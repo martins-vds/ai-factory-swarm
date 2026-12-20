@@ -24,7 +24,8 @@
 #   afs-worker stop --session S      stop one session (ticket HM-07, owner/repo#7 or #7) and hand it off;
 #                                    the loop and the other sessions carry on
 #   afs-worker drain                 claim nothing new; the loop exits once its sessions end
-#   afs-worker status | logs         the loop and the sessions it holds; follow its log
+#   afs-worker status                the loop and the sessions it holds
+#   afs-worker logs [SESSION]        follow a session's log (ticket, owner/repo#7 or #7), or the loop's
 #   afs-worker update [VERSION]      download a release (latest by default), verify its checksum, install it
 #   afs-worker version
 #
@@ -160,6 +161,23 @@ cmd_status() {
   return 0
 }
 
+cmd_logs() {
+  # logs SESSION: follow that session's log (a ticket, owner/repo#7 or #7, as stop --session takes);
+  # logs: follow the loop's log, after listing the sessions it holds, since `once` doesn't write the loop log
+  if [[ $# -gt 0 ]]; then
+    local log; log="$(py session-log "$1")" || exit 1
+    echo "following $log" >&2
+    exec tail -n 100 -F "$log"
+  fi
+  local held; held="$(py session-log 2>/dev/null || true)"
+  if [[ -n "$held" ]]; then
+    echo "sessions (follow one with: afs-worker logs <ticket>):" >&2
+    while IFS= read -r line; do echo "  $line"; done <<<"$held" >&2
+  fi
+  touch "$LOGFILE"; echo "following the worker loop's log: $LOGFILE" >&2
+  exec tail -n 100 -f "$LOGFILE"
+}
+
 cmd_update() {
   need gh "Install the GitHub CLI and run: gh auth login"
   local tag tmp was_running=""
@@ -189,9 +207,9 @@ case "${1:-help}" in
   stop) shift; cmd_stop "$@" ;;
   drain) cmd_drain ;;
   status) cmd_status ;;
-  logs) touch "$LOGFILE"; exec tail -n 100 -f "$LOGFILE" ;;
+  logs) shift; cmd_logs "$@" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

@@ -852,6 +852,29 @@ class Worker:
         return stopped
 
 
+def session_log(cfg, which):
+    """The session.log of the session `which` names, as `stop --session` names it: a held session's own log, or
+    for a ticket that's no longer held, its newest session folder under <work_root>/logs."""
+    try:
+        rec = Records(cfg["state_dir"]).find(which)
+        if rec.get("logs"):
+            return str(pathlib.Path(rec["logs"]) / "session.log")
+    except ValueError as held:
+        ticket = str(which).strip()
+        root = pathlib.Path(os.path.expanduser(cfg["work_root"])) / "logs"
+        past = sorted((d for d in root.glob(f"{ticket}-*") if d.is_dir()), key=lambda d: d.name) if root.is_dir() else []
+        if past:
+            return str(past[-1] / "session.log")
+        raise held
+    raise ValueError(f"session {which!r} has no log folder yet")
+
+
+def active_logs(cfg):
+    """One line per held session with its log, for `logs` with no session."""
+    return [f"{r.get('ticket')} ({r['repo']}#{r['number']}): {pathlib.Path(r['logs']) / 'session.log'}"
+            for r in Records(cfg["state_dir"]).all() if r.get("logs")]
+
+
 def load_config(path):
     p = pathlib.Path(os.path.expanduser(path))
     cfg = dict(DEFAULTS)
@@ -1003,7 +1026,8 @@ def configure(path, given, interactive, ask=None, say=None, hostname=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["check", "once", "run", "configure", "status", "drain", "abort", "_session"])
+    ap.add_argument("cmd", choices=["check", "once", "run", "configure", "status", "drain", "abort", "session-log",
+                                    "_session"])
     ap.add_argument("record", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("--config", default="~/.afs-worker/config.yaml")
     opts = ap.add_argument_group("configure", "each setting; a missing one is asked for, or unattended keeps "
@@ -1040,6 +1064,17 @@ def main(argv=None):
         root.mkdir(parents=True, exist_ok=True)
         (root / "draining").touch()
         print("draining: no new claims; the running worker stops once its sessions end")
+        return 0
+    if a.cmd == "session-log":
+        try:
+            if a.record:
+                print(session_log(cfg, a.record))
+            else:
+                for line in active_logs(cfg):
+                    print(line)
+        except ValueError as e:
+            print(f"afs-worker: {e}", file=sys.stderr)
+            return 1
         return 0
     if a.cmd == "abort":
         try:

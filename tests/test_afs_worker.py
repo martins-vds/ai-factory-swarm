@@ -438,6 +438,22 @@ class ControllerTest(unittest.TestCase):
         self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
         self.assertEqual(self.w.records.all(), [])
 
+    def test_logs_finds_a_sessions_log_by_the_names_stop_takes(self):
+        # the operator's request (afs-debug#1): follow an active session's log, not only the loop's
+        self.w.tick()
+        log = str(pathlib.Path(self.rec()["logs"]) / "session.log")
+        for name in ("HM-07", "o/r#7", "#7", "7"):
+            self.assertEqual(aw.session_log(self.w.cfg, name), log)
+        self.assertEqual(aw.active_logs(self.w.cfg), [f"HM-07 (o/r#7): {log}"])
+        self.w.abort("HM-07")
+        older = pathlib.Path(self.w.cfg["work_root"]) / "logs/HM-07-20261201T000000"
+        older.mkdir(parents=True)
+        (older / "session.log").write_text("")
+        self.assertEqual(aw.session_log(self.w.cfg, "HM-07"), log, "a finished ticket: its newest session folder")
+        self.assertEqual(aw.active_logs(self.w.cfg), [])
+        with self.assertRaisesRegex(ValueError, "no session matches 'HM-99'"):
+            aw.session_log(self.w.cfg, "HM-99")
+
     def test_stopping_one_session_hands_it_off_and_leaves_the_others_running(self):
         self.t.add_issue(8, body=BODY.replace("HM-07", "HM-08"))
         self.t.add_issue(9, body=BODY.replace("HM-07", "HM-09"))
