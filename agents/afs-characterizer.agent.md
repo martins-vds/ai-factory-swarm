@@ -65,6 +65,8 @@ evidence), the ledger, the risk map, the read-only source.
      the schema the build will choose, and `check` refuses it, as it refuses files the build will write.
 
 ## Rules
+- **Build or run the legacy app only in a copy** from `python .migration/harness/tools/afs-source-copy
+  <new folder>` (writable, no build outputs; ADR-0090). Never build in `.source` or change its modes.
 - Never modify the source; never commit any of it. Harness code, stand-ins and recorded outputs live in
   the target repo (or the location the profile names).
 - Record every stand-in and workaround in `capabilities.yaml` notes.
