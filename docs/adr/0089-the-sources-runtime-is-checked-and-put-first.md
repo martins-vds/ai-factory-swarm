@@ -25,7 +25,9 @@ catch it.
    - With no such JDK, the step fails and names the package to install.
 
 3. CI's gates job runs the same `runtimes` step, in its own step before `check_runtime`, so the check sees the
-   selected JDK. Found by the first re-pin with this check: the runner's default JDK, 25, failed it.
+   selected JDK. Found by the first re-pin with this check: the runner's default JDK, 25, failed it. The
+   acceptance gates job does the same before its runtime gate (found by LI-ACCEPT2's run), and a test fails
+   any workflow that checks runtimes without selecting them.
 
 ## Consequences
 - Sessions run the legacy app on the JDK the profile declares, and `afs-setup-check` (check 7) fails when they
