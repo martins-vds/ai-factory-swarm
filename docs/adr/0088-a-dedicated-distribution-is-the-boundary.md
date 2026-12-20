@@ -43,7 +43,11 @@ boundary, and inside it the environment is ordinary.
    (`ports: !override ["127.0.0.1::<container port>"]`). It writes that port into the session's environment;
    only variables named like a port are rewritten. Parallel sessions don't clash, and nothing listens beyond
    loopback.
-5. **`sandbox: copilot` stays as it was**, with ADR-0087's sockets. The in-clone Python and cache folders
+5. **`sandbox: none`** runs the same way as `distro` (no `--sandbox`, services by port) without the isolation
+   checks, for a machine where the operator knowingly accepts agents running with their full rights, such as a
+   development distribution. `check` still refuses while Copilot's saved sandbox setting is on, since that
+   would sandbox every session anyway, and it warns on every run that nothing checks what agents can reach.
+6. **`sandbox: copilot` stays as it was**, with ADR-0087's sockets. The in-clone Python and cache folders
    apply only there, behind `--reach sockets`. A venv whose interpreter resolves outside the clone fails setup
    in that mode, before the agent starts.
 

@@ -11,7 +11,7 @@
 #                                    then configure
 #   afs-worker configure [SETTINGS]  write the config: every setting, given, asked for or defaulted
 #     SETTINGS: --worker-id ID --target OWNER/REPO (repeatable) --work-root DIR --max-parallel N --interval SEC
-#               --lease-minutes N --session-minutes N|unlimited --sandbox copilot|distro|sbx, and --unattended | --interactive.
+#               --lease-minutes N --session-minutes N|unlimited --sandbox copilot|distro|none|sbx, and --unattended | --interactive.
 #     A setting not given is asked for when stdin is a terminal (Enter keeps the value in brackets: the
 #     configured one, else the default). Unattended, it keeps the configured value or takes the default.
 #     The default worker id is this machine's hostname, made valid.

@@ -19,7 +19,8 @@ Config (YAML, default ~/.afs-worker/config.yaml; never read from a checkout):
   lease_minutes: 30
   session_minutes: 120             # or unlimited
   sandbox: copilot                # copilot (Copilot CLI's local sandbox) | distro (a WSL distribution kept for
-                                  # the worker, ADR-0088: Copilot runs without --sandbox) | sbx (Docker Sandboxes)
+                                  # the worker, ADR-0088: Copilot runs without --sandbox) | none (unsandboxed and
+                                  # unchecked: agents run with your full rights) | sbx (Docker Sandboxes)
   agent_command: [copilot, --sandbox, "--agent={agent}", --allow-all-tools, --no-ask-user, "--log-dir={log_dir}",
                   -p, "{prompt}"]
 
@@ -251,6 +252,9 @@ def auth_problems(run=subprocess.run, env=None, which=shutil.which):
     return problems
 
 
+UNSANDBOXED = ("distro", "none")      # Copilot runs without --sandbox; services by port (ADR-0088)
+
+
 def copilot_sandbox_saved(settings=None):
     """Copilot CLI's saved setting sandboxes every session, with or without --sandbox: there's no flag to turn it
     off for one run. settings: ~/.copilot/settings.json, or $COPILOT_HOME's."""
@@ -322,8 +326,14 @@ def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None, auth
             problems.append("sandbox: sbx needs the Docker Sandboxes CLI (sbx) on the PATH")
     elif cfg["sandbox"] == "distro":
         problems += distro_problems()
+    elif cfg["sandbox"] == "none":
+        # unsandboxed by the operator's explicit choice: no isolation checks, but a saved Copilot sandbox would
+        # still sandbox every session and break it (ADR-0088)
+        if copilot_sandbox_saved():
+            problems.append("sandbox: none, but Copilot CLI's saved setting still sandboxes every session (sandbox."
+                            "enabled in ~/.copilot/settings.json): run `copilot`, then `/sandbox disable`")
     else:
-        problems.append(f"unknown sandbox {cfg['sandbox']!r}: use copilot, distro or sbx")
+        problems.append(f"unknown sandbox {cfg['sandbox']!r}: use copilot, distro, none or sbx")
     agent = (cfg.get("agent_command") or [None])[0]
     if not agent or not which(agent):
         problems.append(f"agent CLI {agent!r} isn't on the PATH")
@@ -727,10 +737,10 @@ class Worker:
                    .replace("{prompt}", prompt) for part in self.cfg["agent_command"]]
         if self.cfg["sandbox"] == "sbx":
             command = ["sbx", "run", "--workspace", str(ws), "--"] + command
-        elif self.cfg["sandbox"] == "distro":
-            # ADR-0088: the dedicated distribution is the boundary, as a runner machine is for the cloud agent
+        elif self.cfg["sandbox"] in UNSANDBOXED:
+            # ADR-0088: the dedicated distribution is the boundary (distro), or the operator chose none
             command = [c for c in command if c != "--sandbox"]
-        rec.update(reach="ports" if self.cfg["sandbox"] == "distro" else "sockets")
+        rec.update(reach="ports" if self.cfg["sandbox"] in UNSANDBOXED else "sockets")
         rec.update(workspace=str(ws), logs=str(logs), command=command, clone=self.t.clone_command(rec["repo"], ws),
                    deadline=(d.isoformat() if (d := deadline_for(self.cfg, self.clock())) else None))
         self.records.save(rec)                            # write-ahead: what is about to run
@@ -890,9 +900,9 @@ def _targets(value):
 
 def _sandbox(text):
     v = str(text).strip()
-    if v not in ("copilot", "distro", "sbx"):
+    if v not in ("copilot", "distro", "none", "sbx"):
         raise ValueError("copilot (Copilot CLI's local sandbox), distro (a WSL distribution kept for the worker, "
-                         "ADR-0088) or sbx (Docker Sandboxes)")
+                         "ADR-0088), none (unsandboxed, your choice) or sbx (Docker Sandboxes)")
     return v
 
 
@@ -933,8 +943,9 @@ SETTINGS = [
     ("lease_minutes", "Lease minutes", _int(6), "a claim lapses this long after its last renewal"),
     ("session_minutes", "Session time limit (minutes, or unlimited)", _session_minutes,
      "a longer session is stopped and handed off; unlimited: it runs until it ends"),
-    ("sandbox", "Sandbox (copilot, distro or sbx)", _sandbox,
-     "copilot (Copilot CLI's local sandbox) | distro (a WSL distribution kept for the worker) | sbx (Docker Sandboxes)"),
+    ("sandbox", "Sandbox (copilot, distro, none or sbx)", _sandbox,
+     "copilot (Copilot CLI's local sandbox) | distro (a WSL distribution kept for the worker) | none (unsandboxed) | "
+     "sbx (Docker Sandboxes)"),
 ]
 
 
@@ -1042,6 +1053,9 @@ def main(argv=None):
     problems = preflight(cfg)
     for p in problems:
         print(f"afs-worker: {p}", file=sys.stderr)
+    if cfg.get("sandbox") == "none":
+        print("afs-worker: warning: sandbox: none: agents run unsandboxed with this user's full rights, and nothing "
+              "checks what they can reach (ADR-0088)", file=sys.stderr)
     print(f"AFS-RESULT gate=worker-preflight worker={cfg.get('worker_id')} problems={len(problems)}")
     if problems or a.cmd == "check":
         return 1 if problems else 0
