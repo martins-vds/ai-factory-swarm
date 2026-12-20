@@ -1418,25 +1418,71 @@ class StackedCharacterizerTest(unittest.TestCase):
         no_spec = dict(self.LI02, spec={"cases": 0})
         self.assertIsNotNone(ticket_guard._role_outcome_problem(no_spec))
 
-    def evidence(self, returns, commits):
-        docs = {".migration/returns/LI-01.afs-characterizer.yaml": self.LI01, ".migration/returns/LI-03.afs-migrator.yaml": self.LI03}
-        with mock.patch.object(ticket_guard, "_landed_pull", side_effect=lambda repo, n: f"c{n}"), \
-                mock.patch.object(ticket_guard, "_return_at_head", side_effect=lambda p, *a: (docs[p], [])), \
-                mock.patch.object(ticket_guard, "_return_pr_number",
-                                  side_effect=lambda d, repo, return_path=None: int(d["pr"][1:])), \
-                mock.patch.object(ticket_guard, "_return_in_commit",
-                                  side_effect=lambda p, d, c: c in commits.get(d["ticket"], ())):
-            return ticket_guard.completed_evidence_problems("o/r", 219, {"pull_requests": [227],
-                                                                         "returns": returns}, notice=lambda m: None)
+    def evidence(self, returns, li03_landed=True, li03_issue_state=("closed", "completed")):
+        """Real attribution: a git repo whose HEAD holds both returns (LI-01 for #219, LI-03 for #230); GitHub
+        and PR landing are faked. Synthetic LI-ACCEPT2's second run: the first fix mocked _return_at_head and so
+        missed that LI-03's return never attributes to #219."""
+        import os as _os
+        import subprocess as _sp
+        import tempfile as _tf
+        import yaml as _yaml
+        d = pathlib.Path(_tf.mkdtemp())
+        g = lambda *a: _sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True,
+                               capture_output=True, text=True).stdout.strip()
+        g("init", "-q")
+        (d / ".migration/returns").mkdir(parents=True)
+        fixtures = ROOT / "tests/fixtures/returns"            # the real synthetic returns, repo renamed o/r
+        text = lambda n: (fixtures / n).read_text().replace("martins-vds/ai-factory-synthetic-target", "o/r")
+        (d / ".migration/returns/LI-01.afs-characterizer.yaml").write_text(text("LI-01.afs-characterizer.yaml"))
+        li03 = text("LI-03.afs-migrator.yaml")
+        if li03_landed:
+            (d / ".migration/returns/LI-03.afs-migrator.yaml").write_text(li03)
+        g("add", "-A")
+        g("commit", "-qm", "LI-01 with LI-03 stacked (#227)")
+        landing = g("rev-parse", "HEAD")
+        if not li03_landed:
+            (d / ".migration/returns/LI-03.afs-migrator.yaml").write_text(li03)
+            g("add", "-A")
+            g("commit", "-qm", "LI-03 elsewhere")
+        state, reason = li03_issue_state
+
+        def gh(path, *a, **k):
+            n = int(path.rsplit("/", 1)[1]) if path.rsplit("/", 1)[1].isdigit() else None
+            if "/issues/" in path and n:
+                return {"number": n, "state": state if n == 230 else "closed",
+                        "state_reason": reason if n == 230 else "completed"}
+            return []
+        cwd = _os.getcwd()
+        _os.chdir(d)
+        try:
+            with mock.patch.object(ticket_guard, "gh", side_effect=gh), \
+                    mock.patch.object(ticket_guard, "_landed_pull", side_effect=lambda repo, n: landing), \
+                    mock.patch.object(ticket_guard, "_pull_closes_issue", return_value=True):
+                return ticket_guard.completed_evidence_problems("o/r", 219, {"pull_requests": [227, 232],
+                                                                             "returns": returns}, notice=lambda m: None)
+        finally:
+            _os.chdir(cwd)
 
     def test_a_stacked_spec_counts_with_the_migrator_return_that_landed_with_it(self):
-        self.assertEqual(self.evidence([".migration/returns/LI-01.afs-characterizer.yaml", ".migration/returns/LI-03.afs-migrator.yaml"], {"LI-01": {"c227"}, "LI-03": {"c227"}}), [])
+        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml",
+                                  ".migration/returns/LI-03.afs-migrator.yaml"])
+        self.assertEqual(problems, [])
 
     def test_a_stacked_spec_alone_is_not_proof(self):
-        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml"], {"LI-01": {"c227"}})
+        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml"])
         self.assertEqual(len(problems), 1)
         self.assertIn("a stacked spec counts only with a passing Migrator return", problems[0])
 
     def test_the_migrator_return_must_land_in_the_same_commit(self):
-        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml", ".migration/returns/LI-03.afs-migrator.yaml"], {"LI-01": {"c227"}, "LI-03": set()})
+        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml",
+                                  ".migration/returns/LI-03.afs-migrator.yaml"], li03_landed=False)
         self.assertTrue(problems)
+
+    def test_the_partners_own_ticket_must_be_completed(self):
+        problems = self.evidence([".migration/returns/LI-01.afs-characterizer.yaml",
+                                  ".migration/returns/LI-03.afs-migrator.yaml"], li03_issue_state=("open", None))
+        self.assertTrue(any("does not attribute" in p or "stacked spec" in p for p in problems), problems)
+
+    def test_a_partner_no_stacked_spec_uses_is_still_refused(self):
+        problems = self.evidence([".migration/returns/LI-03.afs-migrator.yaml"])
+        self.assertTrue(problems, "another ticket's return alone doesn't prove #219")

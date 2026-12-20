@@ -690,10 +690,20 @@ def completed_evidence_problems(repo, number, item, notice=print):
             landed[pr_number] = _landed_pull(repo, pr_number)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             problems.append(str(exc))
-    checked, stacked = [], []           # (path, doc, commits it landed in), passing; and stacked specs waiting
+    checked, stacked, partners = [], [], []   # passing returns; stacked specs waiting; partner candidates
     for return_path in returns:
         try:
-            doc, diagnostics = _return_at_head(return_path, repo, number, set(landed))
+            try:
+                doc, diagnostics = _return_at_head(return_path, repo, number, set(landed))
+            except ValueError as exc:
+                # A stacked spec's partner is another ticket's Migrator return, so it never attributes to this
+                # issue (synthetic LI-ACCEPT2: LI-03's return for #230, cited for LI-01's #219). Hold it as a
+                # partner candidate; it counts only if a stacked spec below uses it.
+                partner = _stacked_partner(return_path, repo, landed)
+                if partner is None:
+                    raise
+                partners.append((exc, partner))
+                continue
             for diagnostic in diagnostics:
                 notice(f"::notice::{diagnostic}")
             owner_pr = _return_pr_number(doc, repo, return_path=return_path)
@@ -714,11 +724,45 @@ def completed_evidence_problems(repo, number, item, notice=print):
             problems.append(str(exc))
     # Stacked spec (synthetic LI-01 and LI-03): the characterizer's spec landed in the same commit as a passing
     # Migrator return that made the target pass it. Cite both returns; together they prove the ticket complete.
+    used = set()
     for return_path, outcome_problem, commits in stacked:
-        if not any(d.get("role") in {"afs-migrator", "afs-specialist-migrator"} and c & commits for d, c in checked):
+        mine = [d for d, c in checked if d.get("role") in MIGRATOR_ROLES and c & commits]
+        theirs = [i for i, (_, (_, c)) in enumerate(partners) if c & commits]
+        used.update(theirs)
+        if not mine and not theirs:
             problems.append(f"{outcome_problem}; a stacked spec counts only with a passing Migrator return, cited "
                             "here, that landed in the same commit")
+    problems += [str(exc) for i, (exc, _) in enumerate(partners) if i not in used]
     return problems
+
+
+MIGRATOR_ROLES = {"afs-migrator", "afs-specialist-migrator"}
+
+
+def _stacked_partner(return_path, repo, landed):
+    """(doc, commits) for a Migrator return cited as a stacked spec's partner, or None. It must be a valid return
+    at HEAD whose outcome passes, whose own issue is closed as completed, and which one of this disposition's
+    landed PRs contains. Its attribution is to its own ticket; that is the point."""
+    try:
+        path = _return_path(return_path)
+        doc = _valid_return(git("show", f"HEAD:{path}"), path)
+    except ValueError:
+        return None
+    if not doc or doc.get("role") not in MIGRATOR_ROLES or _role_outcome_problem(doc):
+        return None
+    match = re.fullmatch(rf"{re.escape(repo)}#([1-9][0-9]*)", doc.get("issue", ""), re.IGNORECASE)
+    if not match:
+        return None
+    issue = gh(f"repos/{repo}/issues/{match[1]}")
+    if not isinstance(issue, dict) or issue.get("state") != "closed" or issue.get("state_reason") != "completed":
+        return None
+    try:
+        owner = _return_pr_number(doc, repo, return_path=path)
+    except ValueError:
+        return None
+    candidates = [landed[owner]] if owner in landed else []
+    commits = {c for c in candidates if _return_in_commit(path, doc, c)}
+    return (doc, commits) if commits else None
 
 
 def reconciliation_problems(repo, epic_number, epic, report_path=None):

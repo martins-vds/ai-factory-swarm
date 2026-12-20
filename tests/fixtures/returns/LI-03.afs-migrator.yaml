@@ -1,0 +1,22 @@
+role: afs-migrator
+ticket: LI-03
+issue: martins-vds/ai-factory-synthetic-target#230
+pr: martins-vds/ai-factory-synthetic-target#232
+gates:
+  build: 0
+  behavior: 0
+  spec: 0
+  idiom: 0
+  crap: 0
+  mutation_changed: 0.962
+  regression: 0
+evidence_logs:
+  - .migration/evidence/runs/LI-03.md
+ledger_updated:
+  - about.page
+quirk_tickets: []
+new_tickets: []
+rules: []
+no_rules:
+  about.page: All capability rules describe the static HTTP interface; no use case enforces a business rule.
+handoff: none
