@@ -239,6 +239,48 @@ def report(a):
     return 0
 
 
+COSTS_BRANCHES = "afs/costs/"
+
+
+def _git(*args, check=False):
+    import subprocess
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=check)
+
+
+def collect(a):
+    """Bring in session records pushed to `afs/costs/<session>` branches (the local worker pushes every session's
+    there, so a handed-off session whose PR is closed still counts). A record already here is left alone. With
+    --delete-landed, a branch whose records are all on HEAD is deleted: its job is done."""
+    fetched = _git("fetch", "-q", "origin", f"+refs/heads/{COSTS_BRANCHES}*:refs/remotes/origin/{COSTS_BRANCHES}*")
+    if fetched.returncode:
+        print(f"collect: couldn't fetch {COSTS_BRANCHES}*: {fetched.stderr.strip()}", file=sys.stderr)
+        return 1
+    refs = _git("for-each-ref", "--format=%(refname:short)", f"refs/remotes/origin/{COSTS_BRANCHES}").stdout.split()
+    added, landed = [], []
+    for ref in refs:
+        files = [f for f in _git("diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-filter=A", f"{ref}^", ref,
+                                 "--", ".migration/costs/").stdout.split()
+                 if re.fullmatch(r"\.migration/costs/[A-Za-z0-9._-]+\.json", f)]
+        if files and all(_git("cat-file", "-e", f"HEAD:{f}").returncode == 0 for f in files):
+            landed.append(ref.removeprefix("origin/"))
+            continue
+        for f in files:
+            path = pathlib.Path(f)
+            if path.exists():
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(_git("show", f"{ref}:{f}", check=True).stdout, encoding="utf-8")
+            added.append(f)
+    for f in added:
+        print(f"collected {f}")
+    if a.delete_landed:
+        for b in landed:
+            r = _git("push", "-q", "origin", "--delete", b)
+            print(f"deleted {b}" if r.returncode == 0 else f"couldn't delete {b}: {r.stderr.strip()}")
+    print(f"AFS-RESULT gate=costs-collect branches={len(refs)} collected={len(added)} landed={len(landed)}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -251,8 +293,10 @@ def main(argv=None):
     v = sub.add_parser("verify")
     v.add_argument("--tolerance", type=float, default=0.1)
     v.add_argument("--out", default=str(COSTS / "billing" / "verdicts.json"))
+    c = sub.add_parser("collect", help="bring in session records from afs/costs/<session> branches")
+    c.add_argument("--delete-landed", action="store_true", help="delete branches whose records are all on HEAD")
     a = ap.parse_args(argv)
-    return {"fetch": fetch, "report": report, "verify": verify}[a.cmd](a)
+    return {"fetch": fetch, "report": report, "verify": verify, "collect": collect}[a.cmd](a)
 
 
 if __name__ == "__main__":

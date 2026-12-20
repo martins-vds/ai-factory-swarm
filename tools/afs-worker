@@ -43,6 +43,7 @@ import fcntl
 import datetime as dt
 import json
 import os
+import tempfile
 import pathlib
 import re
 import shutil
@@ -546,6 +547,7 @@ def run_session(record_path):
     add_copilot_summary(ws, logs / "session.log")
     finish = commit_session_records(ws, rec["branch"], rec["ticket"])
     print(f"afs-worker session: {finish}", flush=True)
+    print(f"afs-worker session: {push_cost_records(ws)}", flush=True)
     write_json(logs / "result.json", {"outcome": "ok" if r.returncode == 0 else f"exit {r.returncode}",
                                       "finish": finish})
     return 0
@@ -669,6 +671,46 @@ def commit_session_records(ws, branch, ticket):
     except subprocess.CalledProcessError as e:
         return f"couldn't commit the session record: {(e.stderr or e.stdout or str(e)).strip()}"
     return f"committed {', '.join(files)} to {branch}"
+
+
+COSTS_BRANCH = "afs/costs/"
+
+
+def push_cost_records(ws):
+    """Every session's cost record also goes to its own branch `afs/costs/<session>`, one commit on the default
+    branch that adds only that record, whatever happens to the session's PR. The AFS costs workflow collects them
+    (`afs-costs collect`), so a handed-off session whose PR is closed, or one that pushed nothing, still counts
+    (synthetic LI-AUDIT2 and LI-ACCEPT2: 29.18 credits never reached main). Built with plumbing, so the clone's
+    checkout and index are untouched."""
+    def git(*args, env=None, check=True):
+        return subprocess.run(["git", "-C", str(ws), *args], capture_output=True, text=True, check=check,
+                              env={**os.environ, **(env or {})})
+    files = sorted(str(p.relative_to(ws)) for p in (pathlib.Path(ws) / ".migration/costs").glob("*.json")
+                   if COST_RECORD.fullmatch(str(p.relative_to(ws))))
+    head = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", check=False).stdout.strip() \
+        or "origin/main"
+    pushed = []
+    try:
+        git("fetch", "-q", "origin", head.removeprefix("origin/"))
+        base = git("rev-parse", "FETCH_HEAD").stdout.strip()
+        for f in files:
+            if git("cat-file", "-e", f"{base}:{f}", check=False).returncode == 0:
+                continue                                   # already on the default branch
+            stem = pathlib.Path(f).stem
+            with tempfile.TemporaryDirectory() as d:
+                idx = {"GIT_INDEX_FILE": str(pathlib.Path(d) / "index")}
+                git("read-tree", base, env=idx)
+                blob = git("hash-object", "-w", f).stdout.strip()
+                git("update-index", "--add", "--cacheinfo", f"100644,{blob},{f}", env=idx)
+                tree = git("write-tree", env=idx).stdout.strip()
+            who = {"GIT_AUTHOR_NAME": "afs-worker", "GIT_AUTHOR_EMAIL": "afs-worker@users.noreply.github.com",
+                   "GIT_COMMITTER_NAME": "afs-worker", "GIT_COMMITTER_EMAIL": "afs-worker@users.noreply.github.com"}
+            commit = git("commit-tree", tree, "-p", base, "-m", f"Session record {stem} (ADR-0021)", env=who).stdout.strip()
+            git("push", "-q", "-f", "origin", f"{commit}:refs/heads/{COSTS_BRANCH}{stem}")
+            pushed.append(stem)
+    except subprocess.CalledProcessError as e:
+        return f"couldn't push the session record to {COSTS_BRANCH}: {(e.stderr or e.stdout or str(e)).strip()}"
+    return f"pushed {', '.join(COSTS_BRANCH + s for s in pushed)}" if pushed else "no session record to push"
 
 
 def session_pulls(pulls, launched_at):
