@@ -1,0 +1,19 @@
+role: afs-characterizer
+ticket: LI-01
+issue: martins-vds/ai-factory-synthetic-target#219
+pr: https://github.com/martins-vds/ai-factory-synthetic-target/pull/227
+tier_used: {A: 1, B: 0, C: 0}
+suite:
+  path: .migration/characterization/source/characterize.py
+  cases: 10
+  passing: null
+  run_log: .migration/evidence/runs/LI-01.md
+predicted_vs_observed: null
+ledger_updated: [about.page]
+quirk_tickets: []
+review_only_requests: []
+spec:
+  files: [.migration/spec/library-info/about.page.yaml]
+  cases: 11
+  rules_proved: 7
+handoff: .migration/handoffs/LI-01.md
