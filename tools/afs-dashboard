@@ -21,7 +21,9 @@
   no lease, not finished), `finished` (`afs:delivered` or `afs:handoff`, which is its `outcome`).
 - Each row's `events`: assignment or claim, lease, PR opened, commits, ready, merged or closed, delivered or
   handed off.
-- A finished session's `cost` and `activity` come from the session records its PR adds (ADR-0082): credits (with
+- A finished session's `cost` and `activity` come from the session records its PR adds (ADR-0082): credits from
+  the hook's usage checkpoint or, for local sessions, Copilot CLI's exit summary (`credit_source`), with USD at a
+  cent a credit and the summary's tokens; credits (with
   `verified` from the target's `billing/verdicts.json`), output tokens, premium requests, models, and the
   tools it ran.
 
@@ -233,14 +235,20 @@ def session_cost(repo, pr, days):
                 continue
     if not records:
         return None, [], {}
-    credits = [(r.get("usage_checkpoint") or {}).get("credits") for r in records]
+    figures = [session_credits(r) for r in records]
+    credits = [c for c, _ in figures]
     known = all(c is not None for c in credits)
+    sources = sorted({src for _, src in figures if src})
     when = {(r.get("ended_at") or r.get("recorded_at") or "")[:10] for r in records}
     counts = collections.Counter()
     for r in records:
         counts.update(r.get("tool_counts") or {})
     activity = sorted((a for r in records for a in r.get("activity") or []), key=lambda a: a.get("at") or "")
     cost = {"credits": round(sum(credits), 2) if known else None,
+            "usd": round(sum(credits) * 0.01, 2) if known else None,      # one AI credit is one cent
+            # usage_checkpoint (the cloud hook) or copilot_summary (Copilot CLI's exit summary, local sessions)
+            "credit_source": "+".join(sources) or None,
+            "tokens": cli_tokens(records),
             "verified": known and all((days.get(d) or {}).get("verified") for d in when),
             "output_tokens": sum(int(m.get("output") or 0) for r in records for m in (r.get("models") or {}).values()),
             "premium_requests": sum(int((r.get("usage_checkpoint") or {}).get("premium_requests") or 0)
@@ -248,6 +256,30 @@ def session_cost(repo, pr, days):
             "models": sorted({m for r in records for m in r.get("models") or {}}),
             "records": len(records)}
     return cost, activity[-300:], dict(counts.most_common())
+
+
+def session_credits(record):
+    """(credits, source): the hook's usage checkpoint, else Copilot CLI's exit summary (ADR-0082), as afs-costs
+    reads them."""
+    point = (record.get("usage_checkpoint") or {}).get("credits")
+    if point is not None:
+        return float(point), "usage_checkpoint"
+    cli = (record.get("copilot_summary") or {}).get("ai_credits")
+    if cli is not None:
+        return float(cli), "copilot_summary"
+    return None, None
+
+
+def cli_tokens(records):
+    """The sessions' tokens from Copilot's exit summaries (input, cached, written, output, reasoning), summed;
+    None when no record has one."""
+    total, seen = collections.Counter(), False
+    for r in records:
+        tokens = (r.get("copilot_summary") or {}).get("tokens") or {}
+        if tokens:
+            seen = True
+            total.update({k: int(v) for k, v in tokens.items() if isinstance(v, (int, float))})
+    return dict(total) if seen else None
 
 
 def session_events(repo, events, pr, start):

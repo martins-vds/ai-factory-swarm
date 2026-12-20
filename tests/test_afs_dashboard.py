@@ -217,7 +217,8 @@ class SessionsTest(unittest.TestCase):
         done = rows[3]
         self.assertEqual((done["status"], done["outcome"], done["where"], done["pr"], done["finished_at"]),
                          ("finished", "delivered", "wsl-b", 30, self.ago(25)))
-        self.assertEqual(done["cost"], {"credits": 3.5, "verified": True, "output_tokens": 1200, "premium_requests": 4,
+        self.assertEqual(done["cost"], {"credits": 3.5, "usd": 0.04, "credit_source": "usage_checkpoint", "tokens": None,
+                                        "verified": True, "output_tokens": 1200, "premium_requests": 4,
                                         "models": ["gpt-6-luna"], "records": 1})
         self.assertEqual(done["activity"], record["activity"])
         self.assertEqual([e["kind"] for e in done["events"]], ["claimed", "lease", "pr", "commit", "delivered"])
@@ -238,6 +239,20 @@ class SessionsTest(unittest.TestCase):
             with patch.object(dash, "gh", fake.gh), patch.object(dash, "pages", fake.pages):
                 cost, _, _ = dash.session_cost(self.repo, pr, days)
             self.assertEqual((cost["credits"], cost["verified"], cost["output_tokens"], cost["records"]), (*want, 20, 2))
+
+    def test_a_local_sessions_cost_comes_from_copilots_summary(self):
+        pr = self.pr(31, "LI-02")
+        record = {"ended_at": "2026-12-20T03:34:34Z", "models": {"m": {"output": 13400}},
+                  "copilot_summary": {"ai_credits": 1.82, "verified": False,
+                                      "tokens": {"input": 1200000, "cached": 1200000, "output": 9900}}}
+        fake = FakeGitHub({f"repos/{self.repo}/pulls/31/files": [{"filename": ".migration/costs/s.json",
+                                                                  "status": "added"}],
+                           f"repos/{self.repo}/contents/.migration/costs/s.json": json.dumps(record)})
+        with patch.object(dash, "gh", fake.gh), patch.object(dash, "pages", fake.pages):
+            cost, _, _ = dash.session_cost(self.repo, pr, {})
+        self.assertEqual((cost["credits"], cost["usd"], cost["credit_source"], cost["verified"]),
+                         (1.82, 0.02, "copilot_summary", False))
+        self.assertEqual(cost["tokens"], {"input": 1200000, "cached": 1200000, "output": 9900})
 
     def test_a_handed_off_ticket_waits_on_the_operator(self):
         fake = FakeGitHub({f"repos/{self.repo}/issues?labels=afs%3Ahandoff": [self.issue(4, ["afs:handoff"])],

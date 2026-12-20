@@ -93,10 +93,30 @@ class CostsTest(unittest.TestCase):
         self.checkpoints([500, 260, None])
         _, day = self.verdict()
         self.assertFalse(day["verified"])
-        self.assertEqual(day["reason"], "1 session(s) without a usage checkpoint")
+        self.assertEqual(day["reason"], "1 session(s) with no credits of their own")
         self.checkpoints([300, 100, 0])
         _, day = self.verdict("--tolerance", "0.6")
         self.assertTrue(day["verified"], "the tolerance is the operator's call")
+
+    def test_a_local_session_counts_with_copilots_summary_and_two_figures_are_cross_checked(self):
+        # local sessions' logs carry no usage checkpoint: Copilot CLI's exit summary is their figure (ADR-0082)
+        self.checkpoints([500, 260, None])
+        c = self.dir / ".migration/costs"
+        rec = json.loads((c / "c.json").read_text())
+        rec["copilot_summary"] = {"ai_credits": 40.0, "verified": False}
+        (c / "c.json").write_text(json.dumps(rec))
+        rec = json.loads((c / "a.json").read_text())
+        rec["copilot_summary"] = {"ai_credits": 500.2, "verified": False}      # within 5% of its checkpoint
+        (c / "a.json").write_text(json.dumps(rec))
+        r, day = self.verdict()
+        self.assertTrue(day["verified"], day)
+        self.assertEqual(day["session_credits"], 800)
+        doc = json.loads((c / "billing/verdicts.json").read_text())["sessions"]
+        by_source = {v["source"]: v for v in doc.values()}
+        self.assertEqual(by_source["copilot_summary"]["credits"], 40.0)
+        self.assertEqual(by_source["copilot_summary"]["usd"], 0.4, "a credit is a cent")
+        self.assertEqual(sorted(str(v["cross_checked"]) for v in doc.values()), ["None", "None", "True"])
+        self.assertIn("cross_checked=1 agree=1", r.stdout)
 
     def test_verdicts_are_not_read_as_a_billing_day(self):
         self.checkpoints([500, 260, 0])

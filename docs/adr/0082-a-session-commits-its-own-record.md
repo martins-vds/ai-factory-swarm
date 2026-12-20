@@ -55,3 +55,12 @@ A local session also records Copilot CLI's exit summary in its cost record as `c
 duration and tokens (input, cached, written, output, reasoning), parsed from the last summary in the
 session's log before the session commits its records. The CLI rounds what it shows (`1.7m`) and the format
 isn't documented, so it is `verified: false` beside the hook's `usage_checkpoint`.
+
+## Amendment (2026-12-20): local sessions' credits, cross-checks and dollars
+Copilot CLI's local session log carries no `session.usage_checkpoint` events, so a local session's record has
+no checkpoint. Its credits come from Copilot's exit summary (`copilot_summary.ai_credits`), which `afs-costs`
+and the dashboard read when the checkpoint is missing, and they name the source. Where a session has both
+figures, `afs-costs verify` cross-checks them: they agree within the tolerance, or within a cent for small
+sessions. That is a check of the session's own figures, needing no billing token, and is weaker than a billed
+day's verdict, which still alone makes credits `verified`. Dollars are shown at GitHub's rate of one cent a
+credit.
