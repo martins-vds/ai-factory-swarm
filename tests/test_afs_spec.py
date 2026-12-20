@@ -121,6 +121,25 @@ class SpecTest(unittest.TestCase):
         self.assertEqual(len(problems), 2)
         self.assertIn("rule 'fee-25-cents-a-day' of fees.calculation has no case", problems[0])
 
+    def test_an_interface_rule_cant_be_excused_from_a_case(self):
+        # ADR-0092: an interface rule's only proof is a spec case, so no_spec doesn't excuse it
+        doc = yaml.safe_load(self.path.read_text())
+        doc["cases"] = doc["cases"][:1]
+        self.path.write_text(yaml.safe_dump(doc))
+        ledger = yaml.safe_load((self.root / "ledger/fees.calculation.yaml").read_text())
+        for r in ledger["rules"]:
+            if r["id"] == "fee-25-cents-a-day":
+                r["no_spec"] = "checked elsewhere"
+        (self.root / "ledger/fees.calculation.yaml").write_text(yaml.safe_dump(ledger))
+        self.assertFalse(any("fee-25-cents-a-day" in p for p in self.check(require=True)), "business: excused")
+        for r in ledger["rules"]:
+            if r["id"] == "fee-25-cents-a-day":
+                r["kind"] = "interface"
+        (self.root / "ledger/fees.calculation.yaml").write_text(yaml.safe_dump(ledger))
+        problems = [p for p in self.check(require=True) if "fee-25-cents-a-day" in p]
+        self.assertEqual(len(problems), 1)
+        self.assertIn("only proof is a spec case", problems[0])
+
     def test_examples_expand_with_the_background_and_run_through_the_adapter(self):
         cases = sp.expand(yaml.safe_load(self.path.read_text()), "late-fees.yaml")
         self.assertEqual([c["id"] for c in cases], ["late-fees.yaml#1", "late-fees.yaml#2.1", "late-fees.yaml#2.2"])

@@ -50,9 +50,9 @@ their characterization evidence, the code graph, the target ADRs and glossary.
    - Re-run every gate from a clean state through `afs-run`, mutation on changed code included, and the
      full suite in default order.
    - Review your diff against the target ADRs (gate 3): layers, dependency direction, idiom.
-   - For every rule under `rules` in your ledger entries, write a test that calls the use case directly,
-     with no view and no request, using input the rule must refuse. If the use case accepts it, the rule
-     sits in the wrong layer: move it into the use case or domain, and keep the test. List each in your
+   - For every business rule in your ledger (not `kind: interface`, ADR-0092), write a test calling the use
+     case directly, no view or request, with input the rule must refuse. If the use case accepts it, the rule
+     sits in the wrong layer: move it into the use case or domain; keep the test. List each in your
      return's `rules` (below); the finish check refuses a return whose rules aren't all enforced.
    - Check each behavior against the legacy source, not only the characterization: a change to what the
      legacy stores or shows (trimming values, a new input limit) needs a quirk ruling, or it is a defect.

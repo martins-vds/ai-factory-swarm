@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/martins-vds/ai-factory-swarm/schemas/ledger-entry.schema.json",
   "title": "AI Factory Swarm fidelity ledger entry",
-  "description": "One file per source capability under `.migration/ledger/` (architecture §9). The file name must equal `<id>.yaml`.",
+  "description": "One file per source capability under `.migration/ledger/` (architecture \u00a79). The file name must equal `<id>.yaml`.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -137,7 +137,7 @@
     },
     "rules": {
       "type": "array",
-      "description": "The capability's business rules (ADR-0043): what must be refused or must hold, wherever the code enforces it. The Migrator records them; the Verifier proves each is enforced in the layer the ADRs name.",
+      "description": "The capability's rules (ADR-0043, ADR-0092): what must be refused or must hold, wherever the code enforces it. Business rules are proven by use-case tests; interface rules by the spec cases that cite them.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -163,6 +163,14 @@
             "type": "string",
             "minLength": 1,
             "description": "Why no spec case proves this rule (ADR-0061), e.g. it is enforced by the database schema and has no observable behaviour of its own."
+          },
+          "kind": {
+            "enum": [
+              "business",
+              "interface"
+            ],
+            "default": "business",
+            "description": "ADR-0092: business (the default) is enforced by a use case and proven by a use-case test with input it refuses; interface is a fact of the public interface alone (a route, a method, content negotiation), with no use case behind it, proven by the spec cases that cite it."
           }
         }
       }

@@ -15,7 +15,11 @@ Migrator builds the code, and the Migrator can't change it.
 ## Writing it (Characterizer)
 1. **Rules first.** For each capability in the ticket, write its business rules in the ledger entry
    (`rules: [{id, rule, source}]`): every check that refuses input or must hold, from the legacy code and
-   its characterization. Ids are short and in the domain's words (`fee-capped-at-10`).
+   its characterization. Ids are short and in the domain's words (`fee-capped-at-10`). A rule that is a fact
+   of the public interface alone, with no use case behind it (a route answering with a trailing slash, a HEAD
+   or OPTIONS answer, content negotiation), gets `kind: interface` (ADR-0092): its spec cases are its only
+   proof, so it needs at least one and can't take `no_spec`, and the Migrator writes no use-case test for it.
+   Anything a use case decides stays a business rule, the default.
 2. **One file per capability:** `.migration/spec/<slice>/<name>.yaml` (`schemas/spec.schema.json`), with
    `capability:` set to the ledger id.
 3. **One case per behaviour.** Each case:

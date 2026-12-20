@@ -408,6 +408,25 @@ class LedgerRulesTest(unittest.TestCase):
                               "evidence": test}])
         self.assertEqual(self.run_check("check_verifier_rules", **doc), [])
 
+    def test_interface_rules_are_the_specs_to_prove_not_a_use_case_test(self):
+        # LI-03 (synthetic #232): the About page's rules are facts of its HTTP interface, with no use case behind
+        # them; its spec cases prove them, so the Migrator's return asks no use-case test for them (ADR-0092)
+        http = [{"id": "trailing-slash", "rule": "/about/ answers like /about", "kind": "interface"},
+                {"id": "options", "rule": "OPTIONS describes the resource", "kind": "interface"}]
+        self.ledger("booking.screen-route", rules=http)
+        self.ledger("booking.routing-assign", rules=[{"id": "satisfies-spec", "rule": "x"}])
+        test = "tests/booking/test_routing.py::test_assign_route_rejects_out_of_spec_itinerary"
+        proved = {"capability": "booking.routing-assign", "rule": "x", "use_case": "CargoRouting.assign_route",
+                  "test": test, "enforced": True, "ledger_rule": "satisfies-spec"}
+        doc = {"role": "afs-migrator", "ticket": "BK-05F", "rules": [proved], "no_rules": {}}
+        self.assertEqual(self.run_check("check_verifier_rules", **doc), [],
+                         "a capability whose rules are all interface rules is covered by its spec")
+        self.ledger("booking.screen-route", rules=http + [{"id": "only-open-routes", "rule": "closed routes refused"}])
+        errs = "\n".join(self.run_check("check_verifier_rules", **doc))
+        self.assertIn("rule 'only-open-routes'", errs, "a business rule beside them still needs its use-case test")
+        self.assertNotIn("'trailing-slash'", errs)
+        self.assertNotIn("'options'", errs)
+
     def test_the_ledger_schema_takes_rules(self):
         import json
 
@@ -415,7 +434,9 @@ class LedgerRulesTest(unittest.TestCase):
         schema = json.loads((ROOT / "schemas/ledger-entry.schema.json").read_text())
         props = Draft202012Validator(schema["properties"]["rules"])
         props.validate([{"id": "satisfies-spec", "rule": "x", "source": "plan"}])
+        props.validate([{"id": "head", "rule": "x", "kind": "interface"}, {"id": "cap", "rule": "y", "kind": "business"}])
         self.assertFalse(props.is_valid([{"id": "Bad Id", "rule": "x"}]))
+        self.assertFalse(props.is_valid([{"id": "head", "rule": "x", "kind": "http"}]))
 
 
 class AcceptanceBlockTest(unittest.TestCase):

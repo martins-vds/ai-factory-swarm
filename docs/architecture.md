@@ -154,6 +154,7 @@ humans, and approved for cutover.
 | 89 | The source's runtime is checked and put first: `check_runtime` also checks `source.stacks` runtimes the target doesn't declare; `afs-session-setup runtimes` (cloud and local) exports the declared JDK as `JAVA_HOME`, found by the version it reports | [0089](adr/0089-the-sources-runtime-is-checked-and-put-first.md) |
 | 90 | Legacy builds run in a writable copy of the pinned source: `afs-source-copy DEST` copies `.source/<path>` without version control or build outputs, writable; the Characterizer builds only there | [0090](adr/0090-legacy-builds-run-in-a-writable-copy.md) |
 | 91 | Run-generated values are masked, browser recordings are evidence: a replay masks the legacy run's own port, host, per-run ids and timestamps (narrowly, said why), never behaviour; specs replay HTTP exchanges, not browser page captures | [0091](adr/0091-run-generated-values-and-browser-recordings-in-specs.md) |
+| 92 | Interface rules are proven by the spec: a ledger rule's `kind` is `business` (default; a use-case test with input it refuses) or `interface` (a route, method or negotiation fact; proven only by the spec cases citing it, no `no_spec`); the Migrator's return lists business rules only | [0092](adr/0092-interface-rules-are-proven-by-the-spec.md) |
 
 ---
 
