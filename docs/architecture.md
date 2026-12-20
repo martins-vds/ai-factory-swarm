@@ -159,6 +159,7 @@ humans, and approved for cutover.
 | 94 | A PR's new entry points are owned by a slice before it merges: `check_entry_points.py` in the per-PR gates and the finish check builds an endpoints-only graph with the deterministic enrichers at base and head and fails on new endpoints no slice owns | [0094](adr/0094-new-entry-points-are-owned-per-pr.md) |
 | 95 | One graph build for CI and local sessions: `afs-understand` holds the workflow's steps; `--deterministic` (Graphify + enrichers, no LLM), `--working-tree`, `--gate`; local graphs in `.afs-graphs/`, never evidence; session setup installs the hash-pinned Graphify (ARM hashes added) | [0095](adr/0095-one-graph-build-for-ci-and-local-sessions.md) |
 | 96 | The PR's checks run in a session too: `afs-gates` (the PR gates under CI's run names, then the coupling guard), `afs-preflight` (every harness-check tool that needs only the checkout, kept in step with the workflow by a test), `check_pr_hygiene.py` (the three shell checks); the worker sets `AFS_BASE_REF`/`AFS_TICKET`/`AFS_ROLE`; the finish check runs preflight | [0096](adr/0096-the-pr-checks-run-in-a-session-too.md) |
+| 97 | Every local session's cost record reaches main: the worker also pushes it to `afs/costs/<session>`, and the costs workflow's `afs-costs collect` brings it in and deletes landed branches | [0097](adr/0097-every-session-record-reaches-main.md) |
 
 ---
 
