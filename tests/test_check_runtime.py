@@ -18,6 +18,16 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(cr.python_version(prof), "3.13")
         self.assertEqual(cr.python_version({}), "3.12")
 
+    def test_the_sources_runtimes_are_checked_unless_the_target_declares_the_same(self):
+        # ADR-0089: characterization runs the legacy app, so the source's JDK must be right too
+        prof = {"source": {"stacks": ["java-17", "java-ee", "maven"]},
+                "target": {"stacks": {"backend": ["python-3.13", "django-5"]}}}
+        self.assertEqual(cr.checked(prof), [("python", "3.13", "target"), ("java", "17", "source")])
+        prof["target"]["stacks"]["jobs"] = ["java-21"]
+        self.assertEqual(cr.checked(prof), [("python", "3.13", "target"), ("java", "21", "target")],
+                         "only one java can be on the PATH: the target's")
+        self.assertEqual(cr.checked({"source": {"stacks": {"app": ["node-20"]}}}), [("node", "20", "source")])
+
     def test_version_matching(self):
         self.assertTrue(cr.matches("3.13", "3.13.1"))
         self.assertTrue(cr.matches("22", "22"))

@@ -278,6 +278,52 @@ class ToolsTest(Base):
         self.assertIn("/.afs-local/", (self.root / ".git/info/exclude").read_text().splitlines())
 
 
+class RuntimesTest(Base):
+    """ADR-0089: the JDK the profile declares becomes JAVA_HOME, first on the PATH."""
+
+    def jdk(self, root, name, major):
+        home = root / name
+        (home / "bin").mkdir(parents=True)
+        executable(home / "bin/java", f'#!/bin/sh\necho \'openjdk version "{major}.0.9" 2026-10-21\' >&2\n')
+        return home
+
+    def setUp(self):
+        super().setUp()
+        self.jvm = self.tmp / "jvm"
+        self.jdk(self.jvm, "java-25-openjdk-arm64", 25)
+        self.j17 = self.jdk(self.jvm, "java-17-openjdk-arm64", 17)
+        self.jdk(self.jvm, "java-1.17.0-openjdk-arm64-broken", 11)    # a name that lies about its version
+
+    def test_a_jdk_is_found_by_the_version_it_reports(self):
+        self.assertEqual(ss.find_jdk("17", env={}, jvm_dir=self.jvm), str(self.j17))
+        self.assertIsNone(ss.find_jdk("21", env={}, jvm_dir=self.jvm))
+        runner = self.jdk(self.tmp / "hosted", "Java_Temurin-Hotspot_jdk/17.0.13-11/x64", 17)
+        self.assertEqual(ss.find_jdk("17", env={"JAVA_HOME_17_X64": str(runner)}, jvm_dir=self.jvm), str(runner),
+                         "a runner's JAVA_HOME_17_X64 comes first")
+
+    def test_the_step_exports_the_declared_jdk_first_on_the_path(self):
+        profile = {**PROFILE, "source": {"stacks": ["java-17", "maven"]},
+                   "target": {"stacks": {"backend": ["python-3.13"]}}}
+        self.harness(profile=profile)
+        (self.root / ".migration/harness/tools/check_runtime.py").write_bytes((ROOT / "tools/check_runtime.py").read_bytes())
+        orig = ss.find_jdk
+        ss.find_jdk = lambda want: orig(want, env={}, jvm_dir=self.jvm)
+        try:
+            self.assertEqual(self.setup().run_steps(["runtimes"]), [])
+            self.assertEqual(self.exported()["JAVA_HOME"], str(self.j17))
+            self.assertEqual(self.path_file.read_text().split(), [str(self.j17 / "bin")])
+            profile["source"]["stacks"] = ["java-21"]
+            self.harness(profile=profile)
+            self.assertEqual(self.setup().run_steps(["runtimes"]), ["runtimes"], "no JDK 21: setup says so")
+        finally:
+            ss.find_jdk = orig
+
+    def test_no_declared_java_is_nothing_to_do(self):
+        self.harness()
+        (self.root / ".migration/harness/tools/check_runtime.py").write_bytes((ROOT / "tools/check_runtime.py").read_bytes())
+        self.assertEqual(self.setup().run_steps(["runtimes"]), [])
+
+
 class SourceTest(Base):
     def test_the_pinned_source_is_checked_out_read_only_and_excluded(self):
         src = self.tmp / "github/acme/legacy.git"
