@@ -46,6 +46,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import signal
 import socket
 import subprocess
@@ -513,7 +514,8 @@ def run_session(record_path):
         return 0
     try:
         if ws.exists():
-            shutil.rmtree(ws)
+            if not remove_tree(ws):
+                raise OSError(f"can't remove the old clone {ws}")
         ws.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(rec["clone"], check=True)
         subprocess.run(["git", "-C", str(ws), "checkout", "-q", rec["base"]], check=True)
@@ -800,8 +802,11 @@ class Worker:
         self.log(f"{repo}#{number}: {ticket} {final}")
         if final == DELIVERED and rec.get("workspace"):
             # the work is on its branch; a handed-off clone stays for a look (`afs-worker clean` removes it later)
-            shutil.rmtree(rec["workspace"], ignore_errors=True)
-            self.log(f"{repo}#{number}: removed the clone {rec['workspace']}")
+            if remove_tree(rec["workspace"]):
+                self.log(f"{repo}#{number}: removed the clone {rec['workspace']}")
+            else:
+                self.log(f"{repo}#{number}: couldn't fully remove the clone {rec['workspace']}; "
+                         "`afs-worker clean` retries")
         return final, problems
 
     # -- reconcile one session
@@ -999,6 +1004,27 @@ def loop_log(path=None):
     return log
 
 
+def remove_tree(path):
+    """Delete a session folder, read-only parts included: afs-source-copy leaves `.source` read-only (ADR-0090), and
+    shutil.rmtree can't unlink a file in a folder without write permission. Returns True when the folder is gone."""
+    def writable(func, target, _exc):
+        parent = os.path.dirname(target)
+        for t in (parent, target):
+            try:
+                os.chmod(t, os.stat(t).st_mode | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRUSR)
+            except OSError:
+                pass
+        func(target)
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=writable)
+        else:
+            shutil.rmtree(path, onerror=writable)
+    except OSError:
+        pass
+    return not os.path.lexists(path)
+
+
 def clean(cfg, days, records=None, now_ts=None):
     """Remove session clones under <work_root> that no held session uses and that are older than `days` days;
     logs stay. Returns the folders removed."""
@@ -1012,8 +1038,8 @@ def clean(cfg, days, records=None, now_ts=None):
             continue
         for ws in sorted(repo_dir.iterdir()):
             if ws.is_dir() and str(ws) not in held and ws.stat().st_mtime < cutoff:
-                shutil.rmtree(ws, ignore_errors=True)
-                removed.append(str(ws))
+                if remove_tree(ws):
+                    removed.append(str(ws))
     return removed
 
 

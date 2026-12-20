@@ -530,6 +530,33 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(gone, [str(old)], "the held clone, a recent one and the logs stay")
         self.assertTrue(new.exists() and held.exists() and logs.exists())
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores folder permissions; CI runs as a user")
+    def test_a_read_only_source_copy_is_removed_with_its_clone(self):
+        """LI-04 on 0.3.5: the log said the clone was removed; `.source` (read-only, ADR-0090) was still there."""
+        import os as _os
+        import stat as _stat
+        ws = self.tmp / "o__r" / "LI-04-20261220T144525"
+        deep = ws / ".source" / "src" / "main"
+        deep.mkdir(parents=True)
+        (deep / "App.java").write_text("class App {}")
+        for d in (deep, deep.parent, deep.parent.parent):
+            _os.chmod(d, _stat.S_IRUSR | _stat.S_IXUSR)
+        self.assertTrue(aw.remove_tree(ws))
+        self.assertFalse(ws.exists())
+
+    def test_clean_reports_only_what_it_removed(self):
+        import os as _os
+        root = pathlib.Path(self.w.cfg["work_root"])
+        old = root / "o__r" / "HM-01-20261201T000000"
+        old.mkdir(parents=True)
+        _os.utime(old, (1_700_000_000, 1_700_000_000))
+        real = aw.remove_tree
+        aw.remove_tree = lambda p: False
+        try:
+            self.assertEqual(aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=1_700_000_000 + 30 * 86400), [])
+        finally:
+            aw.remove_tree = real
+
     def test_operator_commands_also_write_the_loop_log(self):
         log = self.tmp / "worker.log"
         aw.loop_log(str(log))("o/r#7: stopped by the operator")
