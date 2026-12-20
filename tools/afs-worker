@@ -32,7 +32,9 @@ must exist as `.github/agents/<role>.agent.md` in the clone; `{log_dir}` is the 
 A ticket is an open issue labelled `afs:worker:local` without `afs:claimed`, `afs:delivered` or `afs:handoff`.
 The claim and the lease are labels: `afs:claimed` and `afs:lease:<worker-id>:<YYYYMMDDTHHMMZ>`. Among the lease
 labels on an issue, the earliest `labeled` event wins (ties: the lower worker id). The worker renews its lease
-add-before-remove, deletes lease labels it removes, and may clear any lease past its expiry. The agent pushes and
+add-before-remove and takes lease labels off the issue only: two sessions claimed in one minute share a label's
+name, and deleting the repository label would take it off both. It deletes repository lease labels only once
+expired (a minute's grace), and may clear any lease past its expiry. A handoff says why in an issue comment. The agent pushes and
 opens its PR through the sandbox's credential proxy; the worker owns the labels and checks the session's result.
 """
 import argparse
@@ -132,17 +134,35 @@ class GitHub:
     def add_labels(self, repo, number, names):
         self.gh(f"repos/{repo}/issues/{number}/labels", "POST", {"labels": list(names)})
 
-    def remove_label(self, repo, number, name, delete=False):
+    def remove_label(self, repo, number, name):
         q = urllib.parse.quote(name, safe="")
         try:
             self.gh(f"repos/{repo}/issues/{number}/labels/{q}", "DELETE")
         except RuntimeError:
             pass                                       # already gone
-        if delete:
-            try:
-                self.gh(f"repos/{repo}/labels/{q}", "DELETE")
-            except RuntimeError:
-                pass
+
+    def delete_label(self, repo, name):
+        """Delete a repository label. GitHub takes it off every issue that has it, so only for a label no live
+        session can hold: an expired lease (the lifecycle drill: two sessions claimed in one minute share one)."""
+        try:
+            self.gh(f"repos/{repo}/labels/{urllib.parse.quote(name, safe='')}", "DELETE")
+        except RuntimeError:
+            pass
+
+    def repo_labels(self, repo):
+        out, page = [], 1
+        while True:
+            batch = self.gh(f"repos/{repo}/labels?per_page=100&page={page}") or []
+            out += [l["name"] for l in batch]
+            if len(batch) < 100:
+                return out
+            page += 1
+
+    def comment(self, repo, number, body):
+        try:
+            self.gh(f"repos/{repo}/issues/{number}/comments", "POST", {"body": body})
+        except RuntimeError:
+            pass                                       # the labels carry the outcome; the comment is a courtesy
 
     def labeled_at(self, repo, number):
         """label name -> ISO time of its latest `labeled` event."""
@@ -670,9 +690,11 @@ class Worker:
     groups are the actual state. Each pass observes both and acts on every difference, so it is level-triggered:
     nothing depends on catching an event, and a pass that crashes halfway is completed by the next."""
 
-    def __init__(self, cfg, tracker=None, procs=None, records=None, clock=now, log=print, sleep=time.sleep,
+    def __init__(self, cfg, tracker=None, procs=None, records=None, clock=now, log=None, sleep=time.sleep,
                  self_cmd=None):
-        self.cfg, self.t, self.clock, self.log, self.sleep = cfg, tracker or GitHub(), clock, log, sleep
+        self.cfg, self.t, self.clock, self.sleep = cfg, tracker or GitHub(), clock, sleep
+        # flushed and stamped: the loop's output goes to worker.log, and a buffered line is lost when it's stopped
+        self.log = log or (lambda m: print(f"{now().strftime('%Y-%m-%dT%H:%M:%SZ')} {m}", flush=True))
         self.me = cfg["worker_id"]
         self.procs = procs or Procs()
         self.records = records or Records(cfg.get("state_dir") or "~/.afs-worker/sessions")
@@ -685,7 +707,8 @@ class Worker:
         for name in labels:
             lease = parse_lease(name)
             if lease and lease[1] <= self.clock():
-                self.t.remove_label(repo, number, name, delete=True)
+                self.t.remove_label(repo, number, name)
+                self.t.delete_label(repo, name)              # expired: no live session can hold it
                 left.remove(name)
                 self.log(f"{repo}#{number}: cleared expired lease {name}")
         if CLAIMED in left and not any(parse_lease(n) for n in left):
@@ -706,7 +729,7 @@ class Worker:
             self.sleep(2)                                 # the timeline can lag the label list
         won = winner(leases, at) == mine
         if not won:
-            self.t.remove_label(repo, number, mine, delete=True)
+            self.t.remove_label(repo, number, mine)          # our other sessions may share this label's name
             self.log(f"{repo}#{number}: lost the claim to {winner(leases, at)}")
             return None
         return mine
@@ -716,17 +739,32 @@ class Worker:
         if new == current:
             return current
         self.t.add_labels(repo, number, [new])            # add before remove: the issue always shows a lease
-        self.t.remove_label(repo, number, current, delete=True)
+        self.t.remove_label(repo, number, current)        # never delete: another session may hold the same name
         return new
 
     def release(self, repo, number, lease, final=None, problems=()):
         """Take our lease and claim off the issue, adding `final` (delivered or handoff) first."""
         if final:
             self.t.add_labels(repo, number, [final])
-        self.t.remove_label(repo, number, lease, delete=True)
+        self.t.remove_label(repo, number, lease)          # the repository label goes once expired (sweep)
         self.t.remove_label(repo, number, CLAIMED)
         for p in problems:
             self.log(f"{repo}#{number}: {p}")
+        if final == HANDOFF:
+            reasons = "\n".join(f"- {p}" for p in problems) or "- no reason recorded"
+            self.t.comment(repo, number, f"The local worker `{self.me}` handed this ticket off:\n\n{reasons}\n\n"
+                                         "Its session log stays on that machine (`afs-worker logs <ticket>`).")
+
+    def sweep(self, repo):
+        """Delete repository lease labels past their expiry. A minute's grace covers clocks a little apart."""
+        try:
+            names = self.t.repo_labels(repo)
+        except RuntimeError:
+            return
+        for name in names:
+            lease = parse_lease(name)
+            if lease and lease[1] + dt.timedelta(minutes=1) <= self.clock():
+                self.t.delete_label(repo, name)
 
     # -- the end of a session
     def deliver(self, rec, outcome, problems=None):
@@ -893,6 +931,7 @@ class Worker:
             try:
                 candidates = self.t.candidates(repo)
                 self.release_orphans(repo, candidates)
+                self.sweep(repo)
                 if admit and not self.draining():
                     started += self.admit(repo, candidates)
             except Exception as e:  # noqa: BLE001

@@ -267,7 +267,9 @@ that fails partway is finished by the next one, and so is a worker that crashed.
 2. **Releases** any lease of its own that has no session record.
 3. **Admits** new tickets up to capacity. A ticket qualifies if it's labelled `afs:worker:local` without
    `afs:claimed`, `afs:delivered` or `afs:handoff`. Expired leases are cleared first. It claims with `afs:claimed`
-   plus `afs:lease:<worker-id>:<expiry>`, and backs off if another worker's lease was labelled first.
+   plus `afs:lease:<worker-id>:<expiry>`, and backs off if another worker's lease was labelled first. Sessions
+   claimed in the same minute share a lease label's name, so the worker only ever takes a lease off its own
+   issue; repository lease labels are deleted once expired. A handoff posts its reason on the issue.
 
 Each session is its own process group. It clones the target into a fresh folder, checks out the ticket's base,
 creates `local/<ticket>`, runs `afs-session-setup all` (ADR-0085) and then the agent in the sandbox, with the

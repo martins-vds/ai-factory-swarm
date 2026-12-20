@@ -59,7 +59,20 @@ class FakeTracker:
         if name in self.issues[n]["labels"]:
             self.issues[n]["labels"].remove(name)
         if delete:
-            self.deleted_labels.append(name)
+            self.delete_label(repo, name)
+
+    def delete_label(self, repo, name):
+        """As GitHub does: deleting a repository label takes it off every issue."""
+        self.deleted_labels.append(name)
+        for i in self.issues.values():
+            if name in i["labels"]:
+                i["labels"].remove(name)
+
+    def repo_labels(self, repo):
+        return sorted({l for i in self.issues.values() for l in i["labels"]} | set(getattr(self, "extra_labels", ())))
+
+    def comment(self, repo, n, body):
+        self.calls.append(("comment", n, body))
 
     def labeled_at(self, repo, n):
         return dict(self.at[n])
@@ -465,6 +478,39 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(aw.active_logs(self.w.cfg), [])
         with self.assertRaisesRegex(ValueError, "no session matches 'HM-99'"):
             aw.session_log(self.w.cfg, "HM-99")
+
+    def test_two_sessions_claimed_in_the_same_minute_keep_their_leases_when_one_ends(self):
+        # the lifecycle drill (afs-debug#1): DR-01 and DR-02 shared afs:lease:drill-wsl:<minute>; stopping DR-01
+        # deleted the repository label, GitHub took it off DR-02 too, and DR-02 was stopped as lease-less
+        self.t.add_issue(8)
+        self.w.tick()
+        a, b = self.rec(7), self.rec(8)
+        self.assertEqual(a["lease"], b["lease"], "the same worker and expiry minute: one label name")
+        self.w.abort("o/r#7")
+        self.w.tick()
+        self.assertIn(b["lease"], self.t.labels("o/r", 8), "the other session keeps its lease")
+        self.assertIsNotNone(self.rec(8), "and keeps running")
+        self.assertNotIn(b["lease"], self.t.deleted_labels, "a lease still in use is never deleted")
+        self.clock.t += dt.timedelta(minutes=12)          # past 1/3 of the 30-minute lease: #8 renews
+        self.w.tick()
+        self.assertNotEqual(self.rec(8)["lease"], b["lease"])
+        self.assertIn(self.rec(8)["lease"], self.t.labels("o/r", 8))
+
+    def test_expired_lease_labels_are_swept_from_the_repository(self):
+        self.t.extra_labels = ["afs:lease:wsl-old:20261218T2000Z", "afs:lease:wsl-a:20991231T2359Z", "afs:claimed"]
+        self.w.tick()
+        self.assertIn("afs:lease:wsl-old:20261218T2000Z", self.t.deleted_labels, "expired: no live session holds it")
+        self.assertNotIn("afs:lease:wsl-a:20991231T2359Z", self.t.deleted_labels)
+        self.assertNotIn("afs:claimed", self.t.deleted_labels)
+
+    def test_a_handoff_says_why_on_the_issue(self):
+        self.w.tick()
+        self.w.abort("o/r#7")
+        self.w.tick()
+        comments = [c for c in self.t.calls if c[0] == "comment" and c[1] == 7]
+        self.assertEqual(len(comments), 1)
+        self.assertIn("handed this ticket off", comments[0][2])
+        self.assertIn("stopped by the operator", comments[0][2])
 
     def test_stopping_one_session_hands_it_off_and_leaves_the_others_running(self):
         self.t.add_issue(8, body=BODY.replace("HM-07", "HM-08"))
