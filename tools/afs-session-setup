@@ -48,10 +48,11 @@ import afs_sockets  # noqa: E402  (beside this script, in the harness's tools)
 
 HARNESS = pathlib.Path(".migration/harness")
 PINS = HARNESS / "session-setup.json"
-STEPS = ("source", "rtk", "python", "runtimes", "services", "snapshot", "understand")
+STEPS = ("source", "rtk", "python", "runtimes", "services", "snapshot", "understand", "graphify")
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
 EXCLUDE_MARK = "# afs-session-setup"
 REACH = ("sockets", "ports")
+GRAPHIFY_PYTHON = "3.12"   # the lock's wheels are for CPython 3.12, as the workflow's graphify venv
 
 
 class SetupError(Exception):
@@ -449,6 +450,44 @@ class Setup:
             run(["git", "-C", ua, "apply", self.root / HARNESS / "patches" / patch])
         self.export(AFS_UNDERSTAND_ANYTHING=ua)
         self.out(f"understand: Understand Anything {pin['commit'][:7]} ready at {ua}")
+        sdk = self.pins.get("copilot_sdk")
+        if sdk:
+            # what afs-understand's full build drives Understand Anything with (ADR-0095); a failure here leaves
+            # Understand Anything in place for the session's own /understand runs
+            py = self.python()
+            installer = ([shutil.which("uv"), "pip", "install", "-q", "--python", py] if shutil.which("uv")
+                         else [py, "-m", "pip", "install", "-q"])
+            run([*installer, f"github-copilot-sdk=={sdk}"])
+            self.export(AFS_UNDERSTAND_PYTHON=py)
+            self.out(f"understand: Copilot SDK {sdk} in {py}")
+
+    def step_graphify(self):
+        """Graphify, the language-level layer of the code graph (ADR-0025), in its own venv with every package
+        hash-pinned, as the afs-understand workflow installs it: afs-understand builds a graph locally (ADR-0095)."""
+        lock = self.root / HARNESS / "tools/locks/graphify.lock"
+        if not lock.is_file():
+            self.out("graphify: harness not installed yet; skipped")
+            return
+        venv = self.home / "graphify-venv"
+        uv = shutil.which("uv")
+        if uv:
+            env = dict(os.environ)
+            if self.sandboxed:
+                env.update(UV_PYTHON_INSTALL_DIR=str(self.home / "python"), UV_PYTHON_PREFERENCE="only-managed")
+            run([uv, "venv", "-q", "--allow-existing", "--python", GRAPHIFY_PYTHON, venv], env=env)
+            run([uv, "pip", "install", "-q", "--python", venv / "bin/python", "--require-hashes", "--no-deps",
+                 "-r", lock])
+        else:
+            py = shutil.which(f"python{GRAPHIFY_PYTHON}")
+            if not py:
+                raise SetupError(f"graphify: needs uv or python{GRAPHIFY_PYTHON} on the PATH")
+            run([py, "-m", "venv", venv])
+            run([venv / "bin/pip", "install", "-q", "--require-hashes", "--no-deps", "-r", lock])
+        exe = venv / "bin/graphify"
+        if not exe.exists():
+            raise SetupError(f"graphify: installed, but {exe} is missing")
+        self.export(AFS_GRAPHIFY=exe)
+        self.out(f"graphify: ready at {exe}")
 
     def run_steps(self, steps):
         inside = self.inside_home()

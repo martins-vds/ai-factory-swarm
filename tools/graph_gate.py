@@ -45,9 +45,9 @@ import check_graph_fresh  # noqa: E402
 import check_plan  # noqa: E402
 
 
-def load_graph(side):
+def load_graph(side, graph=None):
     env = os.environ.get("AFS_GRAPH_TARGET_DIR") if side == "target" else None
-    folder = pathlib.Path(env) if env else pathlib.Path(".migration/graphs") / side / "full"   # ADR-0035
+    folder = pathlib.Path(graph or env or pathlib.Path(".migration/graphs") / side / "full")   # ADR-0035, ADR-0095
     kg = folder / "knowledge-graph.json"
     if not kg.is_file():
         return None
@@ -96,6 +96,8 @@ def main(argv=None):
     ap.add_argument("--acceptance-since", metavar="REF")
     ap.add_argument("--enforce-ownership", action="store_true",
                     help="an entry point no slice owns fails (as at acceptance); the acceptance run uses this")
+    ap.add_argument("--graph", metavar="DIR", help="gate this graph folder instead of .migration/graphs/<side>/full, "
+                    "e.g. a local build in .afs-graphs/<side>/full (ADR-0095)")
     a = ap.parse_args(argv)
     ci = "GITHUB_ACTIONS" in os.environ
     if a.acceptance_since and not check_graph_fresh.accepting(a.acceptance_since):
@@ -109,9 +111,9 @@ def main(argv=None):
             print(f"::error::graph gate (target): {p}" if ci else f"graph gate (target): {p}", file=sys.stderr)
         print(f"AFS-RESULT gate=graph side=target verdict={'fail' if problems else 'pass'} mode=acceptance-run")
         return 1 if problems else 0
-    loaded = load_graph(a.side)
+    loaded = load_graph(a.side, a.graph)
     if loaded is None:
-        msg = f".migration/graphs/{a.side}/full: no graph; build it with afs-understand side={a.side}"
+        msg = f"{a.graph or f'.migration/graphs/{a.side}/full'}: no graph; build it with afs-understand --side {a.side}"
         if a.require_graph or a.acceptance_since:
             print(f"::error::{msg}" if ci else msg, file=sys.stderr)
             print(f"AFS-RESULT gate=graph side={a.side} verdict=fail failures=1 reason=no-graph")

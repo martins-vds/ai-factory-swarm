@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Build a code graph: the same steps in CI and in a local session (ADR-0095).
+
+  afs-understand --side target --deterministic --working-tree --gate   a quick self-check of your own work
+  afs-understand --side target                                      the full graph (Understand Anything)
+  afs-understand --side source [--scope SLICE]                      the pinned source, or one slice of it
+
+Steps, in order:
+  1. prepare   copy what is analysed into a scratch git repo: the target's profile `graph.target_paths` at HEAD
+               (or, with --working-tree, the files as they are now, committed or not), the pinned source
+               (`.source`), or one slice of it (extract_slice.py)
+  2. understand  Understand Anything's /understand and /understand-domain through the Copilot SDK (understand.py);
+               skipped with --deterministic, which starts from an empty graph
+  3. graphify  Graphify's language-level structure, no LLM (ADR-0025)
+  4. enrich    the profile's framework enrichers, no LLM (ADR-0020)
+  5. stamp     what the graph describes: SNAPSHOT.txt and project.gitCommitHash (ADR-0019), and graph-check.md
+
+The afs-understand workflow runs this with --out .migration/graphs/<side>/<scope>. Run locally, it writes to
+.afs-graphs/<side>/<scope> (kept out of git), because a local graph is for your own checking: acceptance builds
+the graph it judges in CI, for the exact commit it accepts (ADR-0035). A --working-tree graph records
+`tree.<path>: working-tree`, so it can never pass as fresh.
+
+Needs: Graphify (env AFS_GRAPHIFY, or `graphify` on the PATH; afs-session-setup's `graphify` step installs the
+pinned one). Without --deterministic also: Understand Anything (env AFS_UNDERSTAND_ANYTHING; the `understand`
+step) and the Copilot SDK, which uses GITHUB_TOKEN (or --token-env) when set and otherwise the user the Copilot
+CLI is signed in as. Don't point the SDK at the installed CLI (COPILOT_CLI_PATH): it runs its own runtime.
+"""
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+LOCAL_OUT = ".afs-graphs"
+EXCLUDE_MARK = "# afs-understand"
+
+
+class BuildError(Exception):
+    pass
+
+
+def say(msg):
+    print(f"afs-understand: {msg}", flush=True)
+
+
+def run(cmd, **kw):
+    r = subprocess.run([str(c) for c in cmd], **kw)
+    if r.returncode:
+        raise BuildError(f"`{' '.join(str(c) for c in cmd[:3])} …` exited {r.returncode}")
+    return r
+
+
+def git(*args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True).stdout.strip()
+
+
+def load_yaml(path):
+    import yaml
+    try:
+        return yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}
+    except OSError:
+        return {}
+
+
+def lock():
+    """.migration/source.lock as a dict (repo, sha, path)."""
+    out = {}
+    try:
+        for line in pathlib.Path(".migration/source.lock").read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].endswith(":"):
+                out[parts[0][:-1]] = parts[1]
+    except OSError:
+        pass
+    return out
+
+
+def target_paths(profile):
+    return list((profile.get("graph") or {}).get("target_paths") or ["src"])
+
+
+def enrichers(profile, side):
+    return list((((profile.get("graph") or {}).get("enrich") or {}).get(side)) or [])
+
+
+def archive(repo, ref, paths, dest):
+    """`git archive` of tracked files: no .git and no build outputs come along."""
+    a = subprocess.Popen(["git", "-C", str(repo), "archive", ref, "--", *paths], stdout=subprocess.PIPE)
+    run(["tar", "-x", "-C", dest], stdin=a.stdout)
+    if a.wait():
+        raise BuildError(f"git archive {ref} -- {' '.join(paths)} failed in {repo}")
+
+
+def copy_working_tree(paths, dest):
+    """The files under `paths` as they are now: tracked and untracked, without what .gitignore ignores."""
+    files = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths).split("\0")
+    for f in filter(None, files):
+        src = pathlib.Path(f)
+        if src.is_file():
+            (dest / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest / f)
+
+
+def prepare(a, profile, dest):
+    dest.mkdir(parents=True)
+    if a.side == "target":
+        paths = [p for p in target_paths(profile) if pathlib.Path(p).exists()]
+        if not paths:
+            raise BuildError(f"none of the profile's graph.target_paths ({', '.join(target_paths(profile))}) exist")
+        if a.working_tree:
+            copy_working_tree(paths, dest)
+        else:
+            archive(".", "HEAD", paths, dest)
+    elif a.scope == "full":
+        src = pathlib.Path(a.source)
+        if not (src / ".git").exists():
+            raise BuildError(f"{src} isn't a checkout of the pinned source (afs-session-setup's `source` step)")
+        archive(src, "HEAD", [lock().get("path") or "."], dest)
+    else:
+        run([sys.executable, HERE / "extract_slice.py", "--root", a.source,
+             "--spec", f".migration/slices/{a.scope}.yaml", "--out", dest])
+    run(["git", "-C", dest, "init", "-q"])
+    run(["git", "-C", dest, "add", "-A"])
+    run(["git", "-C", dest, "-c", "user.name=afs", "-c", "user.email=afs@local", "commit", "-qm",
+         f"{a.side} {a.scope}"], stdout=subprocess.DEVNULL)
+
+
+def understand(a, analyze, out, events):
+    plugin = a.plugin or os.environ.get("AFS_UNDERSTAND_ANYTHING")
+    if not plugin or not pathlib.Path(plugin).is_dir():
+        raise BuildError("Understand Anything isn't set up (AFS_UNDERSTAND_ANYTHING; afs-session-setup's "
+                         "`understand` step). For a quick check without it, add --deterministic")
+    if not os.environ.get(a.token_env):
+        say(f"understand: no token in {a.token_env}; the Copilot SDK signs in as your Copilot CLI user. This "
+            "costs AI credits; --deterministic doesn't")
+    cmd = [a.python or os.environ.get("AFS_UNDERSTAND_PYTHON") or sys.executable, HERE / "understand.py", "--dir", analyze, "--plugin", plugin, "--out", out,
+           "--token-env", a.token_env]
+    for e in a.domain_entry_point:
+        cmd += ["--domain-entry-point", e]
+    if a.domain_entry_point:
+        cmd.append("--defer-domain-coverage")
+    if a.model:
+        cmd += ["--model", a.model]
+    try:
+        run(cmd)
+    finally:
+        events.mkdir(parents=True, exist_ok=True)
+        for f in list(out.glob("events-*.jsonl")) + list(out.glob("error-*.txt")):
+            shutil.move(str(f), events / f.name)
+    rel = out.resolve()
+    try:
+        rel = rel.relative_to(pathlib.Path.cwd().resolve())
+    except ValueError:
+        return
+    # ADR-0033: the source is frozen, so its graph only grows. Keep every flow of the committed domain graph that
+    # this run didn't produce (an LLM run can narrow, e.g. to the requested entry points).
+    prev = subprocess.run(["git", "show", f"HEAD:{rel.as_posix()}/domain-graph.json"], capture_output=True)
+    if a.side == "source" and (out / "domain-graph.json").is_file() and prev.returncode == 0:
+        p = analyze.parent / "domain-previous.json"
+        p.write_bytes(prev.stdout)
+        run([sys.executable, HERE / "preserve_graph.py", "domain", "--previous", p, "--new",
+             out / "domain-graph.json"])
+
+
+def graphify(a, analyze, work):
+    exe = a.graphify or os.environ.get("AFS_GRAPHIFY") or shutil.which("graphify")
+    if not exe:
+        raise BuildError("Graphify isn't installed (AFS_GRAPHIFY; afs-session-setup's `graphify` step installs the "
+                         "pinned one)")
+    gf = work / "graphify-in"
+    shutil.copytree(analyze, gf, ignore=shutil.ignore_patterns(".git"))
+    log = work / "graphify.log"
+    with open(log, "w") as fh:
+        r = subprocess.run([exe, "extract", ".", "--code-only"], cwd=gf, stdout=fh, stderr=subprocess.STDOUT,
+                           env={**os.environ, "GRAPHIFY_BACKEND": "none"})
+    if r.returncode:
+        print("".join(log.read_text(errors="replace").splitlines(True)[-40:]), file=sys.stderr)
+        raise BuildError("Graphify failed (ADR-0025)")
+    return gf / "graphify-out" / "graph.json"
+
+
+def identity(a):
+    if a.identity:
+        return a.identity
+    return lock().get("sha", "") if a.side == "source" else git("rev-parse", "HEAD")
+
+
+def stamp(out, ident):
+    for name in ("knowledge-graph.json", "domain-graph.json"):
+        p = out / name
+        if p.is_file():
+            g = json.loads(p.read_text(encoding="utf-8"))
+            proj = g.setdefault("project", {})
+            proj["analyzedCommit"] = proj.get("gitCommitHash")
+            proj["gitCommitHash"] = ident
+            p.write_text(json.dumps(g, indent=2) + "\n", encoding="utf-8")
+
+
+def snapshot(a, profile, out):
+    lines = [f"side: {a.side}", f"scope: {a.scope}"]
+    if a.side == "source":
+        lk = lock()
+        lines += [f"source: {lk.get('repo', '?')}@{lk.get('sha', '?')}", f"source_sha: {lk.get('sha', '')}"]
+    else:
+        lines.append(f"target_commit: {identity(a)}")
+        for p in target_paths(profile):
+            if pathlib.Path(p).exists():
+                lines.append(f"tree.{p}: {'working-tree' if a.working_tree else git('rev-parse', f'HEAD:{p}')}")
+    pin = (load_yaml(".migration/harness/session-setup.json").get("understand_anything") or {}).get("commit")
+    lines.append(f"understand_anything: {'none (deterministic)' if a.deterministic else (pin or '?')}")
+    lines.append(f"depth: {'deterministic' if a.deterministic else 'full'}")
+    lines.append(f"run: {a.run_url or 'local'}")
+    (out / "SNAPSHOT.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def graph_check(a, out):
+    snap = [l for l in (out / "SNAPSHOT.txt").read_text().splitlines()
+            if l.startswith(("source", "target_commit", "tree."))]
+    parts = ["> " + " ".join(snap), ""]
+    if a.scope == "full" and pathlib.Path(out).resolve() == pathlib.Path(f".migration/graphs/{a.side}/full").resolve():
+        r = subprocess.run([sys.executable, HERE / "graph_gate.py", "--side", a.side], capture_output=True, text=True)
+        parts += [r.stdout.rstrip(), ""]
+    cmd = [sys.executable, HERE / "check_graph.py", out / "knowledge-graph.json"]
+    if (out / "domain-graph.json").is_file():
+        cmd += ["--domain", out / "domain-graph.json"]
+    if a.side == "source" and a.scope != "full":
+        for anchor in load_yaml(f".migration/slices/{a.scope}.yaml").get("anchors") or []:
+            cmd += ["--anchor", str(anchor)]
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+    parts.append(r.stdout.rstrip())
+    (out / "graph-check.md").write_text("\n".join(parts) + "\n", encoding="utf-8")
+
+
+def keep_out_of_git(out):
+    """A local graph never gets committed by accident: its folder goes in .git/info/exclude."""
+    try:
+        rel = pathlib.Path(out).resolve().relative_to(pathlib.Path.cwd().resolve())
+    except ValueError:
+        return
+    if not rel.parts or rel.parts[0] != LOCAL_OUT:
+        return
+    info = pathlib.Path(git("rev-parse", "--git-path", "info/exclude") or ".git/info/exclude")
+    text = info.read_text() if info.exists() else ""
+    if f"/{LOCAL_OUT}/" not in text.splitlines():
+        info.parent.mkdir(parents=True, exist_ok=True)
+        sep = "\n" if text and not text.endswith("\n") else ""
+        info.write_text(f"{text}{sep}{EXCLUDE_MARK}\n/{LOCAL_OUT}/\n")
+
+
+def build(a):
+    profile = load_yaml(".migration/profile.yaml")
+    if a.side == "target":
+        a.scope = "full"
+    out = pathlib.Path(a.out or f"{LOCAL_OUT}/{a.side}/{a.scope}")
+    keep_out_of_git(out)
+    work = pathlib.Path(a.work or tempfile.mkdtemp(prefix="afs-understand-"))
+    analyze = work / "analyze"
+    if analyze.exists():
+        shutil.rmtree(analyze)
+    out.mkdir(parents=True, exist_ok=True)
+    say(f"prepare: {a.side} {a.scope}{' (working tree)' if a.working_tree else ''}")
+    prepare(a, profile, analyze)
+    if a.deterministic:
+        say("understand: skipped (--deterministic)")
+        for name in ("knowledge-graph.json", "domain-graph.json"):
+            (out / name).unlink(missing_ok=True)
+        (out / "knowledge-graph.json").write_text(json.dumps({"project": {}, "nodes": [], "edges": []}) + "\n")
+    else:
+        say("understand: Understand Anything through the Copilot SDK")
+        understand(a, analyze, out, pathlib.Path(a.events or work / "events"))
+    if (analyze / "MANIFEST.txt").is_file():
+        shutil.copyfile(analyze / "MANIFEST.txt", out / "MANIFEST.txt")
+    say("graphify")
+    gjson = graphify(a, analyze, work)
+    names = enrichers(profile, a.side)
+    if not names:
+        print(f"::warning::No graph.enrich.{a.side} in the profile: no framework links (routes, data access) beyond "
+              "what Understand Anything infers (ADR-0020).")
+    say(f"enrich: {', '.join(names) or 'none'}")
+    cmd = [sys.executable, HERE / "enrich_graph.py", out / "knowledge-graph.json", "--root", analyze, "--graphify", gjson]
+    for n in names:
+        cmd += ["--enricher", n]
+    if a.side == "target":
+        cmd += ["--profile", ".migration/profile.yaml"]
+    run(cmd)
+    ident = identity(a)
+    stamp(out, ident)
+    if a.domain_entry_point and not a.deterministic:
+        cmd = [sys.executable, HERE / "check_domain_coverage.py", "--root", analyze, "--knowledge",
+               out / "knowledge-graph.json", "--domain", out / "domain-graph.json"]
+        for e in a.domain_entry_point:
+            cmd += ["--domain-entry-point", e]
+        run(cmd)
+    snapshot(a, profile, out)
+    graph_check(a, out)
+    if not a.work:
+        shutil.rmtree(work, ignore_errors=True)
+    if a.gate:
+        cmd = [sys.executable, HERE / "graph_gate.py", "--side", a.side, "--graph", out]
+        if a.side == "target":
+            cmd.append("--enforce-ownership")
+        a.gate_status = subprocess.run([str(c) for c in cmd]).returncode
+    say(f"done: {out} ({'deterministic' if a.deterministic else 'full'}, {ident[:12]})")
+    print(f"AFS_GRAPH_ID={ident}")
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--side", choices=["source", "target"], required=True)
+    ap.add_argument("--scope", default="full", help="source only: a slice name in .migration/slices/; default full")
+    ap.add_argument("--out", help=f"default {LOCAL_OUT}/<side>/<scope>; CI: .migration/graphs/<side>/<scope>")
+    ap.add_argument("--deterministic", action="store_true",
+                    help="Graphify and the enrichers only: no LLM, no token, seconds rather than minutes")
+    ap.add_argument("--working-tree", action="store_true",
+                    help="target only: analyse the files as they are now, committed or not")
+    ap.add_argument("--gate", action="store_true",
+                    help="then run the graph gate on this graph (the target: with ownership enforced, as at "
+                         "acceptance); its failure is this command's failure")
+    ap.add_argument("--domain-entry-point", action="append", default=[], metavar="PATH")
+    ap.add_argument("--model", default=os.environ.get("AFS_GRAPH_MODEL") or None)
+    ap.add_argument("--token-env", default="GITHUB_TOKEN")
+    ap.add_argument("--source", default=".source", help="the pinned source checkout")
+    ap.add_argument("--plugin", help="Understand Anything checkout; default $AFS_UNDERSTAND_ANYTHING")
+    ap.add_argument("--graphify", help="the graphify executable; default $AFS_GRAPHIFY, then the PATH")
+    ap.add_argument("--python", help="the Python that runs understand.py (has the Copilot SDK); default this one")
+    ap.add_argument("--identity", help="what the graph describes; default the source pin or HEAD")
+    ap.add_argument("--run-url", help="the CI run that built it, for SNAPSHOT.txt; default `local`")
+    ap.add_argument("--events", help="where Understand Anything's event logs go")
+    ap.add_argument("--work", help="scratch folder to keep (default: a temporary one, removed after)")
+    a = ap.parse_args(argv)
+    if a.working_tree and a.side != "target":
+        ap.error("--working-tree is for --side target")
+    if a.side == "target" and a.scope != "full":
+        ap.error("the target graph is always full")
+    a.gate_status = 0
+    try:
+        build(a)
+    except BuildError as e:
+        print(f"afs-understand: {e}", file=sys.stderr)
+        return 1
+    return 1 if a.gate_status else 0
+
+
+if __name__ == "__main__":
+    import afs_trace
+    afs_trace.run(main)

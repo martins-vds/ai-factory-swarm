@@ -96,5 +96,5 @@ jobs:
             echo "harness not installed yet; no test services, snapshot or Understand Anything"
             exit 0
           fi
-          python .migration/harness/tools/afs-session-setup runtimes services snapshot understand \
+          python .migration/harness/tools/afs-session-setup runtimes services snapshot understand graphify \
             --home "$HOME/.afs" --env-file "$GITHUB_ENV" --path-file "$GITHUB_PATH"

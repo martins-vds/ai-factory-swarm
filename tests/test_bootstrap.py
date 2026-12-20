@@ -300,10 +300,13 @@ class BootstrapTest(unittest.TestCase):
         text = workflow.read_text()
         self.assertIn("AFS_DOMAIN_ENTRY_POINTS:", text)
         self.assertIn("--domain-entry-point", text)
-        self.assertIn("check_domain_coverage.py", text)
-        self.assertIn("if [ \"${#domain_args[@]}\" -gt 0 ]; then", text)
-        self.assertIn("coverage_args+=(--defer-domain-coverage)", run)
-        self.assertLess(run.index("enrich_graph.py"), run.index("check_domain_coverage.py"))
+        # ADR-0095: the build is afs-understand, the command local sessions run too; it defers domain coverage
+        # until after enrichment
+        self.assertIn('afs-understand --side "$SIDE"', run)
+        self.assertIn('"${domain_args[@]}"', run)
+        tool = (self.target / ".migration/harness/tools/afs-understand").read_text()
+        self.assertIn('cmd.append("--defer-domain-coverage")', tool)
+        self.assertLess(tool.index('"enrich_graph.py"'), tool.index('"check_domain_coverage.py"'))
         self.assertIn('AFS_GRAPH_MODEL: ${{ inputs.model }}', text)
 
     def test_acceptance_workflow_is_manual_durable_and_preserves_failed_evidence(self):

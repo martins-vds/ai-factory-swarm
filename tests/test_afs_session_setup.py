@@ -394,3 +394,43 @@ class ReachabilityCheckTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FAKE_UV = """#!/usr/bin/env python3
+import json, os, pathlib, sys
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:]}) + "\\n")
+if sys.argv[1] == "venv":
+    venv = pathlib.Path(sys.argv[-1])
+    (venv / "bin").mkdir(parents=True, exist_ok=True)
+    (venv / "bin/python").write_text("")
+if sys.argv[1:3] == ["pip", "install"] and "--require-hashes" in sys.argv:
+    py = pathlib.Path(sys.argv[sys.argv.index("--python") + 1])
+    (py.parent / "graphify").write_text("")
+"""
+
+
+class GraphifyTest(Base):
+    """ADR-0095: a session builds code graphs with afs-understand, so it gets the pinned Graphify as CI does."""
+
+    def setUp(self):
+        super().setUp()
+        executable(self.bin / "uv", FAKE_UV)
+        self.harness()
+        lock = self.root / ".migration/harness/tools/locks/graphify.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_bytes((ROOT / "tools/locks/graphify.lock").read_bytes())
+
+    def test_graphify_is_installed_hash_pinned_in_its_own_venv(self):
+        self.assertEqual(self.setup().run_steps(["graphify"]), [])
+        venv, install = self.calls()
+        self.assertEqual(venv["argv"][:5], ["venv", "-q", "--allow-existing", "--python", "3.12"])
+        self.assertIn("--require-hashes", install["argv"])
+        self.assertIn("--no-deps", install["argv"])
+        self.assertTrue(install["argv"][-1].endswith("tools/locks/graphify.lock"))
+        self.assertEqual(self.exported()["AFS_GRAPHIFY"], str(self.root / ".afs-local/graphify-venv/bin/graphify"))
+
+    def test_before_the_harness_is_installed_it_is_skipped(self):
+        (self.root / ".migration/harness/tools/locks/graphify.lock").unlink()
+        self.assertEqual(self.setup().run_steps(["graphify"]), [])
+        self.assertEqual(self.calls(), [])
