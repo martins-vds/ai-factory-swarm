@@ -117,6 +117,9 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `afs-source-copy`: a writable copy of the pinned legacy source, without version control or build outputs, to build and run it (ADR-0090)
 - `check_entry_points.py`: a PR's new target endpoints must be owned by a slice; deterministic enrichers at base and head, the graph gate's ownership rule (ADR-0094)
 - `afs-understand`: builds a code graph, the same steps in the afs-understand workflow and in a session; `--deterministic --working-tree --gate` is an agent's quick self-check (ADR-0095)
+- `afs-gates`: the PR gates as CI runs them, through afs-run under CI's run names, then the coupling guard (ADR-0096)
+- `afs-preflight`: the harness checks CI runs on a PR, run before you push (ADR-0096)
+- `check_pr_hygiene.py`: session records append-only, no quirk drafts, the RTK block (ADR-0096)
 - `afs-session-setup`: prepares a clone for an agent session, cloud or local: pinned source, RTK, a uv venv, test services (isolated per local session, reached through socket files, ADR-0087), data snapshot, Understand Anything; pins from `session-setup.json` (ADR-0085)
 - `check_runtime.py`: runtimes match the profile
 - `afs-acceptance`: run the acceptance gates outside an agent session

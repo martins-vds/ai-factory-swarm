@@ -98,6 +98,10 @@ HEAD ancestry and retry rather than copying the old issue into the latest return
 files must use the contract's exact words and types (e.g. `verdict: pass`, not `passed`; a score is a
 number, `n/a: <reason>` or — only with a handoff — `null`, never prose; scores must equal the gate
 tool's `AFS-RESULT` in your journal, see `afs-evidence`); ledger entries, handoffs and quirk drafts have required structure.
+Run the PR gates as CI runs them with `python .migration/harness/tools/afs-gates --ticket <ticket>`: every
+`gates` command of the profile through afs-run, under CI's run names, then the coupling guard (ADR-0096). Before
+you push, run `python .migration/harness/tools/afs-preflight`: the harness checks CI runs on the PR, against
+your PR's base (a local session already has it in `AFS_BASE_REF`). Fix what fails; CI fails the same way.
 Before you finish, run `python .migration/harness/tools/validate.py .migration`. If it reports
 errors, fix the outputs (or the work they describe) and run it again; never finish, hand off or
 push for review with validation failing. CI runs the same check on every PR.

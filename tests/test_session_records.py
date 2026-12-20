@@ -14,7 +14,9 @@ def guard_script():
                          .replace("}}", "}"))
     steps = [s for job in doc["jobs"].values() for s in job["steps"] if s.get("name") == "Session records are append-only"]
     assert steps, "the harness check must guard session records"
-    return steps[0]["run"].replace("${{ github.event.pull_request.base.ref }}", "base")
+    # ADR-0096: the step calls the harness tool; here, the repository's copy of it
+    return (steps[0]["run"].replace("${{ github.event.pull_request.base.ref }}", "base")
+            .replace(".migration/harness/tools/", f"{ROOT}/tools/"))
 
 
 class SessionRecordTest(unittest.TestCase):
@@ -39,7 +41,7 @@ class SessionRecordTest(unittest.TestCase):
         self.assertEqual(add.returncode, 0, add.stdout)
         edit = self.run_guard(lambda d: (d / ".migration/costs/s1.json").write_text('{"x": 1}\n'))
         self.assertEqual(edit.returncode, 1)
-        self.assertIn("append-only", edit.stdout)
+        self.assertIn("append-only", edit.stdout + edit.stderr)
         delete = self.run_guard(lambda d: (d / ".migration/costs/s1.json").unlink())
         self.assertEqual(delete.returncode, 1)
 
