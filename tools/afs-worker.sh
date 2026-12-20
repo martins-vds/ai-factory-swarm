@@ -25,7 +25,8 @@
 #                                    the loop and the other sessions carry on
 #   afs-worker drain                 claim nothing new; waits until the loop exits once its sessions end
 #   afs-worker status                the loop and the sessions it holds
-#   afs-worker clean [--days N]      remove clones no session holds, older than N days (default 7)
+#   afs-worker clean [--days N] [--force]  remove clones no session holds, older than N days (default 7);
+#                                    keeps clones with unpushed commits unless --force
 #   afs-worker logs [SESSION]        follow a session's log (ticket, owner/repo#7 or #7), or the loop's
 #   afs-worker update [VERSION]      download a release (latest by default), verify its checksum, install it
 #   afs-worker version
@@ -212,6 +213,6 @@ case "${1:-help}" in
   logs) shift; cmd_logs "$@" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

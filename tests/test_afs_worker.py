@@ -526,7 +526,7 @@ class ControllerTest(unittest.TestCase):
         past = 1_700_000_000
         for d in (old, held, logs):
             _os.utime(d, (past, past))
-        gone = aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=past + 30 * 86400)
+        gone, _ = aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=past + 30 * 86400)
         self.assertEqual(gone, [str(old)], "the held clone, a recent one and the logs stay")
         self.assertTrue(new.exists() and held.exists() and logs.exists())
 
@@ -553,9 +553,33 @@ class ControllerTest(unittest.TestCase):
         real = aw.remove_tree
         aw.remove_tree = lambda p: False
         try:
-            self.assertEqual(aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=1_700_000_000 + 30 * 86400), [])
+            self.assertEqual(aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=1_700_000_000 + 30 * 86400)[0], [])
         finally:
             aw.remove_tree = real
+
+    def test_clean_keeps_a_clone_with_unpushed_commits_unless_forced(self):
+        """WSL, 2026-12-20: clean deleted LI-AUDIT2's clone, whose verified archive was only in a local commit."""
+        import os as _os
+        import subprocess as _sp
+        root = pathlib.Path(self.w.cfg["work_root"])
+        remote = self.tmp / "remote.git"
+        _sp.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        ws = root / "o__r" / "LI-AUDIT2-20261220T172732"
+        _sp.run(["git", "clone", "-q", str(remote), str(ws)], check=True, capture_output=True)
+        g = lambda *a: _sp.run(["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                               capture_output=True)
+        g("commit", "-q", "--allow-empty", "-m", "base")
+        g("push", "-q", "origin", "HEAD")
+        g("commit", "-q", "--allow-empty", "-m", "verified archive")
+        _os.utime(ws, (1_700_000_000, 1_700_000_000))
+        later = 1_700_000_000 + 30 * 86400
+        gone, kept = aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=later)
+        self.assertEqual(gone, [])
+        self.assertEqual([c.split(" ", 1)[1] for c in kept[str(ws)]], ["verified archive"])
+        self.assertTrue(ws.exists())
+        gone, kept = aw.clean(self.w.cfg, 7, records=self.w.records, now_ts=later, force=True)
+        self.assertEqual((gone, kept), ([str(ws)], {}))
+        self.assertFalse(ws.exists())
 
     def test_operator_commands_also_write_the_loop_log(self):
         log = self.tmp / "worker.log"
