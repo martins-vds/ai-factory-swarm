@@ -152,6 +152,7 @@ humans, and approved for cutover.
 | 87 | Local sessions reach their test services through socket files: a relay outside Copilot's sandbox serves `.afs-local/s/<service>-<port>.sock`, and `afs-run` listens on the profile's loopback ports inside it while its command runs; `services.env` unchanged, no "Allow local network" | [0087](adr/0087-local-sessions-reach-services-through-socket-files.md) |
 | 88 | A dedicated WSL distribution is a local session's boundary: `sandbox: distro` runs Copilot without `--sandbox` in a distribution kept only for the worker, with Windows drives and interop off (`check` refuses otherwise); services by free loopback ports (`--reach ports`); `sandbox: none` is the same without the isolation checks, by the operator's choice; `sandbox: copilot` keeps ADR-0087 | [0088](adr/0088-a-dedicated-distribution-is-the-boundary.md) |
 | 89 | The source's runtime is checked and put first: `check_runtime` also checks `source.stacks` runtimes the target doesn't declare; `afs-session-setup runtimes` (cloud and local) exports the declared JDK as `JAVA_HOME`, found by the version it reports | [0089](adr/0089-the-sources-runtime-is-checked-and-put-first.md) |
+| 90 | Legacy builds run in a writable copy of the pinned source: `afs-source-copy DEST` copies `.source/<path>` without version control or build outputs, writable; the Characterizer builds only there | [0090](adr/0090-legacy-builds-run-in-a-writable-copy.md) |
 
 ---
 
