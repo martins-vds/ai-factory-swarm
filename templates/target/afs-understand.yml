@@ -59,12 +59,38 @@ jobs:
         id: lock
         run: |
           for k in repo sha path; do echo "$k=$(awk -v k="$k:" '$1==k{{print $2}}' .migration/source.lock)" >> "$GITHUB_OUTPUT"; done
+          r=$(awk '/^repo:/{{print $2}}' .migration/source.lock 2>/dev/null || true); echo "owner=${{r%%/*}}" >> "$GITHUB_OUTPUT"; echo "name=${{r#*/}}" >> "$GITHUB_OUTPUT"
+      # ADR-0098: read the source with a short-lived token from the AFS GitHub App when it is set up (variable
+      # AFS_APP_CLIENT_ID, secret AFS_APP_PRIVATE_KEY) and installed on the source repository. Otherwise
+      # SOURCE_READ_TOKEN (a personal token, fallback), otherwise this workflow's own token (public sources).
+      - name: Token for the source from the AFS GitHub App
+        id: source-app
+        if: vars.AFS_APP_CLIENT_ID != '' && steps.lock.outputs.owner != '' && steps.lock.outputs.repo != github.repository
+        continue-on-error: true   # the app isn't installed on the source repository: fall back
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{{{ vars.AFS_APP_CLIENT_ID }}}}
+          private-key: ${{{{ secrets.AFS_APP_PRIVATE_KEY }}}}
+          owner: ${{{{ steps.lock.outputs.owner }}}}
+          repositories: ${{{{ steps.lock.outputs.name }}}}
+          permission-contents: read
+      - name: Which credential reads the source
+        env:
+          APP: ${{{{ steps.source-app.outputs.token != '' }}}}
+          PAT: ${{{{ secrets.SOURCE_READ_TOKEN != '' }}}}
+          APP_SET: ${{{{ vars.AFS_APP_CLIENT_ID != '' }}}}
+        run: |
+          if [ "$APP" = "true" ]; then echo "Reading the source with a token from the AFS GitHub App (ADR-0098)."
+          elif [ "$PAT" = "true" ]; then
+            if [ "$APP_SET" = "true" ]; then why="the AFS GitHub App couldn't get a token for the source repository (is it installed there?)"; else why="the AFS GitHub App isn't set up"; fi
+            echo "::warning title=SOURCE_READ_TOKEN is the fallback::Reading the source with SOURCE_READ_TOKEN, because $why. A personal token expires; install the AFS GitHub App on the source repository (docs/operator-setup.md, ADR-0098)."
+          else echo "Reading the source with this workflow's own token (a public source needs nothing else)."; fi
       - name: Check out source (read-only, pinned)
         uses: actions/checkout@v5
         with:
           repository: ${{{{ steps.lock.outputs.repo }}}}
           ref: ${{{{ steps.lock.outputs.sha }}}}
-          token: ${{{{ secrets.SOURCE_READ_TOKEN || github.token }}}}   # public sources need no secret
+          token: ${{{{ steps.source-app.outputs.token || secrets.SOURCE_READ_TOKEN || github.token }}}}   # public sources need no secret
           path: .source
           persist-credentials: false
       - uses: actions/setup-node@v4
