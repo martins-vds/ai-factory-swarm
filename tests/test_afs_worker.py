@@ -270,6 +270,18 @@ class ControllerTest(unittest.TestCase):
             if old is not None:
                 os.environ["COPILOT_HOME"] = old
 
+    def test_an_earlier_sessions_closed_pr_on_the_branch_isnt_this_sessions(self):
+        # a rerun of LI-01 reported "opened 2 PRs": the other was the first run's, closed before it
+        launched = "2026-12-20T02:57:17+00:00"
+        old = {"number": 224, "state": "closed", "created_at": "2026-12-20T01:28:00Z"}
+        new = {"number": 227, "state": "open", "created_at": "2026-12-20T03:01:50Z"}
+        self.assertEqual(aw.session_pulls([old, new], launched), [new])
+        self.assertEqual(aw.session_pulls([new, dict(new, number=228)], launched), [new, dict(new, number=228)],
+                         "two PRs from this session are still two")
+        self.assertEqual(aw.session_pulls([old, new], None), [new], "an older record: open PRs only")
+        self.w.tick()
+        self.assertTrue(self.rec()["launched_at"].startswith("2026-12-18T21:00"))
+
     def test_a_session_that_pushes_and_opens_its_pr_is_delivered_and_forgotten(self):
         self.w.tick()
         self.push_and_open()
@@ -555,6 +567,20 @@ class RealProcessTest(unittest.TestCase):
         path.write_text(json.dumps(rec))
         return path, ws, logs
 
+    def test_copilots_exit_summary_goes_into_the_sessions_cost_record(self):
+        # the operator's point: Copilot prints credits and tokens as it exits (ADR-0082)
+        path, ws, logs = self.session_record(self.origin(), ["sh", "-c",
+            "mkdir -p .migration/costs && echo '{\"session_id\": \"s1\"}' > .migration/costs/s1.json && "
+            f"printf 'AI Credits 15.37 (4m 16s)\\nTokens     \\342\\206\\221 1.7m (1.6m cached, 72.3k written) "
+            f"\\342\\200\\242 \\342\\206\\223 9.9k (1.9k reasoning)\\n' >> {self.tmp / 'logs/session.log'}"])
+        aw.run_session(path)
+        record = json.loads((ws / ".migration/costs/s1.json").read_text())
+        self.assertEqual(record["session_id"], "s1")
+        self.assertEqual(record["copilot_summary"]["ai_credits"], 15.37)
+        self.assertEqual(record["copilot_summary"]["tokens"],
+                         {"input": 1700000, "cached": 1600000, "written": 72300, "output": 9900, "reasoning": 1900})
+        self.assertFalse(record["copilot_summary"]["verified"])
+
     def test_the_session_process_clones_branches_runs_the_agent_and_records_its_result(self):
         path, ws, logs = self.session_record(self.origin(), ["sh", "-c", "git branch --show-current > ran.txt"])
         self.assertEqual(aw.run_session(path), 0)
@@ -665,6 +691,15 @@ class RealProcessTest(unittest.TestCase):
         self.assertEqual(setup["command"][setup["command"].index("--reach") + 1], "ports")
         self.assertNotIn("--reach", aw.session_setup(self.tmp / "ws", self.tmp / "logs")["command"],
                          "older target harness copies don't know --reach")
+
+    def test_copilot_summary_parsing(self):
+        self.assertIsNone(aw.copilot_summary("nothing here"))
+        got = aw.copilot_summary("AI Credits 3 (12s)\nlater\nAI Credits 1,204.5\n")
+        self.assertEqual((got["ai_credits"], "duration" in got, "tokens" in got), (1204.5, False, False),
+                         "the last summary; parts it lacks are left out")
+        got = aw.copilot_summary("Tokens \u2191 812 \u2022 \u2193 40")
+        self.assertEqual(got["tokens"], {"input": 812, "output": 40})
+        self.assertEqual(aw.amount("1.25b"), 1250000000)
 
     def test_session_env_applies_exports_and_puts_the_newest_path_entry_first(self):
         env, path = self.tmp / "e", self.tmp / "p"
