@@ -23,8 +23,9 @@
 #                                    adopts them. --sessions also stops every session and hands its ticket off
 #   afs-worker stop --session S      stop one session (ticket HM-07, owner/repo#7 or #7) and hand it off;
 #                                    the loop and the other sessions carry on
-#   afs-worker drain                 claim nothing new; the loop exits once its sessions end
+#   afs-worker drain                 claim nothing new; waits until the loop exits once its sessions end
 #   afs-worker status                the loop and the sessions it holds
+#   afs-worker clean [--days N]      remove clones no session holds, older than N days (default 7)
 #   afs-worker logs [SESSION]        follow a session's log (ticket, owner/repo#7 or #7), or the loop's
 #   afs-worker update [VERSION]      download a release (latest by default), verify its checksum, install it
 #   afs-worker version
@@ -95,7 +96,7 @@ cmd_setup() {
 
 py() {
   [[ -x "$VENV/bin/python" ]] || die "no virtual environment at $VENV; run: afs-worker setup"
-  "$VENV/bin/python" "$HERE/afs-worker" "$@" --config "$CONFIG"
+  AFS_WORKER_LOG="$LOGFILE" "$VENV/bin/python" "$HERE/afs-worker" "$@" --config "$CONFIG"
 }
 
 worker() {
@@ -206,10 +207,11 @@ case "${1:-help}" in
   start) cmd_start ;;
   stop) shift; cmd_stop "$@" ;;
   drain) cmd_drain ;;
+  clean) shift; py clean "$@" ;;
   status) cmd_status ;;
   logs) shift; cmd_logs "$@" ;;
   update) shift; cmd_update "$@" ;;
   version) version ;;
-  help|-h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'; see: afs-worker help" ;;
 esac

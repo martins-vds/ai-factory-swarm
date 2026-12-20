@@ -699,6 +699,7 @@ class Worker:
         self.procs = procs or Procs()
         self.records = records or Records(cfg.get("state_dir") or "~/.afs-worker/sessions")
         self.self_cmd = self_cmd or [sys.executable, str(pathlib.Path(__file__).resolve())]
+        self.seen = set()          # sessions this loop launched or has already reported holding
 
     # -- leases on one issue
     def reap(self, repo, number, labels):
@@ -797,6 +798,10 @@ class Worker:
         self.release(repo, number, lease, final, problems)
         self.records.drop(rec)
         self.log(f"{repo}#{number}: {ticket} {final}")
+        if final == DELIVERED and rec.get("workspace"):
+            # the work is on its branch; a handed-off clone stays for a look (`afs-worker clean` removes it later)
+            shutil.rmtree(rec["workspace"], ignore_errors=True)
+            self.log(f"{repo}#{number}: removed the clone {rec['workspace']}")
         return final, problems
 
     # -- reconcile one session
@@ -832,8 +837,13 @@ class Worker:
                                      "it was stopped"])[0]
             expiry = parse_lease(rec["lease"])[1]
             if expiry - self.clock() <= dt.timedelta(minutes=self.cfg["lease_minutes"] * 2 / 3):
-                rec["lease"] = self.renew(repo, number, rec["lease"])
+                old_lease, rec["lease"] = rec["lease"], self.renew(repo, number, rec["lease"])
                 self.records.save(rec)
+                if rec["lease"] != old_lease:
+                    self.log(f"{repo}#{number}: {rec.get('ticket')} lease renewed to {rec['lease']}")
+            if (repo, number) not in self.seen:
+                self.seen.add((repo, number))
+                self.log(f"{repo}#{number}: {rec.get('ticket')} adopted: session pid {rec['pid']} still running")
             return "running"
         result = read_json(pathlib.Path(rec["logs"]) / "result.json")
         outcome = result["outcome"] if result else "lost: it ended without a result (killed or the machine restarted)"
@@ -866,6 +876,7 @@ class Worker:
                                        cwd=str(root), log=str(logs / "session.log"))
         rec.update(phase="running", pid=pid, start=start)
         self.records.save(rec)
+        self.seen.add((rec["repo"], rec["number"]))
         self.log(f"{rec['repo']}#{rec['number']}: session for {rec['ticket']} as {rec.get('role')} (pid {pid}); "
                  f"log {logs / 'session.log'}")
         return "launched"
@@ -969,6 +980,41 @@ class Worker:
                 self.records.drop(rec)
                 stopped.append(rec)
         return stopped
+
+
+def loop_log(path=None):
+    """For operator commands (`stop --session`): print, and add the line to the loop's log too, so worker.log
+    tells the whole story (the wrapper passes it as AFS_WORKER_LOG)."""
+    path = path or os.environ.get("AFS_WORKER_LOG")
+
+    def log(message):
+        line = f"{now().strftime('%Y-%m-%dT%H:%M:%SZ')} {message}"
+        print(line, flush=True)
+        if path:
+            try:
+                with open(os.path.expanduser(path), "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+    return log
+
+
+def clean(cfg, days, records=None, now_ts=None):
+    """Remove session clones under <work_root> that no held session uses and that are older than `days` days;
+    logs stay. Returns the folders removed."""
+    root = pathlib.Path(os.path.expanduser(cfg["work_root"]))
+    held = {str(pathlib.Path(r["workspace"])) for r in (records or Records(cfg["state_dir"])).all()
+            if r.get("workspace")}
+    cutoff = (now_ts if now_ts is not None else time.time()) - days * 86400
+    removed = []
+    for repo_dir in sorted(root.iterdir()) if root.is_dir() else []:
+        if not repo_dir.is_dir() or repo_dir.name == "logs":
+            continue
+        for ws in sorted(repo_dir.iterdir()):
+            if ws.is_dir() and str(ws) not in held and ws.stat().st_mtime < cutoff:
+                shutil.rmtree(ws, ignore_errors=True)
+                removed.append(str(ws))
+    return removed
 
 
 def session_log(cfg, which):
@@ -1146,7 +1192,8 @@ def configure(path, given, interactive, ask=None, say=None, hostname=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["check", "once", "run", "configure", "status", "drain", "abort", "session-log",
-                                    "_session"])
+                                    "clean", "_session"])
+    ap.add_argument("--days", type=float, default=7, help="clean: remove clones older than this many days")
     ap.add_argument("record", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("--config", default="~/.afs-worker/config.yaml")
     opts = ap.add_argument_group("configure", "each setting; a missing one is asked for, or unattended keeps "
@@ -1184,6 +1231,10 @@ def main(argv=None):
         (root / "draining").touch()
         print("draining: no new claims; the running worker stops once its sessions end")
         return 0
+    if a.cmd == "clean":
+        gone = clean(cfg, a.days)
+        print(f"removed {len(gone)} clone(s) older than {a.days:g} day(s)" + "".join(f"\n  {g}" for g in gone))
+        return 0
     if a.cmd == "session-log":
         try:
             if a.record:
@@ -1197,7 +1248,7 @@ def main(argv=None):
         return 0
     if a.cmd == "abort":
         try:
-            stopped = Worker(cfg).abort(a.record)
+            stopped = Worker(cfg, log=loop_log()).abort(a.record)
         except ValueError as e:
             print(f"afs-worker: {e}", file=sys.stderr)
             return 1
