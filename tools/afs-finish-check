@@ -302,10 +302,16 @@ def names_gate(run, gate):
     return re.search(rf"(?:^|_){re.escape(gate)}(?:_|$)", run) is not None
 
 
+# written by the hooks themselves as the session stops; the worker commits the cost record (LI-AUDIT2 rerun: the
+# finish check spent a block asking for its own record, which changes again right after)
+OWN_RECORDS = (".migration/evidence/finish-check/", ".migration/costs/")
+
+
 def uncommitted():
-    """Changed or new files git would commit (ignored and excluded ones aren't listed)."""
-    return [line[3:].strip().strip('"') for line in git("status", "--porcelain", "--untracked-files=all").splitlines()
-            if line.strip()]
+    """Changed or new files git would commit (ignored and excluded ones aren't listed), except the hooks' records."""
+    out = [line[3:].strip().strip('"') for line in git("status", "--porcelain", "--untracked-files=all").splitlines()
+           if line.strip()]
+    return [p for p in out if not p.startswith(OWN_RECORDS)]
 
 
 def unpushed():

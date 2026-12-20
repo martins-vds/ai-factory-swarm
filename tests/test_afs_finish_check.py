@@ -100,6 +100,16 @@ class FinishCheckTest(unittest.TestCase):
         out, _ = self.run_hook(session="s2")
         self.assertNotIn("uncommitted work", (out or {}).get("reason", ""))
 
+    def test_the_hooks_own_records_are_not_uncommitted_work(self):
+        """LI-AUDIT2 rerun: a block went on asking for the finish check's own record."""
+        self.write("src/wizard.py")
+        self.auditor_return("complete")
+        self.commit_all()
+        self.write(".migration/costs/s9.json", "{}")
+        self.write(".migration/evidence/finish-check/s9.json", "[]")
+        out, _ = self.run_hook()
+        self.assertNotIn("uncommitted work", (out or {}).get("reason", ""))
+
     def test_a_local_session_must_push(self):
         self.write("src/wizard.py")
         self.auditor_return("complete")

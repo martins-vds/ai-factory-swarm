@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,25 @@ def endpoint_graph(root, names):
         with contextlib.redirect_stdout(sys.stderr):
             enrich_graph.ENRICHERS[name](g, pathlib.Path(root))
     return doc
+
+
+@contextlib.contextmanager
+def tracked_copy():
+    """The checkout's files as git sees them (tracked, plus untracked ones not ignored), without what a session
+    keeps beside its code: a local session's venv lives in the clone, and its Django scanned as the target's
+    (LI-AUDIT2 rerun: 51 "new" entry points, Django's own commands)."""
+    d = pathlib.Path(tempfile.mkdtemp(prefix="afs-entry-head-"))
+    files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                           capture_output=True, text=True).stdout.split("\0")
+    try:
+        for f in filter(None, files):
+            src = pathlib.Path(f)
+            if src.is_file() and not src.is_symlink():
+                (d / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, d / f)
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 @contextlib.contextmanager
@@ -71,7 +91,8 @@ def main(argv=None):
         print("entry points: the profile names no target enrichers (graph.enrich.target); skipped")
         return 0
     import graph_gate
-    head = endpoint_graph(".", names)
+    with tracked_copy() as head_dir:
+        head = endpoint_graph(head_dir, names)
     with worktree(a.base) as base_dir:
         before = entry_names(endpoint_graph(base_dir, names))
     loose, _ = graph_gate.unowned(head["nodes"], head["edges"])     # the slices as this PR leaves them

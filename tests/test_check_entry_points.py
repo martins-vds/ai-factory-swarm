@@ -87,6 +87,29 @@ class EntryPoints(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("unowned=1 added_unowned=0", r.stdout)
 
+    def test_a_venv_in_the_clone_is_not_the_target(self):
+        """LI-AUDIT2 rerun: the session's venv inside the clone gave 51 "new" endpoints (Django's own)."""
+        d = self.repo()
+        venv = d / ".afs-local/venv/lib/python3.12/site-packages/thirdparty"
+        venv.mkdir(parents=True)
+        (venv / "__init__.py").write_text("")
+        (venv / "urls.py").write_text(URLS_MORE.replace("from . import views", "from src.info import views"))
+        cmds = venv / "management/commands"
+        cmds.mkdir(parents=True)
+        (cmds / "migrate.py").write_text("from django.core.management.base import BaseCommand\n\n\n"
+                                         "class Command(BaseCommand):\n    def handle(self, *a, **k):\n        pass\n")
+        with open(d / ".git/info/exclude", "a") as f:
+            f.write("/.afs-local/\n")
+        r = self.run_tool(d)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("added_unowned=0", r.stdout)
+
+    def test_an_uncommitted_route_counts(self):
+        d = self.repo()
+        (d / "src/info/urls.py").write_text(URLS_MORE)               # not committed yet
+        r = self.run_tool(d)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
     def test_no_enrichers_skips(self):
         d = self.repo(enrich=())
         self.commit(d, "src/info/urls.py", URLS_MORE)
