@@ -48,3 +48,10 @@ local worker's runs taught us:
   one label.
 - The runner needs `gh`, and `docker` for tickets whose profile declares test services. The job checks for both.
 - Each job works one issue. Parallelism comes from more runners; the leases keep two jobs off the same ticket.
+
+## Amendment: the pinned Copilot CLI is the one that runs
+
+The runner drills found the job installing Copilot CLI 1.0.105 and running 1.0.129: the CLI hands off to the
+newest build in the runner user's `~/.cache/copilot/pkg`, which the operator's own Copilot use fills. The job sets
+`COPILOT_AUTO_UPDATE=false` for every step, so sessions inherit it, and the install step fails unless
+`copilot --version` names the pinned version.

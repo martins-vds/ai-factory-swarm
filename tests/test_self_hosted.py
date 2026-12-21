@@ -117,3 +117,15 @@ class Installed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CopilotPinTest(unittest.TestCase):
+    """Runner drills: the job installed Copilot CLI 1.0.105 and ran 1.0.129 from the runner user's cache."""
+
+    def test_auto_update_is_off_for_the_job_and_the_version_is_checked(self):
+        import re as _re
+        text = (ROOT / "templates/target/afs-self-hosted.yml").read_text()
+        job_env = text.split("    env:\n", 1)[1].split("    steps:", 1)[0]
+        self.assertIn('COPILOT_AUTO_UPDATE: "false"', job_env)
+        self.assertRegex(text, _re.compile(r'case "\$v" in \*" \{copilot_cli_version\}"\*\) ;;'))
+        self.assertIn("exit 1;; esac", text.split("Copilot CLI {copilot_cli_version}", 1)[1].split("- name:", 1)[0])

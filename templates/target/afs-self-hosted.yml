@@ -40,6 +40,9 @@ jobs:
       pull-requests: write
     env:
       ISSUE: ${{{{ github.event.issue.number || inputs.issue }}}}
+      # The pinned Copilot CLI otherwise hands off to the newest build in the runner user's ~/.cache/copilot (the
+      # operator's own Copilot use): the job installed 1.0.105 and ran 1.0.129. Sessions inherit this.
+      COPILOT_AUTO_UPDATE: "false"
     steps:
       # Copilot's token first, from the runner's environment as it was before this job set anything.
       - name: Copilot CLI credential
@@ -109,7 +112,8 @@ jobs:
           prefix="$RUNNER_TEMP/afs-npm"
           npm install -g --prefix "$prefix" @github/copilot@{copilot_cli_version} > /dev/null
           echo "$prefix/bin" >> "$GITHUB_PATH"
-          "$prefix/bin/copilot" --version
+          v=$("$prefix/bin/copilot" --version); echo "$v"
+          case "$v" in *" {copilot_cli_version}"*) ;; *) echo "::error title=Copilot CLI isn't the pinned build::Expected {copilot_cli_version}, got: $v. COPILOT_AUTO_UPDATE=false should keep it (ADR-0099)."; exit 1;; esac
           command -v gh > /dev/null || {{ echo "::error title=No gh::The runner needs the GitHub CLI (gh) on its PATH (ADR-0099)."; exit 1; }}
           command -v docker > /dev/null || echo "::warning title=No docker::The runner has no docker: tickets whose profile declares test services will fail setup (ADR-0099)."
       - name: Worker configuration
