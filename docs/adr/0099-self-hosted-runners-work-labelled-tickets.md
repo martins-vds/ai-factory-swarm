@@ -62,3 +62,13 @@ DR-09: the workflow started by hand for an issue without the `afs:worker:self-ho
 and ended green, having done nothing. A run started by hand now labels the issue first, with the workflow's own
 token, whose events start no second job. And `afs-worker once --issue N` exits 1 with the reason when it starts
 nothing: closed, without the label, already delivered, handed off or claimed, or no declared ticket.
+
+## Amendment: a cancelled job hands its session off
+
+DR-10: cancelling the job let the runner kill every process it started, so nothing was left running, but the worker
+wrote nothing. The ticket stayed `afs:claimed` with a live lease, and the stopped session's cost was never
+recorded. The step now `exec`s the worker, so the runner's SIGINT reaches it rather than a shell waiting on it. A
+runner job's `once --issue` turns SIGINT or SIGTERM into a handoff: it stops the session, records its cost on its
+`afs/costs/<session>` branch, releases the lease and claim, and comments "the runner's job was cancelled". A step
+`if: cancelled()` runs `afs-worker abort` before the runner's process sweep, in case the worker was killed first.
+A local `once` keeps the default signal handling.

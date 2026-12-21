@@ -461,6 +461,57 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(w.records.all(), [])
         self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
 
+    def test_a_cancelled_runner_job_hands_its_session_off(self):
+        """DR-10: the runner's cancel killed everything; #286 stayed claimed with a live lease and no cost record."""
+        import signal as _signal
+        self.t.issues[7]["labels"] = ["afs:ticket", "afs:worker:self-hosted"]
+        w = worker(self.t, self.clock, procs=self.procs, tmp=self.tmp, label="afs:worker:self-hosted", only_issue=7)
+        before = _signal.getsignal(_signal.SIGINT)
+
+        def sleep(_):
+            raise aw.Cancelled("SIGINT")
+        w.sleep = sleep
+        with self.assertRaises(SystemExit) as e:
+            w.once()
+        self.assertEqual(e.exception.code, 130)
+        labels = self.t.labels("o/r", 7)
+        self.assertIn(aw.HANDOFF, labels)
+        self.assertNotIn(aw.CLAIMED, labels)
+        self.assertEqual([l for l in labels if aw.parse_lease(l)], [])
+        self.assertEqual(w.records.all(), [])
+        self.assertTrue(self.procs.stopped, "the session was stopped, so its cost gets recorded")
+        self.assertTrue(any(c[0] == "comment" and "the runner's job was cancelled (SIGINT)" in c[2] for c in self.t.calls))
+        self.assertIs(_signal.getsignal(_signal.SIGINT), before, "the handlers are put back")
+
+    def test_the_cancel_handler_names_the_signal_and_passes_the_broad_excepts(self):
+        import signal as _signal
+        with self.assertRaises(aw.Cancelled) as e:
+            aw._cancelled(_signal.SIGTERM, None)
+        self.assertEqual(str(e.exception), "SIGTERM")
+        self.assertFalse(issubclass(aw.Cancelled, Exception))
+
+    def test_a_local_once_keeps_the_default_signal_handling(self):
+        import signal as _signal
+        before = _signal.getsignal(_signal.SIGINT)
+        seen = []
+        def sleep(_):
+            seen.append(_signal.getsignal(_signal.SIGINT))
+            for r in self.w.records.all():
+                self.procs.end(r, "exit 1")
+        self.w.sleep = sleep
+        self.w.once()
+        self.assertTrue(seen)
+        self.assertTrue(all(h is before for h in seen))
+
+    def test_the_runner_job_execs_the_worker_and_hands_off_after_a_cancel(self):
+        text = (pathlib.Path(__file__).resolve().parents[1] / "templates/target/afs-self-hosted.yml").read_text()
+        work = text.split("- name: Work the ticket", 1)[1].split("- name:", 1)[0]
+        self.assertIn("exec python .migration/harness/tools/afs-worker once", work)
+        backstop = text.split("- name: Hand off a cancelled session", 1)[1].split("- name:", 1)[0]
+        self.assertIn("if: cancelled()", backstop)
+        self.assertIn("afs-worker abort --config", backstop)
+        self.assertLess(text.index("Hand off a cancelled session"), text.index("- name: Session log"))
+
     def test_abort_stops_every_session_and_hands_it_off(self):
         self.w.tick()
         pid = self.rec()["pid"]

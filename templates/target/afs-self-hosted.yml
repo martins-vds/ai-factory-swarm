@@ -146,8 +146,13 @@ jobs:
         run: gh api "repos/${{{{ github.repository }}}}/issues/$ISSUE/labels" -f "labels[]=afs:worker:self-hosted" > /dev/null
       - name: Work the ticket
         run: |
-          python .migration/harness/tools/afs-worker once --config "$AFS_WORKER_CONFIG" \
+          # exec: the runner's cancel signal reaches the worker, not a shell waiting on it (DR-10)
+          exec python .migration/harness/tools/afs-worker once --config "$AFS_WORKER_CONFIG" \
             --label afs:worker:self-hosted --issue "$ISSUE"
+      # If the worker was killed before it handed off: stop what's left and hand off, before the runner's sweep.
+      - name: Hand off a cancelled session
+        if: cancelled()
+        run: python .migration/harness/tools/afs-worker abort --config "$AFS_WORKER_CONFIG"
       - name: Session log
         if: always()
         run: |
