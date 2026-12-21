@@ -55,3 +55,10 @@ The runner drills found the job installing Copilot CLI 1.0.105 and running 1.0.1
 newest build in the runner user's `~/.cache/copilot/pkg`, which the operator's own Copilot use fills. The job sets
 `COPILOT_AUTO_UPDATE=false` for every step, so sessions inherit it, and the install step fails unless
 `copilot --version` names the pinned version.
+
+## Amendment: a run started by hand works its issue, or fails saying why
+
+DR-09: the workflow started by hand for an issue without the `afs:worker:self-hosted` label found no candidate
+and ended green, having done nothing. A run started by hand now labels the issue first, with the workflow's own
+token, whose events start no second job. And `afs-worker once --issue N` exits 1 with the reason when it starts
+nothing: closed, without the label, already delivered, handed off or claimed, or no declared ticket.

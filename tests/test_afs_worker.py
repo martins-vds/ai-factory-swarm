@@ -639,6 +639,25 @@ class ControllerTest(unittest.TestCase):
         self.assertIsNone(w.records.get("o/r", 8), "not the job's issue")
         self.assertIsNone(w.records.get("o/r", 7), "a local ticket isn't the runner's")
 
+    def test_a_self_hosted_job_says_why_it_worked_nothing(self):
+        """DR-09: a run started by hand for an issue without the label found no candidate and ended green."""
+        self.t.add_issue(9, body=BODY.replace("HM-07", "HM-09"))
+        w = self.new_worker(label="afs:worker:self-hosted", only_issue=9)
+        self.assertEqual(w.tick(), [])
+        self.assertIn("doesn't have the label `afs:worker:self-hosted`", w.why_not("o/r", 9))
+        self.t.issues[9]["labels"] = ["afs:ticket", "afs:worker:self-hosted", aw.DELIVERED]
+        self.assertIn("already delivered", w.why_not("o/r", 9))
+        self.t.issues[9]["state"] = "closed"
+        self.assertEqual(w.why_not("o/r", 9), "it is closed")
+
+    def test_a_self_hosted_workflow_labels_a_ticket_started_by_hand(self):
+        text = (pathlib.Path(__file__).resolve().parents[1] / "templates/target/afs-self-hosted.yml").read_text()
+        step = text.split("- name: Label the ticket", 1)[1].split("- name:", 1)[0]
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", step)
+        self.assertIn("GH_TOKEN: ${{{{ github.token }}}}", step, "its events start no second job")
+        self.assertIn("labels[]=afs:worker:self-hosted", step)
+        self.assertLess(text.index("- name: Label the ticket"), text.index("- name: Work the ticket"))
+
     def test_operator_commands_also_write_the_loop_log(self):
         log = self.tmp / "worker.log"
         aw.loop_log(str(log))("o/r#7: stopped by the operator")

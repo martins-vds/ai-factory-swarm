@@ -136,6 +136,14 @@ jobs:
           echo "AFS_WORKER_CONFIG=$dir/config.yaml" >> "$GITHUB_ENV"
       - name: Check the runner
         run: python .migration/harness/tools/afs-worker check --config "$AFS_WORKER_CONFIG"
+      # Started by hand: the issue gets the label the worker looks for, as if it had been labelled. Added with this
+      # workflow's own token, whose events start no workflow, so it doesn't start a second job (DR-09: without the
+      # label the job found nothing to work and ended green).
+      - name: Label the ticket
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{{{ github.token }}}}
+        run: gh api "repos/${{{{ github.repository }}}}/issues/$ISSUE/labels" -f "labels[]=afs:worker:self-hosted" > /dev/null
       - name: Work the ticket
         run: |
           python .migration/harness/tools/afs-worker once --config "$AFS_WORKER_CONFIG" \

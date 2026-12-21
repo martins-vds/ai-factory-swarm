@@ -1128,6 +1128,24 @@ class Worker:
             self.tick(admit=False)
         return started
 
+    def why_not(self, repo, number):
+        """Why `once --issue` started nothing for this issue (DR-09: a run started by hand for an issue without the
+        label found no candidate and ended green, having done nothing)."""
+        issue = self.t.issue(repo, number) or {}
+        labels = [l["name"] for l in issue.get("labels") or []]
+        if "pull_request" in issue:
+            return "it is a pull request, not a ticket"
+        if issue.get("state") != "open":
+            return "it is closed"
+        if self.cfg["label"] != LOCAL and self.cfg["label"] not in labels:
+            return f"it doesn't have the label `{self.cfg['label']}`"
+        for label, what in ((DELIVERED, "already delivered"), (HANDOFF, "handed off"), (CLAIMED, "claimed")):
+            if label in labels:
+                return f"it is {what} (`{label}`): remove that label to work it again"
+        if not parse_ticket(issue.get("body"))[0]:
+            return "its body declares no ticket (**Ticket:** or **Role:** ..., ticket)"
+        return "another worker claimed it first, or this worker is full"
+
     def run(self):
         while True:
             self.tick()
@@ -1496,7 +1514,11 @@ def main(argv=None):
         cfg["only_issue"] = a.issue
     w = Worker(cfg)
     if a.cmd == "once":
-        w.once()
+        started = w.once()
+        if a.issue and not started:
+            for repo in cfg["targets"]:
+                print(f"afs-worker: {repo}#{a.issue}: not worked: {w.why_not(repo, a.issue)}", file=sys.stderr)
+            return 1
         return 0
     return w.run()
 
