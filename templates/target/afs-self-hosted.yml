@@ -10,8 +10,9 @@
 #   AFS_APP_CLIENT_ID, secret AFS_APP_PRIVATE_KEY), then secret AFS_WORKER_TOKEN (a fine-grained personal token),
 #   then this workflow's own token. The own token's pushes start no CI on the session's PR, so it warns.
 # - Copilot: COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN, from a secret named COPILOT_GITHUB_TOKEN or from the
-#   runner's own environment. A fine-grained personal token with the Copilot Requests permission; Copilot CLI
-#   doesn't accept a classic one (ghp_) or an app token.
+#   runner's own environment: a fine-grained personal token with the Copilot Requests permission (Copilot CLI
+#   doesn't accept a classic one, ghp_, or an app token). Without one, the runner user's own Copilot CLI sign-in.
+#   The GitHub credential goes to gh through a job-local GH_CONFIG_DIR, never GH_TOKEN, which Copilot reads first.
 name: AFS self-hosted session
 
 on:
@@ -46,8 +47,10 @@ jobs:
         run: |
           tok="${{SECRET:-${{COPILOT_GITHUB_TOKEN:-${{GH_TOKEN:-${{GITHUB_TOKEN:-}}}}}}}}"
           if [ -z "$tok" ]; then
-            echo "::error title=No Copilot credential::Set a COPILOT_GITHUB_TOKEN secret, or COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN in the runner's environment: a fine-grained personal token with Copilot Requests (ADR-0099)."
-            exit 1
+            # no token: Copilot CLI uses the runner user's own sign-in (`copilot login`); the job sets no GH_TOKEN,
+            # which Copilot would read first
+            echo "::notice title=Copilot sign-in::No COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN: sessions use the runner user's Copilot CLI sign-in (ADR-0099)."
+            exit 0
           fi
           case "$tok" in ghp_*) echo "::error title=Classic token::Copilot CLI doesn't accept a classic personal token (ghp_). Use a fine-grained one with Copilot Requests."; exit 1;; esac
           echo "::add-mask::$tok"
@@ -74,8 +77,13 @@ jobs:
           elif [ -n "$PAT" ]; then tok="$PAT"; echo "::warning title=AFS_WORKER_TOKEN is the fallback::A personal token expires. Set up the AFS GitHub App: variable AFS_APP_CLIENT_ID and secret AFS_APP_PRIVATE_KEY (docs/operator-setup.md)."
           else tok="$OWN"; echo "::warning title=Workflow token::Pushes with this workflow's own token start no CI on the session's PR. Set up the AFS GitHub App, or the AFS_WORKER_TOKEN secret (ADR-0099)."; fi
           echo "::add-mask::$tok"
-          echo "GH_TOKEN=$tok" >> "$GITHUB_ENV"
-          # git and gh for this job only: a self-hosted runner's home is shared between jobs
+          # For gh (the worker's tracker calls, the agent's PR) and git (through gh), in a configuration for this job
+          # only, not GH_TOKEN: Copilot CLI reads GH_TOKEN before its own sign-in, and an app token can't use
+          # Copilot. A self-hosted runner's home is shared between jobs, so nothing goes there either.
+          gh_dir="$RUNNER_TEMP/afs-gh"; mkdir -p "$gh_dir"; chmod 700 "$gh_dir"
+          printf 'github.com:\n    oauth_token: %s\n    git_protocol: https\n    user: afs-worker\n' "$tok" > "$gh_dir/hosts.yml"
+          chmod 600 "$gh_dir/hosts.yml"
+          echo "GH_CONFIG_DIR=$gh_dir" >> "$GITHUB_ENV"
           cfg="$RUNNER_TEMP/afs-gitconfig"
           printf '[credential "https://github.com"]\n\thelper =\n\thelper = !gh auth git-credential\n[user]\n\tname = afs-worker\n\temail = afs-worker@users.noreply.github.com\n' > "$cfg"
           echo "GIT_CONFIG_GLOBAL=$cfg" >> "$GITHUB_ENV"

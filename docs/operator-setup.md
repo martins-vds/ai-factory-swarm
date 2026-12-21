@@ -201,7 +201,9 @@ and add the label again, or run the workflow by hand with the issue number.
    CLI for itself.
 2. **Copilot.** A fine-grained personal token with the Copilot Requests permission, either as the repository
    secret `COPILOT_GITHUB_TOKEN`, or as `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` in the runner's own
-   environment (its `.env` file). Copilot CLI doesn't accept a classic token (`ghp_`).
+   environment (its `.env` file). Without one, sign the runner's user in once with `copilot login`. Copilot CLI
+   doesn't accept a classic token (`ghp_`). Turn off Copilot's saved sandbox for that user (`/sandbox disable`):
+   the job runs unsandboxed, and the worker refuses while the saved setting would sandbox it anyway.
 3. **GitHub.** The AFS GitHub App, already set up for stack refresh: `AFS_APP_CLIENT_ID` and `AFS_APP_PRIVATE_KEY`.
    Without it, a fine-grained personal token as the secret `AFS_WORKER_TOKEN`, with Contents, Issues and Pull
    requests write on the target. The workflow's own token works too, but pushes made with it start no CI on the
