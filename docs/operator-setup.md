@@ -188,3 +188,24 @@ to data. Review them: templates and static pages are expected there; a screen th
   merge commit.
 - After the first push of the generated workflows, check that `Actions` lists them. A brand-new repo
   only picks up workflows once they are on the default branch.
+
+## Self-hosted runners (ADR-0099)
+
+Label an issue `afs:worker:self-hosted` and the **AFS self-hosted session** workflow works it on a self-hosted
+runner, the way the Copilot coding agent works an assigned issue. To work a ticket again, remove `afs:handoff`
+and add the label again, or run the workflow by hand with the issue number.
+
+1. **Runner.** Register a self-hosted runner on the target repository (Settings → Actions → Runners → New
+   self-hosted runner) and give it the label `afs-self-hosted`. Its machine needs `git`, `gh`, `bash` and Python 3,
+   plus `docker` if the profile declares test services. The job installs Python, Node, uv and the pinned Copilot
+   CLI for itself.
+2. **Copilot.** A fine-grained personal token with the Copilot Requests permission, either as the repository
+   secret `COPILOT_GITHUB_TOKEN`, or as `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` in the runner's own
+   environment (its `.env` file). Copilot CLI doesn't accept a classic token (`ghp_`).
+3. **GitHub.** The AFS GitHub App, already set up for stack refresh: `AFS_APP_CLIENT_ID` and `AFS_APP_PRIVATE_KEY`.
+   Without it, a fine-grained personal token as the secret `AFS_WORKER_TOKEN`, with Contents, Issues and Pull
+   requests write on the target. The workflow's own token works too, but pushes made with it start no CI on the
+   session's PR.
+
+The runner works one ticket per job, unsandboxed (`sandbox: none`): give it a machine of its own.
+

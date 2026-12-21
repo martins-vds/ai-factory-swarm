@@ -161,6 +161,7 @@ humans, and approved for cutover.
 | 96 | The PR's checks run in a session too: `afs-gates` (the PR gates under CI's run names, then the coupling guard), `afs-preflight` (every harness-check tool that needs only the checkout, kept in step with the workflow by a test), `check_pr_hygiene.py` (the three shell checks); the worker sets `AFS_BASE_REF`/`AFS_TICKET`/`AFS_ROLE`; the finish check runs preflight | [0096](adr/0096-the-pr-checks-run-in-a-session-too.md) |
 | 97 | Every local session's cost record reaches main: the worker also pushes it to `afs/costs/<session>`, and the costs workflow's `afs-costs collect` brings it in and deletes landed branches | [0097](adr/0097-every-session-record-reaches-main.md) |
 | 98 | The source is read with the AFS GitHub App first: Copilot setup steps, AFS understand and AFS snapshot ask the app for a Contents: Read token on the source repository, then fall back to `SOURCE_READ_TOKEN` (with a warning), then the workflow's own token | [0098](adr/0098-the-source-is-read-with-the-app-first.md) |
+| 99 | Self-hosted runners work labelled tickets: `afs:worker:self-hosted` starts a job on a runner labelled `afs-self-hosted` that runs the pinned worker for that issue (`once --label --issue`), with the cloud agent's pinned toolchain installed per job; GitHub App token, then `AFS_WORKER_TOKEN`; Copilot token from secret or runner env | [0099](adr/0099-self-hosted-runners-work-labelled-tickets.md) |
 
 ---
 

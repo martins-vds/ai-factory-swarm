@@ -67,7 +67,7 @@ TICKET = (re.compile(r"\*\*Ticket:\*\*\s*`([^`\s]+)`"),
 ROLE = re.compile(r"\*\*Role:\*\*\s*`(afs-[a-z-]+)`")
 BASE = re.compile(r"\*\*Base branch:\*\*\s*`([^`\s]+)`")
 STAMP = "%Y%m%dT%H%MZ"
-DEFAULTS = {"work_root": "~/afs-work", "interval": 60, "max_parallel": 3, "lease_minutes": 30,
+DEFAULTS = {"work_root": "~/afs-work", "interval": 60, "max_parallel": 3, "lease_minutes": 30, "label": LOCAL,
             "session_minutes": 120, "sandbox": "none",       # ADR-0093: the mode that has run real tickets
             "agent_command": ["copilot", "--sandbox", "--agent={agent}", "--allow-all-tools", "--no-ask-user",
                               "--log-dir={log_dir}", "-p", "{prompt}"]}
@@ -123,8 +123,8 @@ class GitHub:
             raise RuntimeError(f"gh api {method} {path}: {(r.stderr or r.stdout).strip()}")
         return json.loads(r.stdout) if r.stdout.strip() else None
 
-    def candidates(self, repo):
-        issues = self.gh(f"repos/{repo}/issues?labels={urllib.parse.quote(LOCAL)}&state=open&sort=created"
+    def candidates(self, repo, label=LOCAL):
+        issues = self.gh(f"repos/{repo}/issues?labels={urllib.parse.quote(label)}&state=open&sort=created"
                          "&direction=asc&per_page=100") or []
         return [i for i in issues if "pull_request" not in i]
 
@@ -887,10 +887,16 @@ class Worker:
         self.t.remove_label(repo, number, CLAIMED)
         for p in problems:
             self.log(f"{repo}#{number}: {p}")
+        where = ("Its session log is in the job's log." if os.environ.get("GITHUB_ACTIONS")
+                 else "Its session log stays on that machine (`afs-worker logs <ticket>`).")
         if final == HANDOFF:
             reasons = "\n".join(f"- {p}" for p in [*problems, *notes]) or "- no reason recorded"
-            self.t.comment(repo, number, f"The local worker `{self.me}` handed this ticket off:\n\n{reasons}\n\n"
-                                         "Its session log stays on that machine (`afs-worker logs <ticket>`).")
+            self.t.comment(repo, number, f"The worker `{self.me}` handed this ticket off:\n\n{reasons}\n\n{where}")
+        elif final == DELIVERED:
+            # WSL, LI-ACCEPT2: a delivery added no comment, so the issue's newest comment was an earlier run's
+            # out-of-date handoff note
+            done = "\n".join(f"- {n}" for n in notes) or "- the session's PR is linked from this issue"
+            self.t.comment(repo, number, f"The worker `{self.me}` delivered this ticket:\n\n{done}")
 
     def sweep(self, repo):
         """Delete repository lease labels past their expiry. A minute's grace covers clocks a little apart."""
@@ -937,6 +943,8 @@ class Worker:
             path = f".migration/handoffs/{ticket}.md"
             notes.append(f"the session wrote a handoff: [`{path}`](https://github.com/{repo}/blob/{branch}/{path})"
                          + (f" (PR #{pulls[0]['number']})" if pulls else ""))
+        if final == DELIVERED and pulls:
+            notes.append(f"PR #{pulls[0]['number']}")
         self.release(repo, number, lease, final, problems, notes)
         self.records.drop(rec)
         self.log(f"{repo}#{number}: {ticket} {final}")
@@ -963,13 +971,13 @@ class Worker:
         issue = self.t.issue(repo, number)
         labels = [l["name"] if isinstance(l, dict) else l for l in issue.get("labels") or []]
         running = rec.get("phase") == "running"
-        if issue.get("state") != "open" or LOCAL not in labels:
+        if issue.get("state") != "open" or self.cfg["label"] not in labels:
             # desired: no session. Closing the issue or removing afs:worker:local cancels it.
             if running:
                 self.stop_session(rec)
             self.release(repo, number, rec["lease"])
             self.records.drop(rec)
-            self.log(f"{repo}#{number}: cancelled (issue closed or {LOCAL} removed); session stopped")
+            self.log(f"{repo}#{number}: cancelled (issue closed or {self.cfg['label']} removed); session stopped")
             return "cancelled"
         if rec["lease"] not in labels:
             if running:
@@ -1094,7 +1102,10 @@ class Worker:
         started = []
         for repo in self.cfg["targets"]:
             try:
-                candidates = self.t.candidates(repo)
+                candidates = (self.t.candidates(repo, self.cfg["label"]) if self.cfg["label"] != LOCAL
+                              else self.t.candidates(repo))
+                if self.cfg.get("only_issue"):           # a self-hosted runner job works the one issue it was given
+                    candidates = [i for i in candidates if i["number"] == self.cfg["only_issue"]]
                 self.release_orphans(repo, candidates)
                 self.sweep(repo)
                 if admit and not self.draining():
@@ -1396,6 +1407,9 @@ def main(argv=None):
                                     "clean", "_session"])
     ap.add_argument("--days", type=float, default=7, help="clean: remove clones older than this many days")
     ap.add_argument("--force", action="store_true", help="clean: remove clones with unpushed commits too")
+    ap.add_argument("--label", help=f"once/run: work tickets with this label instead of {LOCAL} "
+                                    "(a self-hosted runner: afs:worker:self-hosted, ADR-0099)")
+    ap.add_argument("--issue", type=int, help="once: work only this issue number")
     ap.add_argument("record", nargs="?", help=argparse.SUPPRESS)
     ap.add_argument("--config", default="~/.afs-worker/config.yaml")
     opts = ap.add_argument_group("configure", "each setting; a missing one is asked for, or unattended keeps "
@@ -1470,6 +1484,10 @@ def main(argv=None):
     print(f"AFS-RESULT gate=worker-preflight worker={cfg.get('worker_id')} problems={len(problems)}")
     if problems or a.cmd == "check":
         return 1 if problems else 0
+    if a.label:
+        cfg["label"] = a.label
+    if a.issue:
+        cfg["only_issue"] = a.issue
     w = Worker(cfg)
     if a.cmd == "once":
         w.once()
