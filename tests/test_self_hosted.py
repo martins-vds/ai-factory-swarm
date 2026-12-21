@@ -38,6 +38,9 @@ class Trigger(unittest.TestCase):
         self.assertIn("github.event.label.name == 'afs:worker:self-hosted'", job["if"])
         self.assertEqual(job["runs-on"], ["self-hosted", "afs-self-hosted"])
         self.assertIn("issue", doc[True]["workflow_dispatch"]["inputs"], "run again by hand")
+        self.assertNotIn("concurrency", doc, "a workflow-level group queues every label event behind the job")
+        self.assertEqual(job["concurrency"]["group"], "afs-self-hosted-${{ github.event.issue.number || inputs.issue }}")
+        self.assertFalse(job["concurrency"]["cancel-in-progress"])
 
     def test_the_job_runs_the_pinned_worker_for_its_one_issue(self):
         run = step("Work the ticket")["run"]

@@ -24,13 +24,14 @@ on:
         description: "Issue number of the ticket to work"
         required: true
 
-concurrency:
-  group: afs-self-hosted-${{{{ github.event.issue.number || inputs.issue }}}}
-  cancel-in-progress: false
-
 jobs:
   session:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'afs:worker:self-hosted'
+    # At the job, after its `if`: the worker's own labels (claim, lease, delivered) also start this workflow, and
+    # a workflow-level group queued each behind the running job, to end cancelled (DR-05: 5 runs for 1 ticket).
+    concurrency:
+      group: afs-self-hosted-${{{{ github.event.issue.number || inputs.issue }}}}
+      cancel-in-progress: false
     runs-on: [self-hosted, afs-self-hosted]
     timeout-minutes: 240
     permissions:
