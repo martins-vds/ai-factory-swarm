@@ -138,7 +138,10 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(self.run_gates().returncode, 0)
         run_commit = self.sha
         self.git("checkout", "-q", "--orphan", "other")
+        # a tree of its own: the same tree, message and second would give the run's own commit id (a CI flake)
+        (self.repo / "src/other.py").write_text("other = 1\n")
         self.commit()
+        self.assertNotEqual(self.sha, run_commit)
         verified = self.verify(sha=run_commit)
         self.assertEqual(verified.returncode, 2)
         self.assertIn("isn't in this branch's history", verified.stderr)

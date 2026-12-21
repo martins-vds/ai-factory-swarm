@@ -83,10 +83,7 @@ async def run_step(client, name, prompt, a, out, lines):
                     tok[k] += getattr(data, k, None) or 0
             log.write(json.dumps({"t": round(time.time() - start, 2), "type": kind, "data": short(data)}) + "\n")
 
-        session = await client.create_session(
-            on_permission_request=PermissionHandler.approve_all, working_directory=str(a.dir),
-            skill_directories=[str(a.plugin / "understand-anything-plugin/skills")],
-            enable_config_discovery=True, **({"model": a.model} if a.model else {}))
+        session = await create_session(client, PermissionHandler.approve_all, a)
         session.on(on_event)
         error = None
         try:
@@ -105,6 +102,24 @@ async def run_step(client, name, prompt, a, out, lines):
               f"cache read {tok['cache_read_tokens']:,}",
               "- Tool calls: " + (", ".join(f"{k} {v}" for k, v in tools.most_common(12)) or "none"), ""]
     return error
+
+
+async def create_session(client, approve, a):
+    """A session with config discovery, as in CI. A user-level Copilot setup with extensions or experimental
+    features makes the SDK's runtime refuse discovery ("extensionSdkPath is required when standalone extensions
+    are requested", WSL 2026-12-20); then the session is created without it. The skills are passed explicitly
+    either way, so the build doesn't depend on discovery."""
+    kwargs = dict(on_permission_request=approve, working_directory=str(a.dir),
+                  skill_directories=[str(a.plugin / "understand-anything-plugin/skills")],
+                  **({"model": a.model} if a.model else {}))
+    try:
+        return await client.create_session(enable_config_discovery=True, **kwargs)
+    except Exception as exc:  # noqa: BLE001 (the SDK's JSON-RPC error type isn't public)
+        if "extensionSdkPath" not in str(exc):
+            raise
+        print("understand: the Copilot SDK refused config discovery on this machine (user-level extensions); "
+              "creating the session without it", flush=True)
+        return await client.create_session(enable_config_discovery=False, **kwargs)
 
 
 async def run(a):
