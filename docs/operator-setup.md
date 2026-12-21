@@ -205,6 +205,9 @@ and add the label again, or run the workflow by hand with the issue number.
    doesn't accept a classic token (`ghp_`). Turn off Copilot's saved sandbox for that user (`/sandbox disable`):
    the job runs unsandboxed, and the worker refuses while the saved setting would sandbox it anyway.
 3. **GitHub.** The AFS GitHub App, already set up for stack refresh: `AFS_APP_CLIENT_ID` and `AFS_APP_PRIVATE_KEY`.
+   The job also needs **Issues: Read and write** (claims and labels), on top of the Contents, Pull requests and
+   Workflows permissions stack refresh uses: add it on the app's **Permissions & events** page, then accept the
+   change on the installation (**Settings → Applications → Configure**). Without it, the app gives no token.
    Without it, a fine-grained personal token as the secret `AFS_WORKER_TOKEN`, with Contents, Issues and Pull
    requests write on the target. The workflow's own token works too, but pushes made with it start no CI on the
    session's PR.

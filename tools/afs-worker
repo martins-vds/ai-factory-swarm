@@ -927,11 +927,17 @@ class Worker:
         pushed = self.t.branch_exists(repo, branch)
         handoff = pushed and self.t.file_on_branch(repo, f".migration/handoffs/{ticket}.md", branch)
         if not pulls and pushed:
-            pr = self.t.open_pull(repo, branch, base, f"{ticket}: local session",
-                                  f"Ticket #{number} (`{ticket}`), worked locally by `{self.me}` (ADR-0080). "
-                                  f"The session pushed `{branch}` but opened no PR; the worker opened it.")
-            self.log(f"{repo}#{number}: opened PR #{pr['number']} for the session")
-            pulls = [pr]
+            try:
+                pr = self.t.open_pull(repo, branch, base, f"{ticket}: local session",
+                                      f"Ticket #{number} (`{ticket}`), worked locally by `{self.me}` (ADR-0080). "
+                                      f"The session pushed `{branch}` but opened no PR; the worker opened it.")
+                self.log(f"{repo}#{number}: opened PR #{pr['number']} for the session")
+                pulls = [pr]
+            except RuntimeError as e:
+                # DR-05 on the self-hosted runner: the credential couldn't create PRs, and every pass retried for
+                # 18 minutes until the job was cancelled. A PR that can't be opened is a handoff, said once.
+                problems.append(f"the session pushed `{branch}`, but the worker couldn't open its PR: "
+                                f"{str(e).splitlines()[0][:300]}")
         if not pulls and not problems:
             problems.append(f"the session pushed nothing ({outcome})")
         if outcome != "ok" and not any(outcome in p for p in problems):

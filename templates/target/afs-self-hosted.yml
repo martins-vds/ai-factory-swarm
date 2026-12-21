@@ -70,12 +70,17 @@ jobs:
       - name: GitHub credential for the worker
         env:
           APP: ${{{{ steps.app.outputs.token }}}}
+          APP_SET: ${{{{ vars.AFS_APP_CLIENT_ID != '' }}}}
           PAT: ${{{{ secrets.AFS_WORKER_TOKEN }}}}
           OWN: ${{{{ github.token }}}}
         run: |
+          if [ -z "$APP" ] && [ "$APP_SET" = "true" ]; then
+            # DR-05: the installation lacked Issues, so the token failed and the job fell back without a word
+            echo "::warning title=The AFS GitHub App gave no token::Its installation must grant Contents, Issues, Pull requests and Workflows: read and write (the step above says which failed). Falling back (docs/operator-setup.md, ADR-0099)."
+          fi
           if [ -n "$APP" ]; then tok="$APP"; echo "Working with a token from the AFS GitHub App (ADR-0099)."
           elif [ -n "$PAT" ]; then tok="$PAT"; echo "::warning title=AFS_WORKER_TOKEN is the fallback::A personal token expires. Set up the AFS GitHub App: variable AFS_APP_CLIENT_ID and secret AFS_APP_PRIVATE_KEY (docs/operator-setup.md)."
-          else tok="$OWN"; echo "::warning title=Workflow token::Pushes with this workflow's own token start no CI on the session's PR. Set up the AFS GitHub App, or the AFS_WORKER_TOKEN secret (ADR-0099)."; fi
+          else tok="$OWN"; echo "::warning title=Workflow token::Pushes with this workflow's own token start no CI on the session's PR, and it can open a PR only where the repository allows Actions to create pull requests. Set up the AFS GitHub App, or the AFS_WORKER_TOKEN secret (ADR-0099)."; fi
           echo "::add-mask::$tok"
           # For gh (the worker's tracker calls, the agent's PR) and git (through gh), in a configuration for this job
           # only, not GH_TOKEN: Copilot CLI reads GH_TOKEN before its own sign-in, and an app token can't use

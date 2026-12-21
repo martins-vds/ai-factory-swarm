@@ -662,6 +662,22 @@ class ControllerTest(unittest.TestCase):
         self.assertIn("delivered this ticket", note)
         self.assertRegex(note, r"PR #\d+")
 
+    def test_a_pr_the_worker_cant_open_is_a_handoff_not_a_retry_loop(self):
+        """DR-05 on the self-hosted runner: POST /pulls failed every pass for 18 minutes until the job was
+        cancelled, with the lease lapsing and no handoff."""
+        def refuse(*a, **k):
+            raise RuntimeError("gh api POST repos/o/r/pulls: GitHub Actions is not permitted to create or approve "
+                               "pull requests")
+        self.t.open_pull = refuse
+        self.w.tick()
+        self.t.branches.add("local/HM-07")
+        self.procs.end(self.rec())
+        self.w.tick()
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+        self.assertIsNone(self.rec(), "the session is finished, not retried")
+        note = next(c[2] for c in self.t.calls if c[0] == "comment" and c[1] == 7)
+        self.assertIn("couldn't open its PR: gh api POST repos/o/r/pulls: GitHub Actions is not permitted", note)
+
     def test_a_handoff_says_why_on_the_issue(self):
         self.w.tick()
         self.w.abort("o/r#7")

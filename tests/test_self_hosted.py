@@ -92,6 +92,12 @@ class GitHubCredential(unittest.TestCase):
                 cfg = pathlib.Path(out["GIT_CONFIG_GLOBAL"]).read_text()
                 self.assertIn("helper = !gh auth git-credential", cfg, "git uses gh, for this job only")
 
+    def test_an_app_that_gives_no_token_says_so(self):
+        """DR-05: the installation lacked Issues; the job fell back to its own token without a word."""
+        r, _ = run_step("GitHub credential for the worker", {"APP": "", "APP_SET": "true", "PAT": "", "OWN": "o"})
+        self.assertIn("The AFS GitHub App gave no token", r.stdout)
+        self.assertIn("Issues", r.stdout)
+
     def test_the_app_token_step_falls_through_when_the_app_cant_help(self):
         app = step("Token from the AFS GitHub App")
         self.assertTrue(app["continue-on-error"])
