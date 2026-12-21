@@ -1,7 +1,8 @@
 # AI Factory Swarm
 
 A fleet of AI agents that rewrites applications from one stack to another — language A → language B,
-or A → a newer A — with **high fidelity**, on codebases of any size.
+or A → a newer A — with **high fidelity**, on codebases of any size. Each stack pair needs a stack pack:
+see [Supported stack pairs](#supported-stack-pairs), then [Start a new migration](#start-a-new-migration).
 
 > **Preserve observable behavior. Re-architect freely behind it. Surface every quirk to a human.**
 
@@ -25,6 +26,130 @@ or A → a newer A — with **high fidelity**, on codebases of any size.
 6. **Accept each slice** — automated differential checks, then a human side-by-side check.
 7. **Final verification, UAT and cutover** — full audit, then test users verify the whole target next
    to the legacy app on a copy of production data; a human approves cutover.
+
+## Start a new migration
+
+You need: the **source** repo (read-only), an empty **target** repo you admin, `gh` signed in as a user with
+write access to both, Copilot CLI signed in, `uv`, and Docker for the test services.
+
+**Check the stack pair first.** Bootstrap installs one *stack pack* per migration, and the stack pair you are
+migrating must have one. See [Supported stack pairs](#supported-stack-pairs): today only Java EE → Python/Django
+has one.
+
+**1. Get the harness at a release, and clone the target.**
+
+```bash
+git clone https://github.com/martins-vds/ai-factory-swarm.git harness
+git -C harness checkout <commit>        # the release you install; the target records it in installed.json
+gh repo clone my-org/billing-target target
+```
+
+**2. Write the profile and the capability checklist** in `target/.migration/`. Start from the examples:
+[`examples/cargotracker/profile.yaml`](examples/cargotracker/profile.yaml) and
+[`capabilities.yaml`](examples/cargotracker/capabilities.yaml) (schemas: [`schemas/`](schemas/)). Either
+write them yourself, or let the Program Orchestrator do it: the intake steps of its
+[`afs-bootstrap`](skills/afs-bootstrap/SKILL.md) skill detect the stacks, try the characterization tiers and
+write both files. The parts you always fill in:
+
+```yaml
+# target/.migration/profile.yaml
+source:
+  repo: my-org/billing-legacy            # read-only
+  sha: 0123456789abcdef0123456789abcdef01234567   # pinned: the migration never sees a later commit
+  path: .
+  stacks: [java-8, jpa-hibernate, oracle-db]
+target:
+  repo: my-org/billing-target
+  stacks:
+    backend: [python-3.13, django-5]
+    frontend: [django-templates]
+    data: [postgresql-17]
+graph:                                   # copy the stack pack's "graph" block: bootstrap checks it
+  enrich: {source: [java-ee], target: [django]}
+signoff:
+  approvers: [your-login]                # whose approving review signs off a slice
+services:                                # required with target.stacks.data: the compose file the tests use
+  compose: compose.yaml
+  test: [db]
+```
+
+**3. Install the harness** into the target clone. Bootstrap validates the profile and checklist, installs the
+pinned agents, skills, tools and workflows, and opens an operator issue for each capability `gap`:
+
+```bash
+python harness/tools/bootstrap.py --target target \
+  --profile target/.migration/profile.yaml --capabilities target/.migration/capabilities.yaml \
+  --stack-pack harness/stacks/java-to-django.json --create-gap-issues
+```
+
+**4. Open the setup PR and merge it.** Bootstrap prints the operator checklist
+([docs/operator-setup.md](docs/operator-setup.md)): Actions settings, the Copilot coding agent, the AFS GitHub
+App, secrets. Do it while the PR is open. Merge the setup PR before any agent session runs: Copilot's setup
+steps only run from the default branch.
+
+```bash
+cd target && git switch -c afs-setup && git add .migration .github && git commit -m "Install the AI Factory Swarm"
+git push -u origin afs-setup && gh pr create --fill
+```
+
+**5. Build the source graph** and merge its PR. Analysis and planning need it (ADR-0020):
+
+```bash
+gh workflow run afs-understand.yml -f side=source
+gh run watch "$(gh run list --workflow afs-understand.yml --limit 1 --json databaseId -q '.[0].id')"
+```
+
+**6. Run the Program Orchestrator.** Start it from the target clone, with your own `gh` sign-in: it dispatches
+tickets, opens issues and merges, which agent sessions can't do.
+
+```bash
+copilot --agent=afs-program-orchestrator   # or start copilot and pick the agent with /agent
+# > Start the migration: plan the first slice.
+```
+
+**7. Choose where tickets run.** The orchestrator opens one issue per ticket. Who works it depends on what
+you do with the issue:
+
+| Where | How |
+|---|---|
+| Copilot coding agent (cloud) | Assign the issue to Copilot and pick the ticket's agent (`afs-migrator`, …) |
+| Your machine ([local workers](docs/local-workers.md)) | Label it `afs:worker:local`, with an `afs-worker` running (install below) |
+| Your self-hosted runner ([ADR-0099](docs/adr/0099-self-hosted-runners-work-labelled-tickets.md)) | Label it `afs:worker:self-hosted`, or run the **AFS self-hosted session** workflow with the issue number |
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/martins-vds/ai-factory-swarm/main/tools/install-afs-worker.sh \
+  | bash -s -- --target my-org/billing-target
+afs-worker start
+gh issue edit 42 --add-label afs:worker:local
+```
+
+Every agent PR waits for you: review it and merge it. Quirks come to you as issues, and each slice ends with
+your sign-off review.
+
+## Supported stack pairs
+
+A stack pair needs a **stack pack** in [`stacks/`](stacks/). Several harness gates also run per language,
+not just per profile command.
+
+| Source → target | Stack pack | Status |
+|---|---|---|
+| Java EE (JSF, EJB, JPA; Oracle) → Python 3.13 / Django 5 (PostgreSQL) | [`java-to-django.json`](stacks/java-to-django.json) | Supported: the Cargo Tracker pilot and the synthetic target |
+| C# / .NET → C# / .NET (for example ASP.NET MVC → ASP.NET Core) | none yet | **Not supported yet**; see below |
+
+**What another stack pair needs, for example C# → C#.** Each of these is harness work. Bootstrap records each
+missing one as a capability `gap`, and a gap stops the migration until it's met or waived:
+
+| Capability | Today | What C# → C# needs |
+|---|---|---|
+| Stack pack | Java EE → Django only | `stacks/dotnet-to-dotnet.json`: pinned .NET skills, the `graph` block, `source_build_outputs` (`bin/`, `obj/`) |
+| Graph data links ([`enrich_graph.py`](tools/enrich_graph.py), ADR-0020) | enrichers `java-ee` and `django` | An ASP.NET enricher: controllers and routes, Razor pages, EF Core / ADO.NET tables, reads and writes. Without it the graph gate can't pass |
+| Mutation testing ([`afs-mutation`](tools/afs-mutation)) | mutmut (Python) | Stryker.NET on changed code, with the same score rule |
+| Runtimes ([`check_runtime.py`](tools/check_runtime.py), [`afs-session-setup`](tools/afs-session-setup)) | Python, Node, Java | `dotnet-8` and so on: check the SDK, and select it in sessions |
+| Layering ([`check_layers.py`](tools/check_layers.py)) | Python imports | C# `using` directives and project references |
+| UI checks ([`check_ui.py`](tools/check_ui.py)) | Django templates with htmx | Razor views; optional |
+| Customer spec adapter ([`afs-spec`](tools/afs-spec)) | Django (`afs_spec_django.py`) | An ASP.NET Core adapter; optional |
+| Data snapshots ([`data_snapshot.py`](tools/data_snapshot.py)) | JDBC | Already generic over JDBC: add the SQL Server driver |
+| Build, tests, lint, coverage, CRAP | profile `gates` commands | Commands only: `dotnet build`, `dotnet test`, `dotnet format --verify-no-changes`, coverlet to lcov, then `lizard` (it reads C#) and [`crap.py`](tools/crap.py) |
 
 ## Three repositories
 
