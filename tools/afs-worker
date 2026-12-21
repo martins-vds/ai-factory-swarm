@@ -1108,10 +1108,16 @@ class Worker:
         started = []
         for repo in self.cfg["targets"]:
             try:
-                candidates = (self.t.candidates(repo, self.cfg["label"]) if self.cfg["label"] != LOCAL
-                              else self.t.candidates(repo))
                 if self.cfg.get("only_issue"):           # a self-hosted runner job works the one issue it was given
-                    candidates = [i for i in candidates if i["number"] == self.cfg["only_issue"]]
+                    # read directly: the label listing lags a label added seconds before (DR-09 retest: the job
+                    # started by hand labelled the issue, then listed by label and found nothing)
+                    one = self.t.issue(repo, self.cfg["only_issue"]) or {}
+                    names = [l["name"] if isinstance(l, dict) else l for l in one.get("labels") or []]
+                    candidates = [one] if one.get("state") == "open" and "pull_request" not in one \
+                        and self.cfg["label"] in names else []
+                else:
+                    candidates = (self.t.candidates(repo, self.cfg["label"]) if self.cfg["label"] != LOCAL
+                                  else self.t.candidates(repo))
                 self.release_orphans(repo, candidates)
                 self.sweep(repo)
                 if admit and not self.draining():
@@ -1164,7 +1170,7 @@ class Worker:
                 return f"it is {what} (`{label}`): remove that label to work it again"
         if not parse_ticket(issue.get("body"))[0]:
             return "its body declares no ticket (**Ticket:** or **Role:** ..., ticket)"
-        return "another worker claimed it first, or this worker is full"
+        return "another worker claimed it first, or this worker is full (see the lines above)"
 
     def run(self):
         while True:

@@ -690,6 +690,17 @@ class ControllerTest(unittest.TestCase):
         self.assertIsNone(w.records.get("o/r", 8), "not the job's issue")
         self.assertIsNone(w.records.get("o/r", 7), "a local ticket isn't the runner's")
 
+    def test_a_self_hosted_job_reads_its_issue_not_the_label_listing(self):
+        """DR-09 retest: the listing by label lagged the label the manual start had just added."""
+        self.t.add_issue(9, body=BODY.replace("HM-07", "HM-09"))
+        self.t.issues[9]["labels"] = ["afs:ticket", "afs:worker:self-hosted"]
+        w = self.new_worker(label="afs:worker:self-hosted", only_issue=9)
+        w.t.candidates = lambda *a, **k: []                  # the listing hasn't caught up
+        self.assertEqual(w.tick(), [("o/r", 9)])
+        self.t.issues[9]["labels"] = ["afs:ticket", "afs:worker:self-hosted", aw.DELIVERED]
+        w2 = self.new_worker(label="afs:worker:self-hosted", only_issue=9)
+        self.assertEqual(w2.tick(), [])
+
     def test_a_self_hosted_job_says_why_it_worked_nothing(self):
         """DR-09: a run started by hand for an issue without the label found no candidate and ended green."""
         self.t.add_issue(9, body=BODY.replace("HM-07", "HM-09"))
