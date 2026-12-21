@@ -112,6 +112,11 @@ async def create_session(client, approve, a):
     kwargs = dict(on_permission_request=approve, working_directory=str(a.dir),
                   skill_directories=[str(a.plugin / "understand-anything-plugin/skills")],
                   **({"model": a.model} if a.model else {}))
+    import logging
+    quiet = [logging.getLogger(n) for n in ("copilot", "asyncio")]
+    levels = [q.level for q in quiet]
+    for q in quiet:                     # the SDK logs the refusal's full traceback before raising it (WSL: twice)
+        q.setLevel(logging.CRITICAL)
     try:
         return await client.create_session(enable_config_discovery=True, **kwargs)
     except Exception as exc:  # noqa: BLE001 (the SDK's JSON-RPC error type isn't public)
@@ -120,6 +125,9 @@ async def create_session(client, approve, a):
         print("understand: the Copilot SDK refused config discovery on this machine (user-level extensions); "
               "creating the session without it", flush=True)
         return await client.create_session(enable_config_discovery=False, **kwargs)
+    finally:
+        for q, level in zip(quiet, levels):
+            q.setLevel(level)
 
 
 async def run(a):

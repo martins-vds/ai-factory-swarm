@@ -210,6 +210,13 @@ def base_cmd():
 def covering_tests(paths, src, test_targets):
     """Map each mutated file to the test node ids that execute it, from one per-test coverage run."""
     tmp = tempfile.mkdtemp(prefix="afs-cov-")
+    try:
+        return _covering_tests(paths, src, test_targets, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _covering_tests(paths, src, test_targets, tmp):
     env = dict(os.environ, COVERAGE_FILE=os.path.join(tmp, ".coverage"))
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
            f"--cov={src}", "--cov-context=test", "--cov-report="] + test_targets
@@ -228,7 +235,6 @@ def covering_tests(paths, src, test_targets):
             for ctxs in data.contexts_by_lineno(f).values():
                 tests |= {c.split("|")[0] for c in ctxs if c}
         out[p] = sorted(t for t in tests if t)
-    shutil.rmtree(tmp, ignore_errors=True)
     return out
 
 
@@ -434,14 +440,21 @@ def main():
     else:
         tmp = tempfile.mkdtemp(prefix="afs-mutation-")
         dirs = []
-        for i in range(len(groups)):
-            d = os.path.join(tmp, f"w{i}")
-            shutil.copytree(".", d, ignore=COPY_IGNORE, symlinks=True)
-            dirs.append(d)
-        with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
-            results = list(pool.map(lambda t: run_shard(t[0], t[1], t[2], runners, env),
-                                    [(i, dirs[i], groups[i]) for i in range(len(groups))]))
-        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            for i in range(len(groups)):
+                d = os.path.join(tmp, f"w{i}")
+                shutil.copytree(".", d, ignore=COPY_IGNORE, symlinks=True)
+                dirs.append(d)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        try:
+            with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
+                results = list(pool.map(lambda t: run_shard(t[0], t[1], t[2], runners, env),
+                                        [(i, dirs[i], groups[i]) for i in range(len(groups))]))
+        finally:
+            # a copy of the project per shard (WSL: five 823 MB folders left on a tmpfs /tmp by stopped runs)
+            shutil.rmtree(tmp, ignore_errors=True)
     killed = survived = skipped = 0
     locations, diffs = [], {}
     failed = [f for _, _, fs, _ in results for f in fs]
@@ -529,5 +542,9 @@ def write_survivors(locations, score, threshold, killed, survived, base, diffs=N
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--pytest"]:      # one mutant's test run, not a gate run: no AFS-TOOL line
         sys.exit(run_pytest(sys.argv[2:]))
+    import signal
+    # a stop (the worker's time limit, abort, cancel) sends TERM: exit through the `finally` blocks that remove
+    # the shard copies, instead of dying with them on disk
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     import afs_trace
     afs_trace.run(main)
