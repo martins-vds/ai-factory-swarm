@@ -34,10 +34,11 @@ OPTIONAL_GATES = ("spec",)   # ADR-0063: run when the profile declares it, after
 INPUTS = (".migration/profile.yaml", ".migration/source.lock", ".migration/harness/installed.json")
 REPORTS = ((".migration/evidence/", ".md"), (".migration/returns/", ".yaml"),
            (".migration/handoffs/", ".md"), (".migration/costs/", ".json"),
-           (".migration/evidence/acceptance-runs/", ".json"),
-           # the acceptance ticket's own output (ADR-0030); no gate reads it (synthetic LI-ACCEPT2: committing it
-           # invalidated the run it accepts)
-           (".migration/evidence/ticket-reconciliation/", ".yaml"))
+           (".migration/evidence/acceptance-runs/", ".json"))
+# Written after the run, and read by no gate, but part of every recorded input hash: runs before this rule hashed
+# the reconciliation files their commit had. So they may change after a run, but they stay in the hash (synthetic
+# LI-ACCEPT2: leaving them out of the hash broke verification of every earlier run).
+AFTER_RUN = REPORTS + ((".migration/evidence/ticket-reconciliation/", ".yaml"),)
 
 
 class EvidenceError(Exception):
@@ -61,8 +62,8 @@ def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
-def audit_output(path):
-    return any(path.startswith(prefix) and path.endswith(suffix) for prefix, suffix in REPORTS)
+def audit_output(path, rules=REPORTS):
+    return any(path.startswith(prefix) and path.endswith(suffix) for prefix, suffix in rules)
 
 
 def input_tree():
@@ -75,10 +76,10 @@ def input_tree():
 
 def clean_inputs():
     changed = git("diff", "--name-only", "-z", "HEAD").decode().split("\0")
-    if any(path and not audit_output(path) for path in changed):
+    if any(path and not audit_output(path, AFTER_RUN) for path in changed):
         raise EvidenceError("tracked execution inputs differ from HEAD")
     untracked = git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")
-    if any(path and not audit_output(path) for path in untracked):
+    if any(path and not audit_output(path, AFTER_RUN) for path in untracked):
         raise EvidenceError("untracked execution inputs are present")
 
 
@@ -382,7 +383,8 @@ def verify_at(out, commit, run_id, attempt):
     if subprocess.run(["git", "merge-base", "--is-ancestor", full, head]).returncode:
         raise EvidenceError(f"{commit[:12]} isn't in this branch's history: check out a branch that contains it")
     clean_inputs()                                      # nothing uncommitted may stand between the run and HEAD
-    since = [p for p in git("diff", "--name-only", "-z", full, head).decode().split("\0") if p and not audit_output(p)]
+    since = [p for p in git("diff", "--name-only", "-z", full, head).decode().split("\0")
+             if p and not audit_output(p, AFTER_RUN)]
     changed = [p for p in since if not p.startswith(LATER_OK)]
     if changed:
         raise EvidenceError(f"tracked execution inputs changed since {commit[:12]}: " + ", ".join(changed[:10])

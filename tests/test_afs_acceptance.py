@@ -245,6 +245,23 @@ class AcceptanceTest(unittest.TestCase):
         verified = self.verify(sha=run_commit)
         self.assertEqual(verified.returncode, 0, verified.stderr)
 
+    def test_reconciliation_files_stay_in_the_hash_of_earlier_runs(self):
+        """LI-ACCEPT2 after #315: leaving reconciliation YAML out of the input hash broke every run hashed before
+        the change (its commit already had 58.yaml, 64.yaml, ...). It may change after the run, but it is hashed."""
+        recon = self.repo / ".migration/evidence/ticket-reconciliation/64.yaml"
+        recon.parent.mkdir(parents=True)
+        recon.write_text("epic: 64\nissues: [old]\n")
+        self.commit()
+        self.env["GITHUB_SHA"] = self.sha
+        self.assertEqual(self.run_gates().returncode, 0)
+        run_commit = self.sha
+        self.assertFalse(m.audit_output(".migration/evidence/ticket-reconciliation/64.yaml"), "in the hash")
+        self.assertTrue(m.audit_output(".migration/evidence/ticket-reconciliation/64.yaml", m.AFTER_RUN))
+        recon.write_text("epic: 64\nissues: [new]\n")
+        self.commit()                                    # the acceptance ticket rewrites it after the run
+        verified = self.verify(sha=run_commit)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+
     def test_evidence_fixtures_are_execution_inputs_not_report_exemptions(self):
         fixture = self.repo / ".migration/evidence/slice/goldens.json"
         fixture.parent.mkdir(parents=True)
