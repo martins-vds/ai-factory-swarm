@@ -108,6 +108,34 @@ def changed_since_bases(pathspec=()):
     return set(paths or ())
 
 
+SIGNOFF_FIELDS = ("human_check", "human_check_issues", "human_check_issue", "human_check_due")
+
+
+def signoff_edit(path, role):
+    """A Program Orchestrator's sign-off ticket records the side-by-side result in the slice's acceptance return:
+    `acceptance.human_check` and its companions, nothing else (ADR-0031, ADR-0059). That is the one change a
+    session may make to another ticket's return (LI-SIGNOFF on the self-hosted runner: the finish check made the
+    session restore it, so its PR recorded no result). The approving review is still what signs off."""
+    if role != "afs-program-orchestrator" or not path.endswith(".afs-program-orchestrator.yaml"):
+        return False
+    base = os.environ.get("AFS_BASE_REF") or "origin/main"
+    try:
+        before = yaml.safe_load(git("show", f"{base}:{path}")) or {}
+        after = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError, subprocess.SubprocessError, ValueError):
+        return False
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    if not isinstance(before.get("acceptance"), dict) or not isinstance(after.get("acceptance"), dict):
+        return False
+
+    def without(doc):
+        doc = dict(doc)
+        doc["acceptance"] = {k: v for k, v in doc["acceptance"].items() if k not in SIGNOFF_FIELDS}
+        return doc
+    return before != after and without(before) == without(after)
+
+
 def net_changed_returns():
     """Return files this session changed (net)."""
     untracked = git("ls-files", "--others", "--exclude-standard", "--", ".migration/returns/")
@@ -409,7 +437,7 @@ def findings(ticket, role, changed, prompt):
         found.append(("mechanical", "stale-return",
                       f"`{ret_rel}` exists but this branch didn't update it. Update it with this session's gates "
                       "and PR, and commit it."))
-    others = [p for p in net_changed_returns() if p != ret_rel]
+    others = [p for p in net_changed_returns() if p != ret_rel and not signoff_edit(p, role)]
     if others:
         found.append(("mechanical", "other-returns:" + ",".join(others),
                       "You changed another role's or ticket's return file: " + ", ".join(f"`{p}`" for p in others)

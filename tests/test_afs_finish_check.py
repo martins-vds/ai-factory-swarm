@@ -79,6 +79,42 @@ class FinishCheckTest(unittest.TestCase):
             {"role": "afs-specialist-migrator", "ticket": "BK-05D", "issue": "o/r#291", "verdict": verdict,
              "handoff": handoff, "gates": {"mutation_changed": "n/a: no mutable code changed"}}))
 
+    def accepted_slice(self):
+        """An Orchestrator acceptance return already on main, asking for the human check."""
+        doc = {"role": "afs-program-orchestrator", "ticket": "LI-ACCEPT2", "issue": "o/r#256", "pr": "o/r#271",
+               "phase": 6, "acceptance": {"slice": "library-info", "human_check": "requested", "gates": "all-green"}}
+        path = ".migration/returns/LI-ACCEPT2.afs-program-orchestrator.yaml"
+        git(self.repo, "checkout", "-q", "main")
+        self.write(path, yaml.safe_dump(doc))
+        self.commit_all("acceptance")
+        git(self.repo, "push", "-q", "origin", "main")
+        git(self.repo, "fetch", "-q", "origin")
+        git(self.repo, "checkout", "-q", "-B", "local/LI-SIGNOFF")
+        return path, doc
+
+    def signoff_hook(self):
+        env = {**os.environ, "COPILOT_AGENT_PROMPT": "**Role:** `afs-program-orchestrator`, ticket `LI-SIGNOFF`"}
+        env.pop("AFS_TICKET", None)
+        r = subprocess.run([sys.executable, str(TOOL), "--hook"], cwd=self.repo, env=env, capture_output=True,
+                           text=True, input=json.dumps({"sessionId": "so"}))
+        return r.stdout
+
+    def test_a_signoff_ticket_may_record_the_human_check_in_the_acceptance_return(self):
+        """LI-SIGNOFF on the runner: the finish check made the session restore LI-ACCEPT2's return, so its PR
+        recorded no result. The human_check fields of an Orchestrator acceptance return are the one exception."""
+        path, doc = self.accepted_slice()
+        doc["acceptance"]["human_check"] = "passed"
+        doc["acceptance"]["human_check_issues"] = []
+        self.write(path, yaml.safe_dump(doc))
+        self.assertNotIn("another role's or ticket's return", self.signoff_hook())
+
+    def test_any_other_change_to_the_acceptance_return_is_still_refused(self):
+        path, doc = self.accepted_slice()
+        doc["acceptance"]["human_check"] = "passed"
+        doc["acceptance"]["gates"] = "rewritten"
+        self.write(path, yaml.safe_dump(doc))
+        self.assertIn("another role's or ticket's return", self.signoff_hook())
+
     def test_a_return_with_no_verdict_and_no_handoff_is_not_finished(self):
         """Synthetic LI-AUDIT2: `verdict: null`, `handoff: null` passed as clean."""
         self.write("src/wizard.py")
