@@ -35,8 +35,10 @@ local worker's runs taught us:
   - **GitHub** (claim, labels, clone, push, PR): a token from the AFS GitHub App, then secret `AFS_WORKER_TOKEN`,
     then the workflow's own token. The own token warns, because its pushes start no CI on the session's PR.
   - **Copilot:** `COPILOT_GITHUB_TOKEN`, from a secret of that name or from the runner's own
-    `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`. A classic personal token (`ghp_`) is refused, since
-    Copilot CLI doesn't accept one.
+    `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`. Without one, the runner user's own Copilot CLI sign-in.
+    A classic personal token (`ghp_`) is refused, since Copilot CLI doesn't accept one.
+  - **Kept apart:** the GitHub token reaches `gh` (and git, through `gh`) through a job-local `GH_CONFIG_DIR`,
+    never through `GH_TOKEN`. Copilot reads `GH_TOKEN` before its own sign-in, and an app token can't use Copilot.
 - **Sandbox:** `none`. The runner's machine is the boundary, as a cloud runner is for the coding agent.
 - **Comments.** The worker now comments on delivery too, naming the PR, not only on a handoff. A job's comment
   points at the job's log rather than a machine.

@@ -60,10 +60,14 @@ class CopilotCredential(unittest.TestCase):
                 self.assertEqual(out["COPILOT_GITHUB_TOKEN"], want)
                 self.assertIn(f"::add-mask::{want}", r.stdout)
 
-    def test_none_or_a_classic_token_fails_clearly(self):
-        r, _ = run_step("Copilot CLI credential", {})
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("No Copilot credential", r.stdout)
+    def test_without_a_token_the_runners_own_sign_in_is_used(self):
+        """WSL's runner: no token anywhere, but the runner user is signed in to Copilot CLI."""
+        r, out = run_step("Copilot CLI credential", {})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("COPILOT_GITHUB_TOKEN", out)
+        self.assertIn("runner user's Copilot CLI sign-in", r.stdout)
+
+    def test_a_classic_token_fails_clearly(self):
         r, _ = run_step("Copilot CLI credential", {"SECRET": "ghp_classic"})
         self.assertEqual(r.returncode, 1)
         self.assertIn("Classic token", r.stdout)
@@ -79,7 +83,10 @@ class GitHubCredential(unittest.TestCase):
             with self.subTest(want=want):
                 r, out = run_step("GitHub credential for the worker", env)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(out["GH_TOKEN"], want)
+                self.assertNotIn("GH_TOKEN", out, "Copilot reads GH_TOKEN before its own sign-in")
+                hosts = pathlib.Path(out["GH_CONFIG_DIR"], "hosts.yml").read_text()
+                self.assertIn(f"oauth_token: {want}\n", hosts)
+                self.assertEqual(oct(pathlib.Path(out["GH_CONFIG_DIR"], "hosts.yml").stat().st_mode)[-3:], "600")
                 if warns:
                     self.assertIn(warns, r.stdout)
                 cfg = pathlib.Path(out["GIT_CONFIG_GLOBAL"]).read_text()
