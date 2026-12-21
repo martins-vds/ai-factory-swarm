@@ -48,3 +48,27 @@ local worker's runs taught us:
   one label.
 - The runner needs `gh`, and `docker` for tickets whose profile declares test services. The job checks for both.
 - Each job works one issue. Parallelism comes from more runners; the leases keep two jobs off the same ticket.
+
+## Amendment: the pinned Copilot CLI is the one that runs
+
+The runner drills found the job installing Copilot CLI 1.0.105 and running 1.0.129: the CLI hands off to the
+newest build in the runner user's `~/.cache/copilot/pkg`, which the operator's own Copilot use fills. The job sets
+`COPILOT_AUTO_UPDATE=false` for every step, so sessions inherit it, and the install step fails unless
+`copilot --version` names the pinned version.
+
+## Amendment: a run started by hand works its issue, or fails saying why
+
+DR-09: the workflow started by hand for an issue without the `afs:worker:self-hosted` label found no candidate
+and ended green, having done nothing. A run started by hand now labels the issue first, with the workflow's own
+token, whose events start no second job. And `afs-worker once --issue N` exits 1 with the reason when it starts
+nothing: closed, without the label, already delivered, handed off or claimed, or no declared ticket.
+
+## Amendment: a cancelled job hands its session off
+
+DR-10: cancelling the job let the runner kill every process it started, so nothing was left running, but the worker
+wrote nothing. The ticket stayed `afs:claimed` with a live lease, and the stopped session's cost was never
+recorded. The step now `exec`s the worker, so the runner's SIGINT reaches it rather than a shell waiting on it. A
+runner job's `once --issue` turns SIGINT or SIGTERM into a handoff: it stops the session, records its cost on its
+`afs/costs/<session>` branch, releases the lease and claim, and comments "the runner's job was cancelled". A step
+`if: cancelled()` runs `afs-worker abort` before the runner's process sweep, in case the worker was killed first.
+A local `once` keeps the default signal handling.

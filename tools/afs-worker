@@ -1121,12 +1121,50 @@ class Worker:
         return started
 
     def once(self):
-        """Admit what fits once, then reconcile until every session has ended."""
+        """Admit what fits once, then reconcile until every session has ended.
+
+        A self-hosted runner's job (`--issue`) hands its session off when the job is cancelled: the runner signals
+        the step (SIGINT, then SIGTERM), then kills every process the job started. Without this the ticket stayed
+        claimed with a live lease, and the stopped session's cost was never recorded (DR-10)."""
+        if not self.cfg.get("only_issue"):
+            return self._once()
+        previous = {s: signal.signal(s, _cancelled) for s in (signal.SIGINT, signal.SIGTERM)}
+        try:
+            return self._once()
+        except Cancelled as c:
+            for s in previous:
+                signal.signal(s, signal.SIG_IGN)          # a second signal mustn't cut the handoff short
+            stopped = self.abort(reason=f"the runner's job was cancelled ({c})")
+            self.log(f"cancelled ({c}): handed off {', '.join(r['ticket'] for r in stopped) or 'nothing'}")
+            raise SystemExit(130)
+        finally:
+            for s, h in previous.items():
+                signal.signal(s, h)
+
+    def _once(self):
         started = self.tick(admit=True)
         while self.records.all():
             self.sleep(min(self.cfg["interval"], 15))
             self.tick(admit=False)
         return started
+
+    def why_not(self, repo, number):
+        """Why `once --issue` started nothing for this issue (DR-09: a run started by hand for an issue without the
+        label found no candidate and ended green, having done nothing)."""
+        issue = self.t.issue(repo, number) or {}
+        labels = [l["name"] for l in issue.get("labels") or []]
+        if "pull_request" in issue:
+            return "it is a pull request, not a ticket"
+        if issue.get("state") != "open":
+            return "it is closed"
+        if self.cfg["label"] != LOCAL and self.cfg["label"] not in labels:
+            return f"it doesn't have the label `{self.cfg['label']}`"
+        for label, what in ((DELIVERED, "already delivered"), (HANDOFF, "handed off"), (CLAIMED, "claimed")):
+            if label in labels:
+                return f"it is {what} (`{label}`): remove that label to work it again"
+        if not parse_ticket(issue.get("body"))[0]:
+            return "its body declares no ticket (**Ticket:** or **Role:** ..., ticket)"
+        return "another worker claimed it first, or this worker is full"
 
     def run(self):
         while True:
@@ -1137,7 +1175,7 @@ class Worker:
                 return 0
             self.sleep(self.cfg["interval"])
 
-    def abort(self, which=None):
+    def abort(self, which=None, reason="stopped by the operator"):
         """Stop sessions now and hand their tickets off: the one `which` names, or every session."""
         targets = [self.records.find(which)] if which else self.records.all()
         stopped = []
@@ -1147,10 +1185,18 @@ class Worker:
                     continue
                 if rec.get("phase") == "running":
                     self.stop_session(rec)
-                self.release(rec["repo"], rec["number"], rec["lease"], HANDOFF, ["stopped by the operator"])
+                self.release(rec["repo"], rec["number"], rec["lease"], HANDOFF, [reason])
                 self.records.drop(rec)
                 stopped.append(rec)
         return stopped
+
+
+class Cancelled(BaseException):
+    """A runner job's cancel signal (BaseException, so the passes' `except Exception` don't swallow it)."""
+
+
+def _cancelled(signum, _frame):
+    raise Cancelled(signal.Signals(signum).name)
 
 
 def loop_log(path=None):
@@ -1496,7 +1542,11 @@ def main(argv=None):
         cfg["only_issue"] = a.issue
     w = Worker(cfg)
     if a.cmd == "once":
-        w.once()
+        started = w.once()
+        if a.issue and not started:
+            for repo in cfg["targets"]:
+                print(f"afs-worker: {repo}#{a.issue}: not worked: {w.why_not(repo, a.issue)}", file=sys.stderr)
+            return 1
         return 0
     return w.run()
 

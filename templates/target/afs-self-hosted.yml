@@ -40,6 +40,9 @@ jobs:
       pull-requests: write
     env:
       ISSUE: ${{{{ github.event.issue.number || inputs.issue }}}}
+      # The pinned Copilot CLI otherwise hands off to the newest build in the runner user's ~/.cache/copilot (the
+      # operator's own Copilot use): the job installed 1.0.105 and ran 1.0.129. Sessions inherit this.
+      COPILOT_AUTO_UPDATE: "false"
     steps:
       # Copilot's token first, from the runner's environment as it was before this job set anything.
       - name: Copilot CLI credential
@@ -109,7 +112,8 @@ jobs:
           prefix="$RUNNER_TEMP/afs-npm"
           npm install -g --prefix "$prefix" @github/copilot@{copilot_cli_version} > /dev/null
           echo "$prefix/bin" >> "$GITHUB_PATH"
-          "$prefix/bin/copilot" --version
+          v=$("$prefix/bin/copilot" --version); echo "$v"
+          case "$v" in *" {copilot_cli_version}"*) ;; *) echo "::error title=Copilot CLI isn't the pinned build::Expected {copilot_cli_version}, got: $v. COPILOT_AUTO_UPDATE=false should keep it (ADR-0099)."; exit 1;; esac
           command -v gh > /dev/null || {{ echo "::error title=No gh::The runner needs the GitHub CLI (gh) on its PATH (ADR-0099)."; exit 1; }}
           command -v docker > /dev/null || echo "::warning title=No docker::The runner has no docker: tickets whose profile declares test services will fail setup (ADR-0099)."
       - name: Worker configuration
@@ -132,10 +136,23 @@ jobs:
           echo "AFS_WORKER_CONFIG=$dir/config.yaml" >> "$GITHUB_ENV"
       - name: Check the runner
         run: python .migration/harness/tools/afs-worker check --config "$AFS_WORKER_CONFIG"
+      # Started by hand: the issue gets the label the worker looks for, as if it had been labelled. Added with this
+      # workflow's own token, whose events start no workflow, so it doesn't start a second job (DR-09: without the
+      # label the job found nothing to work and ended green).
+      - name: Label the ticket
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{{{ github.token }}}}
+        run: gh api "repos/${{{{ github.repository }}}}/issues/$ISSUE/labels" -f "labels[]=afs:worker:self-hosted" > /dev/null
       - name: Work the ticket
         run: |
-          python .migration/harness/tools/afs-worker once --config "$AFS_WORKER_CONFIG" \
+          # exec: the runner's cancel signal reaches the worker, not a shell waiting on it (DR-10)
+          exec python .migration/harness/tools/afs-worker once --config "$AFS_WORKER_CONFIG" \
             --label afs:worker:self-hosted --issue "$ISSUE"
+      # If the worker was killed before it handed off: stop what's left and hand off, before the runner's sweep.
+      - name: Hand off a cancelled session
+        if: cancelled()
+        run: python .migration/harness/tools/afs-worker abort --config "$AFS_WORKER_CONFIG"
       - name: Session log
         if: always()
         run: |
