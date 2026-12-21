@@ -1486,3 +1486,39 @@ class StackedCharacterizerTest(unittest.TestCase):
     def test_a_partner_no_stacked_spec_uses_is_still_refused(self):
         problems = self.evidence([".migration/returns/LI-03.afs-migrator.yaml"])
         self.assertTrue(problems, "another ticket's return alone doesn't prove #219")
+
+
+class SignoffLandingTest(unittest.TestCase):
+    """LI-SIGNOFF: recording human_check: passed in LI-ACCEPT2's return made #256's landing proof fail."""
+
+    def test_a_later_human_check_edit_keeps_the_acceptance_landed(self):
+        import subprocess as _sp
+        import tempfile as _tf
+        import os as _os
+        import yaml as _yaml
+        d = pathlib.Path(_tf.mkdtemp())
+        g = lambda *a: _sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True,
+                               capture_output=True, text=True).stdout.strip()
+        g("init", "-q")
+        path = ".migration/returns/LI-ACCEPT2.afs-program-orchestrator.yaml"
+        doc = {"role": "afs-program-orchestrator", "ticket": "LI-ACCEPT2", "issue": "o/r#256", "pr": "o/r#271",
+               "phase": 6, "decisions": [], "dispatched": [], "awaiting_human": [], "next_step": "x",
+               "acceptance": {"slice": "library-info", "report": "r.md", "gates": "all-green",
+                              "human_check": "requested", "quirk_tickets": []}}
+        (d / ".migration/returns").mkdir(parents=True)
+        (d / path).write_text(_yaml.safe_dump(doc))
+        g("add", "-A")
+        g("commit", "-qm", "acceptance #271")
+        landed = g("rev-parse", "HEAD")
+        signed = dict(doc, acceptance=dict(doc["acceptance"], human_check="passed", human_check_issues=[]))
+        rewritten = dict(signed, acceptance=dict(signed["acceptance"], gates="rewritten"))
+        cwd = _os.getcwd()
+        _os.chdir(d)
+        try:
+            with mock.patch.object(ticket_guard, "_valid_return", side_effect=lambda text, p: _yaml.safe_load(text)):
+                self.assertTrue(ticket_guard._return_in_commit(path, signed, landed))
+                self.assertFalse(ticket_guard._return_in_commit(path, rewritten, landed), "only the human check")
+                other = dict(signed, role="afs-auditor")
+                self.assertFalse(ticket_guard._return_in_commit(path, other, landed))
+        finally:
+            _os.chdir(cwd)

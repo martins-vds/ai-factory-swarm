@@ -594,12 +594,28 @@ def _role_outcome_problem(doc, *, failed=False):
     return None
 
 
+SIGNOFF_FIELDS = ("human_check", "human_check_issues", "human_check_issue", "human_check_due")
+
+
+def _without_signoff(doc):
+    """An Orchestrator acceptance return without its human-check fields: a later sign-off PR records the human
+    check there (ADR-0031, ADR-0059), and that edit doesn't change what landed the acceptance (LI-SIGNOFF: #256's
+    proof failed once human_check said passed). The sign-off itself is check_signoff.py's to judge."""
+    if not isinstance(doc, dict) or doc.get("role") != "afs-program-orchestrator" \
+            or not isinstance(doc.get("acceptance"), dict):
+        return doc
+    out = dict(doc)
+    out["acceptance"] = {k: v for k, v in doc["acceptance"].items() if k not in SIGNOFF_FIELDS}
+    return out
+
+
 def _return_in_commit(path, doc, commit):
     try:
         committed = git("show", f"{commit}:{path}")
     except ValueError:
         return False
-    return _valid_return(committed, path) == doc
+    landed = _valid_return(committed, path)
+    return landed == doc or (landed is not None and _without_signoff(landed) == _without_signoff(doc))
 
 
 KILLED = {"cancelled", "timed_out", "failure"}
