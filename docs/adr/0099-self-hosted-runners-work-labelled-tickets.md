@@ -72,3 +72,6 @@ runner job's `once --issue` turns SIGINT or SIGTERM into a handoff: it stops the
 `afs/costs/<session>` branch, releases the lease and claim, and comments "the runner's job was cancelled". A step
 `if: cancelled()` runs `afs-worker abort` before the runner's process sweep, in case the worker was killed first.
 A local `once` keeps the default signal handling.
+
+The DR-09 retest found the label listing lagging a label added seconds before, so a runner job (`--issue`) now
+reads its one issue directly and checks its label there.
