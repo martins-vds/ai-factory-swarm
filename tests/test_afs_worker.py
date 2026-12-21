@@ -32,9 +32,9 @@ class FakeTracker:
         self.issues[number] = {"number": number, "body": body, "labels": list(labels)}
         self.at[number] = {}
 
-    def candidates(self, repo):
+    def candidates(self, repo, label=aw.LOCAL):
         return [{"number": n, "body": i["body"], "labels": [{"name": l} for l in i["labels"]]}
-                for n, i in sorted(self.issues.items()) if aw.LOCAL in i["labels"] and i.get("state", "open") == "open"]
+                for n, i in sorted(self.issues.items()) if label in i["labels"] and i.get("state", "open") == "open"]
 
     def labels(self, repo, n):
         return list(self.issues[n]["labels"])
@@ -627,6 +627,18 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(gone, [])
         self.assertIn("1 uncommitted file(s), e.g. notes.md", kept[str(ws)])
 
+    def test_a_self_hosted_job_works_only_its_issue_with_its_label(self):
+        """ADR-0099: the runner's job claims the one issue it was started for, by the self-hosted label."""
+        self.t.add_issue(8, body=BODY.replace("HM-07", "HM-08"))
+        self.t.add_issue(9, body=BODY.replace("HM-07", "HM-09"))
+        for n in (8, 9):
+            self.t.issues[n]["labels"] = ["afs:ticket", "afs:worker:self-hosted"]
+        w = self.new_worker(label="afs:worker:self-hosted", only_issue=9)
+        w.tick()
+        self.assertIsNotNone(w.records.get("o/r", 9))
+        self.assertIsNone(w.records.get("o/r", 8), "not the job's issue")
+        self.assertIsNone(w.records.get("o/r", 7), "a local ticket isn't the runner's")
+
     def test_operator_commands_also_write_the_loop_log(self):
         log = self.tmp / "worker.log"
         aw.loop_log(str(log))("o/r#7: stopped by the operator")
@@ -638,6 +650,17 @@ class ControllerTest(unittest.TestCase):
         self.assertIn("afs:lease:wsl-old:20261218T2000Z", self.t.deleted_labels, "expired: no live session holds it")
         self.assertNotIn("afs:lease:wsl-a:20991231T2359Z", self.t.deleted_labels)
         self.assertNotIn("afs:claimed", self.t.deleted_labels)
+
+    def test_a_delivery_says_so_on_the_issue_with_its_pr(self):
+        """WSL, LI-ACCEPT2: a delivery added no comment, so an earlier run's handoff note stayed the newest."""
+        self.w.tick()
+        self.push_and_open()
+        self.procs.end(self.rec())
+        self.w.tick()
+        self.assertIn(aw.DELIVERED, self.t.labels("o/r", 7))
+        note = next(c[2] for c in self.t.calls if c[0] == "comment" and c[1] == 7)
+        self.assertIn("delivered this ticket", note)
+        self.assertRegex(note, r"PR #\d+")
 
     def test_a_handoff_says_why_on_the_issue(self):
         self.w.tick()
