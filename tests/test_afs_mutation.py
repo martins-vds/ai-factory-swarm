@@ -438,3 +438,97 @@ class WriteFailureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+REPORT = {"schemaVersion": "1", "thresholds": {"high": 80, "low": 60}, "files": {
+    "/repo/src/BookCatalog/Books/ListBooks.cs": {"language": "cs", "source": "", "mutants": [
+        {"id": "1", "mutatorName": "Equality", "status": "Killed", "location": {"start": {"line": 10, "column": 5}}},
+        {"id": "2", "mutatorName": "Boolean", "status": "Survived", "replacement": "false",
+         "location": {"start": {"line": 12, "column": 9}}},
+        {"id": "3", "mutatorName": "String", "status": "NoCoverage", "location": {"start": {"line": 20, "column": 1}}},
+        {"id": "4", "mutatorName": "Arithmetic", "status": "Timeout", "location": {"start": {"line": 22, "column": 1}}},
+        {"id": "5", "mutatorName": "Linq", "status": "CompileError", "location": {"start": {"line": 30, "column": 1}}},
+    ]},
+    "/repo/src/Other/ListBooks.cs": {"language": "cs", "source": "", "mutants": [
+        {"id": "9", "mutatorName": "Equality", "status": "Survived", "location": {"start": {"line": 1, "column": 1}}}]},
+}}
+
+
+class StrykerReportTest(unittest.TestCase):
+    """ADR-0100: C# goes to Stryker.NET; its mutation-testing report is scored by mutmut's rule."""
+
+    def test_the_report_is_scored_like_mutmut_and_filtered_to_the_changed_files(self):
+        killed, survived, skipped, locs, diffs = m.score_from_report(REPORT, ["src/BookCatalog/Books/ListBooks.cs"])
+        self.assertEqual((killed, survived, skipped), (2, 2, 1), "timeout kills, no coverage survives")
+        self.assertEqual(locs, ["src/BookCatalog/Books/ListBooks.cs:12 Boolean 2",
+                                "src/BookCatalog/Books/ListBooks.cs:20 String 3"])
+        self.assertEqual(diffs["src/BookCatalog/Books/ListBooks.cs:12 Boolean 2"], "+ false")
+        self.assertEqual(m.score_from_report(REPORT)[:3], (2, 3, 1), "no filter: every file")
+
+    def run_main(self, d, paths, fake_run, py=False):
+        import contextlib
+        import io
+        import os
+        cwd = os.getcwd()
+        os.chdir(d)
+        try:
+            with mock.patch.object(m.shutil, "which", return_value="/usr/bin/dotnet"), \
+                    mock.patch.object(m.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(sys, "argv", ["afs-mutation", "--paths", ",".join(paths), "--jobs", "1"]), \
+                    mock.patch.dict(os.environ, {"AFS_TICKET": "BC-01"}), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                code = m.main()
+        finally:
+            os.chdir(cwd)
+        return code, out.getvalue()
+
+    def fake_stryker(self, calls, report=REPORT, rc=0):
+        import json
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[:3] == ["dotnet", "stryker", "--version"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="4.0.0", stderr="")
+            if cmd[:2] == ["dotnet", "stryker"]:
+                out = pathlib.Path(cmd[cmd.index("--output") + 1]) / "reports"
+                out.mkdir(parents=True)
+                if report is not None:
+                    (out / "mutation-report.json").write_text(json.dumps(report))
+                return subprocess.CompletedProcess(cmd, rc, stdout="Stryker done", stderr="")
+            raise AssertionError(cmd)
+        return run
+
+    def test_a_csharp_change_is_scored_from_stryker_and_survivors_are_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, ".migration").mkdir()
+            calls = []
+            code, out = self.run_main(d, ["src/BookCatalog/Books/ListBooks.cs"], self.fake_stryker(calls))
+            self.assertEqual(code, 1, out)                       # 0.5 < 0.8
+            self.assertIn("AFS-RESULT gate=mutation score=0.500 threshold=0.8 killed=2 survived=2", out)
+            run = next(c for c in calls if "--reporter" in c)
+            self.assertIn("**/ListBooks.cs", run)
+            self.assertEqual(run[run.index("--break-at") + 1], "0", "Stryker's own thresholds never decide")
+            text = pathlib.Path(d, ".migration/evidence/mutants/BC-01.md").read_text()
+            self.assertIn("ListBooks.cs:12 Boolean 2", text)
+            self.assertNotIn("Other", text)
+
+    def test_a_failed_stryker_run_has_no_score(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls = []
+            code, out = self.run_main(d, ["src/A.cs"], self.fake_stryker(calls, report=None, rc=1))
+            self.assertEqual(code, 2)
+            self.assertIn("score=n/a error=stryker-failed", out)
+
+    def test_without_stryker_the_gate_says_how_to_add_it(self):
+        def run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Could not execute because dotnet-stryker")
+        with tempfile.TemporaryDirectory() as d:
+            code, out = self.run_main(d, ["src/A.cs"], run)
+            self.assertEqual(code, 2)
+
+    def test_changed_files_and_excludes_cover_csharp(self):
+        self.assertIn(".cs", m.MUTABLE)
+        self.assertTrue(m.keep("src/BookCatalog/Books/ListBooks.cs", m.DEFAULT_EXCLUDE))
+        for generated in ("src/App/obj/Debug/X.cs", "src/App/Migrations/0001_Init.cs", "src/App/Form.Designer.cs",
+                          "tests/App.Tests/ListBooksTests.cs"):
+            self.assertFalse(m.keep(generated, m.DEFAULT_EXCLUDE), generated)
