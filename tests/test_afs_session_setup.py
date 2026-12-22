@@ -330,14 +330,15 @@ class DotnetTest(Base):
     def profile(self, want):
         return {**PROFILE, "target": {"stacks": {"backend": [f"dotnet-{want}"]}}}
 
-    def install_tool(self):
+    def install_tool(self, sdks=()):
         (self.root / ".migration/harness/tools/check_runtime.py").write_bytes(
             (ROOT / "tools/check_runtime.py").read_bytes())
+        # shadows any real dotnet on the PATH (GitHub's runners have several SDKs, an 11.x among them)
+        executable(self.bin / "dotnet", "#!/bin/sh\n" + "".join(f"echo '{v} [/usr/share/dotnet/sdk]'\n" for v in sdks))
 
     def test_an_sdk_on_the_path_is_used(self):
         self.harness(profile=self.profile("11"))
-        self.install_tool()
-        executable(self.bin / "dotnet", "#!/bin/sh\necho '11.0.100 [/usr/share/dotnet/sdk]'\n")
+        self.install_tool(sdks=["8.0.404", "11.0.100"])
         self.assertEqual(self.setup().run_steps(["runtimes"]), [])
         env = self.tmp / "session.env"
         self.assertNotIn("DOTNET_ROOT", env.read_text() if env.exists() else "")
