@@ -59,7 +59,7 @@ HARNESS_TOOLS = ["afs-run", "stack_refresh.py", "close_gap_issues.py", "check_ve
                  "enrich_graph.py", "graph_gate.py", "afs-cost-hook", "afs-costs",
                  "fog_rewalk.py", "check_slice_returns.py", "locks/graphify.lock",
                  "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup", "afs_sockets.py", "afs-source-copy", "check_entry_points.py", "afs-understand", "afs-gates", "afs-preflight", "check_pr_hygiene.py", "afs-worker"]
-HARNESS_TOOLS += ["graph_rules.py"] + sorted(f"rules/{p.name}" for p in (ROOT / "tools/rules").glob("*.yaml"))
+HARNESS_TOOLS += ["graph_rules.py", "stack_packs.py", "stack_gaps.py"] + sorted(f"rules/{p.name}" for p in (ROOT / "tools/rules").glob("*.yaml"))
 COPILOT_CLI_VERSION = "1.0.105"   # spike M1-1
 COPILOT_SDK_VERSION = "1.0.28"
 PIP_PACKAGES = "jsonschema pyyaml lizard tree-sitter==0.25.2 tree-sitter-c-sharp==0.23.5"   # tree-sitter: C# layering (ADR-0100)
@@ -481,6 +481,7 @@ def install_harness(target, lock):
         shutil.copyfile(ROOT / "tools" / t, dst)
         dst.chmod(0o755)
     shutil.copytree(ROOT / "schemas", h / "schemas")
+    shutil.copytree(ROOT / "stacks", h / "stacks")          # stack_packs.py / stack_gaps.py read them (ADR-0100)
     for plugin in lock.get("plugins", []):
         for p in plugin.get("patches", []):
             dst = h / "patches" / p
@@ -702,80 +703,26 @@ def check_release(allow_unreleased):
                              f"branch must not reach a target), or pass --allow-unreleased for a throwaway target")
 
 
-LAYERS = ("language", "framework", "bridge")
+from stack_packs import LAYERS, declared_stacks, pack_graph, profile_skill_names, select_packs  # noqa: E402,F401  (ADR-0100)
 
 
-def declared_stacks(profile):
-    """{side: [stack names]} from the profile's source.stacks and target.stacks (a list, or lists by role)."""
-    out = {}
-    for side in ("source", "target"):
-        stacks = (profile.get(side) or {}).get("stacks") or []
-        entries = stacks if isinstance(stacks, list) else [e for v in stacks.values() for e in (v or [])]
-        out[side] = [str(e).strip().lower() for e in entries]
-    return out
-
-
-def profile_skill_names(profile):
-    names = set()
-
-    def walk(node):
-        if isinstance(node, dict):
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            names.update(str(n) for n in node)
-    walk(profile.get("skills") or {})
-    return names
-
-
-def select_packs(profile, stacks_dir=None, forced=()):
-    """ADR-0100: the stack packs a profile selects, in layer order, then the packs given with --stack-pack.
-
-    A language or framework pack is selected for each side where one of the profile's declared stacks matches one
-    of its patterns; a bridge pack only when every side it names matches. A pack is also selected when the profile
-    names one of its skills (an explicit need), for its skills alone. Returns (packs, unmatched): each pack carries
-    `_sides`, the sides whose graph block applies, and `unmatched` lists the declared stacks no pack matched."""
-    import fnmatch
-    stacks_dir = pathlib.Path(stacks_dir or ROOT / "stacks")
-    declared = declared_stacks(profile)
-    named = profile_skill_names(profile)
-    chosen, matched = {}, set()
-    for path in sorted(stacks_dir.glob("*.json")):
-        pack = json.loads(path.read_text(encoding="utf-8"))
-        layer = pack.get("layer")
-        if layer not in LAYERS:
-            continue
-        hits = {}
-        for side, patterns in (pack.get("matches") or {}).items():
-            got = [st for st in declared.get(side, []) if any(fnmatch.fnmatchcase(st, pat) for pat in patterns)]
-            if got:
-                hits[side] = got
-        wanted = set(pack.get("matches") or {})
-        sides = sorted(hits) if layer != "bridge" else (sorted(hits) if wanted and set(hits) == wanted else [])
-        by_skill = any(sk["name"] in named for sk in pack.get("skills") or [])
-        if sides or by_skill:
-            for side in sides:
-                matched.update((side, st) for st in hits[side])
-            chosen[pack["stack"]] = dict(pack, _sides=sides, _path=str(path))
-    packs = sorted(chosen.values(), key=lambda p: (LAYERS.index(p["layer"]), p["stack"]))
-    for f in forced:
-        pack = json.loads(pathlib.Path(f).read_text(encoding="utf-8"))
-        if pack["stack"] in chosen:
-            continue
-        packs.append(dict(pack, _sides=sorted((pack.get("graph") or {}).get("enrich") or {}), _path=str(f)))
-        chosen[pack["stack"]] = pack
-    unmatched = {side: [st for st in sts if (side, st) not in matched] for side, sts in declared.items()}
-    return packs, unmatched
-
-
-def pack_graph(pack):
-    """A pack's graph block, limited to the sides it was selected for (ADR-0100)."""
-    want = pack.get("graph") or {}
-    sides = pack.get("_sides")
-    if sides is None:
-        return want
-    return {"enrich": {s: v for s, v in (want.get("enrich") or {}).items() if s in sides},
-            "require": {s: v for s, v in (want.get("require") or {}).items() if s in sides}}
+def check_stack_gaps(unmatched, caps_doc):
+    """ADR-0100: a declared stack no selected pack matches or covers is a capability gap. The checklist must name
+    it in a `stack-pack` entry (gap with its ticket, waived, or not applicable), so the gap stops the migration
+    as any other does (ADR-0012), and the onboarding flow drafts its pack (ADR-0101)."""
+    named = {}
+    for c in caps_doc.get("capabilities") or []:
+        if c.get("id") == "stack-pack":
+            for st in c.get("stacks") or []:
+                named[(c.get("applies_to"), str(st).strip().lower())] = c.get("status")
+    missing = [f"{side}: {st}" for side, sts in unmatched.items() for st in sts
+               if (side, st) not in named and ("both", st) not in named]
+    if missing:
+        raise BootstrapError(
+            "no stack pack matches or covers these declared stacks (ADR-0100):\n  " + "\n  ".join(missing) + "\n"
+            "Add a `stack-pack` capability to the checklist for each side, listing them under `stacks:`: "
+            "`status: gap` with `ticket: new` (bootstrap opens the issue; the onboarding flow drafts the pack, "
+            "ADR-0101), `waived` with the operator's reason, or `not-applicable` for a stack that needs nothing")
 
 
 def check_profile_graph(profile, packs):
@@ -871,10 +818,7 @@ def _bootstrap_locked(target, profile_path, caps_path, pack_paths, create_gap_is
     notes.append("stack packs: " + (", ".join(f"{p['stack']} ({p['layer'] if 'layer' in p else 'given'}"
                                           + (f", {'+'.join(p['_sides'])}" if p.get("_sides") else ", skills only")
                                           + ")" for p in packs) or "none"))
-    for side, sts in unmatched.items():
-        if sts:
-            notes.append(f"no stack pack matches {side} stack(s) {', '.join(sts)} (ADR-0100: a stack that needs "
-                         "graph rules, a runtime or skills is a capability gap)")
+    check_stack_gaps(unmatched, caps_doc)
 
     transaction_dir = pathlib.Path(tempfile.mkdtemp(prefix=TRANSACTION_PREFIX, dir=target))
     staging = transaction_dir / "stage"

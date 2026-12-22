@@ -12,6 +12,12 @@
       "django-*"
     ]
   },
+  "covers": [
+    "django-templates",
+    "htmx*",
+    "daisyui*",
+    "tailwind*"
+  ],
   "graph": {
     "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it.",
     "enrich": {
