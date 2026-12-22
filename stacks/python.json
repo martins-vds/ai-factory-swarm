@@ -1,0 +1,54 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "python",
+  "layer": "language",
+  "notes": "Language pack: Python. Coverage and performance skills. Split from java-to-django.json (ADR-0100).",
+  "matches": {
+    "source": [
+      "python-*"
+    ],
+    "target": [
+      "python-*"
+    ]
+  },
+  "sources": {
+    "awesome-copilot": {
+      "repo": "github/awesome-copilot",
+      "commit": "5269f7ea2d6c3a9bfda5ed878b6726cf509121fd",
+      "license": "MIT",
+      "licenseEvidence": "LICENSE"
+    },
+    "wshobson-agents": {
+      "repo": "wshobson/agents",
+      "commit": "7e2fb559cf4b824b27f1fec49fe88f7511066d26",
+      "license": "MIT",
+      "licenseEvidence": "LICENSE"
+    }
+  },
+  "skills": [
+    {
+      "name": "pytest-coverage",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/pytest-coverage",
+      "install": "upstream",
+      "roles": [
+        "migrator",
+        "verifier"
+      ],
+      "profile": "target.coverage"
+    },
+    {
+      "name": "python-performance-optimization",
+      "category": "stack",
+      "source": "wshobson-agents",
+      "path": "plugins/python-development/skills/python-performance-optimization",
+      "install": "upstream",
+      "roles": [
+        "verifier"
+      ],
+      "profile": "target.performance"
+    }
+  ]
+}

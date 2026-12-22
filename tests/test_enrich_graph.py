@@ -822,15 +822,20 @@ class SliceSchemaTest(unittest.TestCase):
 class BootstrapGraphTest(unittest.TestCase):
     def test_profile_must_state_the_stack_packs_graph_settings(self):
         import bootstrap
-        pack = json.loads((ROOT / "stacks/java-to-django.json").read_text())
-        good = {"graph": {"enrich": pack["graph"]["enrich"], "require": pack["graph"]["require"]}}
-        bootstrap.check_profile_graph(good, [pack])
+        packs = [dict(json.loads((ROOT / f"stacks/{n}.json").read_text()), _sides=[side])
+                 for n, side in (("java-ee", "source"), ("django", "target"))]
+        good = {"graph": {"enrich": {}, "require": {}}}
+        for pk in packs:
+            g = bootstrap.pack_graph(pk)
+            good["graph"]["enrich"].update(g["enrich"])
+            good["graph"]["require"].update(json.loads(json.dumps(g["require"])))
+        bootstrap.check_profile_graph(good, packs)
         with self.assertRaisesRegex(bootstrap.BootstrapError, "graph.enrich.source must include"):
-            bootstrap.check_profile_graph({"graph": {}}, [pack])
+            bootstrap.check_profile_graph({"graph": {}}, packs)
         weaker = json.loads(json.dumps(good))
         weaker["graph"]["require"]["target"]["edges"].remove("writes_to")
         with self.assertRaisesRegex(bootstrap.BootstrapError, r"require.target.edges must include \['writes_to'\]"):
-            bootstrap.check_profile_graph(weaker, [pack])
+            bootstrap.check_profile_graph(weaker, packs)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,46 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "postgresql",
+  "layer": "framework",
+  "notes": "Data framework pack: PostgreSQL on the target side. Review and optimization skills. Split from java-to-django.json (ADR-0100).",
+  "matches": {
+    "target": [
+      "postgresql-*"
+    ]
+  },
+  "sources": {
+    "awesome-copilot": {
+      "repo": "github/awesome-copilot",
+      "commit": "5269f7ea2d6c3a9bfda5ed878b6726cf509121fd",
+      "license": "MIT",
+      "licenseEvidence": "LICENSE"
+    }
+  },
+  "skills": [
+    {
+      "name": "postgresql-code-review",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/postgresql-code-review",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    },
+    {
+      "name": "postgresql-optimization",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/postgresql-optimization",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    }
+  ]
+}

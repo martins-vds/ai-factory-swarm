@@ -40,8 +40,8 @@ then go on. A missing harness at intake is the starting state, not a blocker (ev
    Write `.migration/capabilities.yaml`. Every unmet capability → an operator ticket (status `gap`).
    Source CRAP and coverage are `best_effort`.
 4. **Profile.** Write `.migration/profile.yaml` from the harness template: stacks, tier, graph commit,
-   patches, `graph.enrich` and `graph.require` (copy the stack pack's `graph` block; bootstrap refuses a
-   profile without them), risk-map exclusions (vendored/minified/generated code), stack skills, gate
+   patches, `graph.enrich` and `graph.require` (copy the `graph` block of each stack pack your stacks select,
+   for its side; bootstrap refuses a profile without them), risk-map exclusions (vendored/minified/generated code), stack skills, gate
    commands, thresholds (defaults unless the operator says otherwise), concurrency, context budgets, RTK
    edition, `layering` contracts from the architecture ADRs and, with a UI, `ui_checks` (ADR-0043).
    **With a data stack, write the test services now** (step 6's Test services paragraph): the profile's
@@ -51,8 +51,9 @@ then go on. A missing harness at intake is the starting state, not a blocker (ev
 5. **Install.** The dispatcher runs this step: the Copilot coding agent may not change `.github/agents/`,
    so in a cloud session you stop after steps 1–4, commit the profile and checklist, and hand off. The
    dispatcher runs the harness's `tools/bootstrap.py` from a checkout at the release being installed:
-   `--target <clone> --profile <profile> --capabilities <checklist> --stack-pack stacks/<pack>.json
-   --create-gap-issues`. A new gap gets `ticket: new`, and bootstrap opens its operator issue. Keep
+   `--target <clone> --profile <profile> --capabilities <checklist> --create-gap-issues`. It selects the stack
+   packs that match the profile's `source.stacks` and `target.stacks` (ADR-0100) and names any declared stack no
+   pack matches: one that needs graph rules, a runtime or skills is a capability gap. A new gap gets `ticket: new`, and bootstrap opens its operator issue. Keep
    `ticket` when the gap is later met or waived: the harness closes that issue from main. Bootstrap
    installs pinned role agents, skills, harness tools and schemas (with `installed.json`), RTK's hook,
    both instruction blocks, `copilot-setup-steps.yml` and the `afs-harness-check.yml` CI. Never hand-edit
