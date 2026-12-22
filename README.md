@@ -259,6 +259,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `graph_rules.py`: rule packs (ADR-0101): framework links written as tree-sitter queries plus what each match adds; `enrich_graph.py --enricher <pack>` or `--rules <file>` runs one
 - `stack_packs.py`: which stack packs a profile selects, by side, and the declared stacks no pack matches or covers (ADR-0100)
 - `stack_gaps.py`: the stack gap report from the profile and the built graph: unmatched stacks, per-language harness support, entry points that reach no data, provisional links (ADR-0101)
+- `stack_onboard.py`: draft a new stack pack in a harness clone (pack, rule pack, golden fixtures), and check every pack's rules against its fixtures (ADR-0101)
 - `graph_gate.py`: required node/edge types; every slice anchor reaches data; every entry point owned
 - `check_graph.py`: what a graph contains, for review
 - `check_graph_fresh.py`: graphs describe the code they claim to

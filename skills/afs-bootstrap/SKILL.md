@@ -53,7 +53,9 @@ then go on. A missing harness at intake is the starting state, not a blocker (ev
    dispatcher runs the harness's `tools/bootstrap.py` from a checkout at the release being installed:
    `--target <clone> --profile <profile> --capabilities <checklist> --create-gap-issues`. It selects the stack
    packs that match the profile's `source.stacks` and `target.stacks` (ADR-0100) and names any declared stack no
-   pack matches: one that needs graph rules, a runtime or skills is a capability gap. A new gap gets `ticket: new`, and bootstrap opens its operator issue. Keep
+   pack matches: one that needs graph rules, a runtime or skills is a capability gap. Bootstrap stops until the
+   checklist names it in a `stack-pack` entry; for a gap, load `afs-stack-onboarding` once the source graph is
+   built, to draft its pack in the harness. A new gap gets `ticket: new`, and bootstrap opens its operator issue. Keep
    `ticket` when the gap is later met or waived: the harness closes that issue from main. Bootstrap
    installs pinned role agents, skills, harness tools and schemas (with `installed.json`), RTK's hook,
    both instruction blocks, `copilot-setup-steps.yml` and the `afs-harness-check.yml` CI. Never hand-edit

@@ -179,6 +179,16 @@
       "notes": "Phase 0: prepare the target at intake; replaces the Bootstrapper role (ADR-0046)."
     },
     {
+      "name": "afs-stack-onboarding",
+      "category": "stack",
+      "path": "skills/afs-stack-onboarding",
+      "install": "harness",
+      "roles": [
+        "program-orchestrator"
+      ],
+      "notes": "Draft a missing stack pack in the harness from the gap report (ADR-0101)."
+    },
+    {
       "name": "afs-slice-acceptance",
       "category": "orchestration",
       "path": "skills/afs-slice-acceptance",
