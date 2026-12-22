@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""afs-mutation — the mutation gate: run mutmut on the changed (or given) code and enforce the score.
+"""afs-mutation — the mutation gate: mutate the changed (or given) code and enforce the score (mutmut for Python,
+Stryker.NET for C#).
 
 Usage (run it through afs-run so the run lands in the journal):
   afs-mutation [--changed-since REF | --all | --paths P1,P2] [--threshold X] [--src src]
@@ -41,6 +42,12 @@ Usage (run it through afs-run so the run lands in the journal):
   unit tests, so the score says how much of the code the customer's own cases pin down. It is a report:
   the line is `AFS-RESULT gate=spec-mutation …`, the exit is 0 whatever the score (2 on a tool error), and
   survivors go to `.migration/evidence/mutants/<ticket>.spec.md`. Slice acceptance runs it with --all.
+* **C# files** (ADR-0100) go to **Stryker.NET** (`dotnet stryker`, from the target's tool manifest), which reads
+  the target's `stryker-config.json` (solution, test projects). afs-mutation adds the files to mutate, the JSON
+  reporter and a scratch output folder, with Stryker's own thresholds off. Its report follows the
+  mutation-testing report schema (Stryker.NET, StrykerJS and Stryker4s write it), scored by the same rule:
+  Killed and Timeout are kills, Survived and NoCoverage survive, mutants that never ran (CompileError,
+  RuntimeError, Ignored) stay out. Python and C# files changed together give one score. --spec has no C# runner.
 * Survivors are evidence (ADR-0018): run for a ticket (`AFS_TICKET`, which `afs-run` sets) in a repo with
   `.migration/`, it also writes **every** surviving mutant to `.migration/evidence/mutants/<ticket>.md`
   (overwritten each run), so the next session or a handoff can act on them without re-running the gate.
@@ -62,7 +69,11 @@ import xml.etree.ElementTree as ET
 
 SPEC_TOOL = pathlib.Path(__file__).resolve().parent / "afs-spec"   # installed next to this tool
 DEFAULT_EXCLUDE = ["*/migrations/*", "*/settings.py", "*/settings/*", "*/wsgi.py", "*/asgi.py",
-                   "*/tests/*", "*/test_*.py", "*_test.py", "*/conftest.py"]
+                   "*/tests/*", "*/test_*.py", "*_test.py", "*/conftest.py",
+                   # C#: build output, generated code, EF migrations, test projects (ADR-0100)
+                   "*/bin/*", "*/obj/*", "*.Designer.cs", "*.g.cs", "*/Migrations/*", "*.Tests/*", "*Tests/*",
+                   "*Tests.cs", "*Test.cs"]
+MUTABLE = (".py", ".cs")
 
 
 def changed_files(since, src):
@@ -84,7 +95,7 @@ def changed_files(since, src):
         new = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "--", src],
                              capture_output=True, text=True)
         paths = sorted(set(r.stdout.split()) | set(new.stdout.split() if new.returncode == 0 else []))
-        return ref, [p for p in paths if p.endswith(".py")]
+        return ref, [p for p in paths if p.endswith(MUTABLE)]
     raise SystemExit("afs-mutation: no base ref found (tried --changed-since, $AFS_BASE, origin/main, main)")
 
 
@@ -114,6 +125,77 @@ def score_from_junit(xml_text):
         else:
             killed += 1
     return killed, survived, skipped, locations
+
+
+# The mutation-testing report schema (stryker-mutator/mutation-testing-elements), which Stryker.NET, StrykerJS and
+# Stryker4s write. The same score rule as mutmut's: untested (NoCoverage) counts as survived; a timeout is a kill;
+# mutants that never ran (compile or runtime errors, ignored) stay out of the score.
+REPORT_KILLED = {"Killed", "Timeout"}
+REPORT_SURVIVED = {"Survived", "NoCoverage"}
+
+
+def score_from_report(report, wanted=None):
+    """killed, survived, skipped, survivor locations and their diffs from a mutation-testing report (a dict).
+    `wanted`: repo-relative paths; a report file counts only when its path ends with one of them."""
+    def norm(path):
+        return [part for part in str(path).replace("\\", "/").split("/") if part not in ("", ".")]
+
+    def keep(path):
+        if not wanted:
+            return path
+        parts = norm(path)
+        for w in wanted:
+            wp = norm(w)
+            if parts[-len(wp):] == wp or wp[-len(parts):] == parts:
+                return w
+        return None
+
+    killed = survived = skipped = 0
+    locations, diffs = [], {}
+    for path, entry in sorted((report.get("files") or {}).items()):
+        rel = keep(path)
+        if rel is None:
+            continue
+        for m in entry.get("mutants") or []:
+            status = m.get("status")
+            if status in REPORT_KILLED:
+                killed += 1
+            elif status in REPORT_SURVIVED:
+                survived += 1
+                line = ((m.get("location") or {}).get("start") or {}).get("line", "?")
+                loc = f"{rel}:{line} {m.get('mutatorName') or ''} {m.get('id') or ''}".strip()
+                locations.append(loc)
+                if m.get("replacement") is not None:
+                    diffs[loc] = f"+ {m['replacement']}"
+            else:
+                skipped += 1
+    return killed, survived, skipped, locations, diffs
+
+
+def run_stryker(paths, env, extra=()):
+    """Stryker.NET on the given C# files (ADR-0100). It reads the target's stryker-config.json (solution, test
+    projects) from the repo root; afs-mutation adds the files to mutate, the JSON reporter and a scratch output
+    folder, and never lets Stryker's own thresholds decide. Returns (report dict or None, tail text)."""
+    out = tempfile.mkdtemp(prefix="afs-stryker-")
+    try:
+        cmd = ["dotnet", "stryker", "--reporter", "json", "--output", out, "--break-at", "0", *extra]
+        for p in paths:
+            cmd += ["--mutate", f"**/{pathlib.PurePath(p).name}"]   # filtered back to these paths in the report
+        run = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        tail = "\n".join((run.stdout + run.stderr).strip().splitlines()[-8:])
+        found = sorted(pathlib.Path(out).rglob("mutation-report.json"))
+        if run.returncode != 0 or not found:
+            return None, tail or f"dotnet stryker exited {run.returncode}"
+        import json
+        return json.loads(found[-1].read_text(encoding="utf-8")), tail
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def stryker_available(env):
+    if shutil.which("dotnet") is None:
+        return False
+    return subprocess.run(["dotnet", "stryker", "--version"], env=env, capture_output=True, text=True).returncode == 0
 
 
 _IGNORE_ANYWHERE = shutil.ignore_patterns(".git", ".mutmut-cache", "__pycache__", ".pytest_cache", "node_modules",
@@ -400,7 +482,7 @@ def main():
         base, paths = "explicit", [p for p in a.paths.split(",") if p]
     elif a.all:
         base = "all"
-        paths = [str(p) for p in pathlib.Path(a.src).rglob("*.py")]
+        paths = [str(p) for p in pathlib.Path(a.src).rglob("*") if p.suffix in MUTABLE]
     else:
         base, paths = changed_files(a.changed_since, a.src)
     paths = sorted(p for p in paths if keep(p, excludes))
@@ -409,6 +491,34 @@ def main():
         print(f"AFS-RESULT gate={gate} score=n/a reason=no-mutable-code-changed base={base}")
         return 0
 
+    cs_paths = [p for p in paths if p.endswith(".cs")]
+    paths = [p for p in paths if p.endswith(".py")]
+    cs = None                                   # (killed, survived, skipped, locations, diffs) for the C# files
+    if cs_paths:
+        if a.spec:
+            print(f"afs-mutation: --spec has no C# runner yet; {len(cs_paths)} C# file(s) left out", file=sys.stderr)
+        else:
+            defaults, _ = services_env(a.profile)
+            cs_env = {**defaults, **os.environ}
+            if not stryker_available(cs_env):
+                print("afs-mutation: C# files changed, and `dotnet stryker` isn't available: add dotnet-stryker to "
+                      "the target's tool manifest (dotnet new tool-manifest; dotnet tool install dotnet-stryker)",
+                      file=sys.stderr)
+                return 2
+            report, tail = run_stryker(cs_paths, cs_env)
+            if report is None:
+                print(f"afs-mutation: Stryker.NET failed; its mutants were not tested:\n{tail}", file=sys.stderr)
+                print(f"AFS-RESULT gate={gate} score=n/a error=stryker-failed failed_files={len(cs_paths)} "
+                      f"files={len(cs_paths) + len(paths)} base={base}")
+                write_failure([(p, tail) for p in cs_paths], base)
+                return 2
+            cs = score_from_report(report, cs_paths)
+    if not paths and cs is None:
+        print(f"AFS-RESULT gate={gate} score=n/a reason=no-runner-for-language files={len(cs_paths)} base={base}")
+        return 0
+    if not paths:
+        return finish(a, gate, cs, threshold, cs_paths, base, 1,
+                      "Stryker.NET (the target's stryker-config.json)", "dotnet stryker")
     if shutil.which("mutmut") is None:
         print("afs-mutation: mutmut is not installed", file=sys.stderr)
         return 2
@@ -455,8 +565,8 @@ def main():
         finally:
             # a copy of the project per shard (WSL: five 823 MB folders left on a tmpfs /tmp by stopped runs)
             shutil.rmtree(tmp, ignore_errors=True)
-    killed = survived = skipped = 0
-    locations, diffs = [], {}
+    killed, survived, skipped, locations, diffs = cs or (0, 0, 0, [], {})
+    locations, diffs = list(locations), dict(diffs)
     failed = [f for _, _, fs, _ in results for f in fs]
     if failed:
         for path, tail in failed:
@@ -473,21 +583,28 @@ def main():
         k, s_, sk, locs = score_from_junit(xml_text)
         killed, survived, skipped = killed + k, survived + s_, skipped + sk
         locations += locs
+    return finish(a, gate, (killed, survived, skipped, locations, diffs), threshold, cs_paths + paths, base,
+                  len(groups), selection, runners[paths[0]])
+
+
+def finish(a, gate, counts, threshold, paths, base, jobs, selection, runner):
+    """The score, the result line and the survivors file, for every driver alike (ADR-0100)."""
+    killed, survived, skipped, locations, diffs = counts
     total = killed + survived
     score = killed / total if total else 1.0
     ok = score >= threshold
     if a.spec:
         print(f"afs-mutation: spec score={score:.3f} killed={killed} survived={survived} skipped={skipped} "
-              f"files={len(paths)} jobs={len(groups)} base={base} (a report: mutants only the customer spec ran)")
+              f"files={len(paths)} jobs={jobs} base={base} (a report: mutants only the customer spec ran)")
         print(f"AFS-RESULT gate=spec-mutation score={score:.3f} killed={killed} survived={survived} "
               f"files={len(paths)} base={base}")
     else:
         print(f"afs-mutation: {'ok' if ok else 'FAILED'} score={score:.3f} threshold={threshold} "
-              f"killed={killed} survived={survived} skipped={skipped} files={len(paths)} jobs={len(groups)} base={base}")
+              f"killed={killed} survived={survived} skipped={skipped} files={len(paths)} jobs={jobs} base={base}")
         # The harness result line (ADR-0017): afs-run journals it; validate.py checks return files against it.
         print(f"AFS-RESULT gate=mutation score={score:.3f} threshold={threshold} killed={killed} survived={survived} "
               f"files={len(paths)} base={base}")
-    print(f"  tests: {selection}; runner for {paths[0]}: {runners[paths[0]][:300]}")
+    print(f"  tests: {selection}; runner for {paths[0]}: {runner[:300]}")
     for loc in locations[:30]:
         print(f"  survived: {loc}")
     write_survivors(locations, score, threshold, killed, survived, base, diffs, suffix=".spec" if a.spec else "")
