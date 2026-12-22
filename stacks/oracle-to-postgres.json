@@ -1,0 +1,73 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "oracle-to-postgres",
+  "layer": "bridge",
+  "notes": "Bridge pack: Oracle Database to PostgreSQL. Selected when the source declares Oracle and the target PostgreSQL, or when the profile names one of its skills. Split from java-to-django.json (ADR-0100).",
+  "matches": {
+    "source": [
+      "oracle*"
+    ],
+    "target": [
+      "postgresql-*"
+    ]
+  },
+  "sources": {
+    "awesome-copilot": {
+      "repo": "github/awesome-copilot",
+      "commit": "5269f7ea2d6c3a9bfda5ed878b6726cf509121fd",
+      "license": "MIT",
+      "licenseEvidence": "LICENSE"
+    }
+  },
+  "skills": [
+    {
+      "name": "reviewing-oracle-to-postgres-migration",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/reviewing-oracle-to-postgres-migration",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    },
+    {
+      "name": "migrating-oracle-to-postgres-stored-procedures",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/migrating-oracle-to-postgres-stored-procedures",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    },
+    {
+      "name": "planning-oracle-to-postgres-migration-integration-testing",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/planning-oracle-to-postgres-migration-integration-testing",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    },
+    {
+      "name": "creating-oracle-to-postgres-migration-bug-report",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/creating-oracle-to-postgres-migration-bug-report",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    }
+  ]
+}

@@ -37,6 +37,26 @@ def path_exists_remote(repo, commit, path, cache):
                           capture_output=True).returncode == 0
 
 
+SIDES = {"source", "target"}
+LAYERS = {"language", "framework", "bridge"}
+
+
+def pack_shape_errors(pack):
+    """ADR-0100: a stack pack names its layer and the declared stacks it matches, per side."""
+    errors = []
+    if pack.get("layer") not in LAYERS:
+        errors.append(f"stack pack {pack.get('stack')}: layer must be one of {sorted(LAYERS)}")
+    matches = pack.get("matches")
+    if not isinstance(matches, dict) or not matches or set(matches) - SIDES \
+            or not all(isinstance(v, list) and v and all(isinstance(x, str) for x in v) for v in matches.values()):
+        errors.append(f"stack pack {pack.get('stack')}: matches must map source and/or target to stack patterns")
+    for key in ("enrich", "require"):
+        extra = set(((pack.get("graph") or {}).get(key) or {})) - SIDES
+        if extra:
+            errors.append(f"stack pack {pack.get('stack')}: graph.{key} has unknown side(s) {sorted(extra)}")
+    return errors
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--lock", default=str(ROOT / "skills.lock.json"))
@@ -58,6 +78,7 @@ def main():
     entries = [("skill", e) for e in lock.get("skills", [])] + [("plugin", e) for e in lock.get("plugins", [])]
     known_base = set()
     if a.base:  # a stack pack may not reuse a built-in menu name
+        errors += pack_shape_errors(lock)
         base = json.loads(pathlib.Path(a.base).read_text(encoding="utf-8"))
         known_base = {e["name"] for e in base.get("skills", []) + base.get("plugins", [])}
     for kind, e in entries:

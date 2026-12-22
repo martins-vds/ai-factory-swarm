@@ -1,0 +1,49 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "java",
+  "layer": "language",
+  "notes": "Language pack: Java on the source side. Docs and JUnit skills for reading and characterizing Java code; Maven's build output. Split from java-to-django.json (ADR-0100).",
+  "matches": {
+    "source": [
+      "java-*"
+    ]
+  },
+  "source_build_outputs": [
+    "target/"
+  ],
+  "sources": {
+    "awesome-copilot": {
+      "repo": "github/awesome-copilot",
+      "commit": "5269f7ea2d6c3a9bfda5ed878b6726cf509121fd",
+      "license": "MIT",
+      "licenseEvidence": "LICENSE"
+    }
+  },
+  "skills": [
+    {
+      "name": "java-docs",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/java-docs",
+      "install": "upstream",
+      "roles": [
+        "analyst",
+        "characterizer"
+      ],
+      "profile": "source.read"
+    },
+    {
+      "name": "java-junit",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/java-junit",
+      "install": "upstream",
+      "roles": [
+        "analyst",
+        "characterizer"
+      ],
+      "profile": "source.characterize"
+    }
+  ]
+}

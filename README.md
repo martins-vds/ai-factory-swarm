@@ -32,9 +32,9 @@ see [Supported stack pairs](#supported-stack-pairs), then [Start a new migration
 You need: the **source** repo (read-only), an empty **target** repo you admin, `gh` signed in as a user with
 write access to both, Copilot CLI signed in, `uv`, and Docker for the test services.
 
-**Check the stack pair first.** Bootstrap installs one *stack pack* per migration, and the stack pair you are
-migrating must have one. See [Supported stack pairs](#supported-stack-pairs): today only Java EE → Python/Django
-has one.
+**Check your stacks first.** Bootstrap selects *stack packs* from the stacks your profile declares (ADR-0100), and
+each stack that needs graph rules, a runtime or skills must have one. See
+[Supported stack pairs](#supported-stack-pairs): today the packs cover Java EE → Python/Django.
 
 **1. Get the harness at a release, and clone the target.**
 
@@ -73,13 +73,13 @@ services:                                # required with target.stacks.data: the
   test: [db]
 ```
 
-**3. Install the harness** into the target clone. Bootstrap validates the profile and checklist, installs the
-pinned agents, skills, tools and workflows, and opens an operator issue for each capability `gap`:
+**3. Install the harness** into the target clone. Bootstrap validates the profile and checklist, selects the
+stack packs that match the profile's stacks, installs the pinned agents, skills, tools and workflows, and opens an
+operator issue for each capability `gap`:
 
 ```bash
 python harness/tools/bootstrap.py --target target \
-  --profile target/.migration/profile.yaml --capabilities target/.migration/capabilities.yaml \
-  --stack-pack harness/stacks/java-to-django.json --create-gap-issues
+  --profile target/.migration/profile.yaml --capabilities target/.migration/capabilities.yaml --create-gap-issues
 ```
 
 **4. Open the setup PR and merge it.** Bootstrap prints the operator checklist
@@ -128,20 +128,22 @@ your sign-off review.
 
 ## Supported stack pairs
 
-A stack pair needs a **stack pack** in [`stacks/`](stacks/). Several harness gates also run per language,
-not just per profile command.
+Stack packs in [`stacks/`](stacks/) compose by side (ADR-0100): a **language** pack (`java`, `python`), a
+**framework** pack per side (`java-ee`, `django`, `postgresql`), and a **bridge** pack for knowledge that only holds
+for a pair (`oracle-to-postgres`). Bootstrap selects them from the profile's `source.stacks` and `target.stacks`.
+Several harness gates also run per language, not just per profile command.
 
 | Source → target | Stack pack | Status |
 |---|---|---|
-| Java EE (JSF, EJB, JPA; Oracle) → Python 3.13 / Django 5 (PostgreSQL) | [`java-to-django.json`](stacks/java-to-django.json) | Supported: the Cargo Tracker pilot and the synthetic target |
-| C# / .NET → C# / .NET (for example ASP.NET MVC → ASP.NET Core) | none yet | **Not supported yet**; see below |
+| Java EE (JSF, EJB, JPA; Oracle) → Python 3.13 / Django 5 (PostgreSQL) | [`java`](stacks/java.json), [`java-ee`](stacks/java-ee.json), [`python`](stacks/python.json), [`django`](stacks/django.json), [`postgresql`](stacks/postgresql.json), [`oracle-to-postgres`](stacks/oracle-to-postgres.json) | Supported: the Cargo Tracker pilot and the synthetic target |
+| ASP.NET MVC 5 (.NET Framework 4.8) → Azure Functions on .NET 11 | none yet | **In progress**: M7, [#329](https://github.com/martins-vds/ai-factory-swarm/issues/329) |
 
 **What another stack pair needs, for example C# → C#.** Each of these is harness work. Bootstrap records each
 missing one as a capability `gap`, and a gap stops the migration until it's met or waived:
 
 | Capability | Today | What C# → C# needs |
 |---|---|---|
-| Stack pack | Java EE → Django only | `stacks/dotnet-to-dotnet.json`: pinned .NET skills, the `graph` block, `source_build_outputs` (`bin/`, `obj/`) |
+| Stack packs | Java, Java EE, Python, Django, PostgreSQL, Oracle → PostgreSQL | A `dotnet` language pack (both sides; `bin/`, `obj/`), framework packs for ASP.NET MVC 5 and Azure Functions, maybe an MVC → Functions bridge |
 | Graph data links ([`enrich_graph.py`](tools/enrich_graph.py), ADR-0020) | enrichers `java-ee` and `django` | An ASP.NET enricher: controllers and routes, Razor pages, EF Core / ADO.NET tables, reads and writes. Without it the graph gate can't pass |
 | Mutation testing ([`afs-mutation`](tools/afs-mutation)) | mutmut (Python) | Stryker.NET on changed code, with the same score rule |
 | Runtimes ([`check_runtime.py`](tools/check_runtime.py), [`afs-session-setup`](tools/afs-session-setup)) | Python, Node, Java | `dotnet-8` and so on: check the SDK, and select it in sessions |
@@ -177,7 +179,7 @@ missing one as a capability `gap`, and a gap stops the migration until it's met 
 | [`templates/migration/`](templates/migration/) | Sample state from the pilot (validated in CI); also the pilot's bootstrap input |
 | [`templates/target/`](templates/target/), [`templates/rtk/`](templates/rtk/) | What bootstrap writes into a target: instruction block, generated workflows, RTK 1.1.0 block and hook |
 | [`examples/`](examples/) | Bootstrap inputs for real pilots (`cargotracker/`: the public M5 pilot) |
-| [`stacks/`](stacks/) | Stack packs: pinned stack-specific skills (`java-to-django.json`) |
+| [`stacks/`](stacks/) | Stack packs by layer and side (ADR-0100): pinned stack skills, graph settings, build outputs |
 | [`skills.lock.json`](skills.lock.json) | The pinned built-in skill menu: source, commit, path, license, roles |
 | [`skills/`](skills/) | Harness skills (`afs-migration-contract`, `afs-ledger`, `afs-evidence`, `afs-quirk-ticket`, `afs-handoff`, `afs-setup-check`, `afs-data-pipeline`) and vendored `afs-` copies (`afs-implement`, `afs-to-tickets`, `afs-wayfinder`) |
 | [`patches/`](patches/) | Patches applied to pinned third-party skills and plugins |
@@ -194,7 +196,7 @@ python tools/vendor_skills.py [--check]                  # refresh / drift-check
 # install the harness into a target clone (writes files; review, then open the setup PR).
 # Then do the operator checklist in docs/operator-setup.md: repo settings bootstrap can't make.
 python tools/bootstrap.py --target ../target-repo --profile profile.yaml --capabilities capabilities.yaml \
-  --stack-pack stacks/java-to-django.json --create-gap-issues
+  --create-gap-issues          # stack packs come from the profile's stacks; --stack-pack adds one
 ```
 
 Bootstrap serializes writes to a target with `.afs-bootstrap.lock` at the target root; a competing run

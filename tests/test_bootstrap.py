@@ -20,7 +20,13 @@ import bootstrap  # noqa: E402
 
 PROFILE = ROOT / "templates/migration/profile.yaml"
 CAPS = ROOT / "templates/migration/capabilities.yaml"
-PACK = ROOT / "stacks/java-to-django.json"
+DJANGO_PACK = ROOT / "stacks/django.json"
+
+
+def selected_packs(profile_path=None):
+    """The stack packs bootstrap selects for a profile (ADR-0100)."""
+    import yaml as _yaml
+    return bootstrap.select_packs(_yaml.safe_load(pathlib.Path(profile_path or PROFILE).read_text()))[0]
 COMPOSE = "services:\n  db:\n    image: postgres:17\n    healthcheck:\n      test: [CMD, pg_isready]\n"
 
 
@@ -49,7 +55,7 @@ def bootstrap_process(target, ready, release, pause_at, outcomes):
     elif pause_at in ("after-first-output", "after-agent-output"):
         bootstrap._publish_output = pause_output
     try:
-        bootstrap.bootstrap(target, PROFILE, CAPS, [PACK], offline=True)
+        bootstrap.bootstrap(target, PROFILE, CAPS, [], offline=True)
     except BaseException as exc:
         outcomes.put(f"{type(exc).__name__}: {exc}")
     else:
@@ -78,7 +84,7 @@ def fake_upstream():
     """One fake repo holding every upstream path of the lock and the stack pack."""
     repo = pathlib.Path(tempfile.mkdtemp())
     (repo / "LICENSE").write_text("MIT License (fake)\n")
-    for lock in (json.loads((ROOT / "skills.lock.json").read_text()), json.loads(PACK.read_text())):
+    for lock in [json.loads((ROOT / "skills.lock.json").read_text())] + selected_packs():
         for s in lock["skills"]:
             if s["install"] == "upstream":
                 d = repo / s["path"]
@@ -105,7 +111,7 @@ class BootstrapTest(unittest.TestCase):
         (self.target / "compose.yaml").write_text(COMPOSE)
 
     def run_bootstrap(self, caps=CAPS, **kw):
-        return bootstrap.bootstrap(self.target, PROFILE, caps, [PACK], **kw)
+        return bootstrap.bootstrap(self.target, PROFILE, caps, [], **kw)
 
     def test_reinstalling_an_unchanged_checklist_keeps_its_check_time(self):
         # synthetic SY-02/SY-03: every rollout restamped checked_at, and every open PR touching the file conflicted
@@ -114,14 +120,14 @@ class BootstrapTest(unittest.TestCase):
         doc = yaml.safe_load(caps.read_text())
         doc["checked_at"] = "2026-01-01T00:00:00Z"
         caps.write_text(yaml.safe_dump(doc, sort_keys=False))
-        bootstrap.bootstrap(self.target, PROFILE, caps, [PACK], offline=True)
+        bootstrap.bootstrap(self.target, PROFILE, caps, [], offline=True)
         self.assertEqual(yaml.safe_load(caps.read_text())["checked_at"], "2026-01-01T00:00:00Z")
         doc = yaml.safe_load(caps.read_text())
         doc["capabilities"][0]["notes"] = "changed"
         changed = self.target.parent / f"{self.target.name}-changed.yaml"
         changed.write_text(yaml.safe_dump(doc, sort_keys=False))
         self.addCleanup(changed.unlink)
-        bootstrap.bootstrap(self.target, PROFILE, changed, [PACK], offline=True)
+        bootstrap.bootstrap(self.target, PROFILE, changed, [], offline=True)
         self.assertNotEqual(yaml.safe_load(caps.read_text())["checked_at"], "2026-01-01T00:00:00Z")
 
     def test_gitignore_keeps_bytecode_out(self):
@@ -150,7 +156,7 @@ class BootstrapTest(unittest.TestCase):
         prof = self.target.parent / f"{self.target.name}-profile.yaml"
         prof.write_text(yaml.safe_dump(doc, sort_keys=False))
         self.addCleanup(prof.unlink)
-        bootstrap.bootstrap(self.target, prof, CAPS, [PACK], offline=True)
+        bootstrap.bootstrap(self.target, prof, CAPS, [], offline=True)
         self.assertIn("/legacy/target/", (self.target / ".gitignore").read_text().splitlines())
 
     def test_setup_steps_exclude_the_packs_build_output(self):
@@ -235,7 +241,7 @@ class BootstrapTest(unittest.TestCase):
     def test_installs_everything_and_passes_its_own_checks(self):
         r = self.run_bootstrap()
         lock = json.loads((ROOT / "skills.lock.json").read_text())
-        self.assertEqual(r["skills"], len(lock["skills"]) + len(json.loads(PACK.read_text())["skills"]))
+        self.assertEqual(r["skills"], len(lock["skills"]) + sum(len(pk["skills"]) for pk in selected_packs()))
         self.assertEqual(r["agents"], 7)   # Specialist Migrator (ADR-0042), Bootstrapper (0046), Slice Coordinator (0050)
         for f in [".migration/source.lock", ".migration/profile.yaml", ".migration/capabilities.yaml",
                   ".migration/harness/tools/afs-run", ".migration/harness/tools/check_stack_base.py",
@@ -589,7 +595,7 @@ class BootstrapTest(unittest.TestCase):
         self.run_bootstrap()
         m = self.target / ".migration"
         before = (m / "profile.yaml").read_text()
-        bootstrap.bootstrap(self.target, m / "profile.yaml", m / "capabilities.yaml", [PACK])
+        bootstrap.bootstrap(self.target, m / "profile.yaml", m / "capabilities.yaml", [])
         self.assertEqual((m / "profile.yaml").read_text(), before)
         out = subprocess.run(["python3", ".migration/harness/tools/validate.py", ".migration"], cwd=self.target,
                              capture_output=True, text=True)
@@ -648,11 +654,11 @@ class BootstrapTest(unittest.TestCase):
         p.write_text(yaml.safe_dump(doc, sort_keys=False))
         self.addCleanup(p.unlink)
         with self.assertRaisesRegex(bootstrap.BootstrapError, "no-such-skill"):
-            bootstrap.bootstrap(self.target, p, CAPS, [PACK])
+            bootstrap.bootstrap(self.target, p, CAPS, [])
 
     def test_stack_pack_cannot_shadow_menu_skill(self):
         lock = json.loads((ROOT / "skills.lock.json").read_text())
-        pack = json.loads(PACK.read_text())
+        pack = json.loads(DJANGO_PACK.read_text())
         pack["skills"].append(dict(pack["skills"][0], name="tdd"))
         with self.assertRaisesRegex(bootstrap.BootstrapError, "tdd"):
             bootstrap.plan_skills(lock, [pack], offline=False)
@@ -686,7 +692,7 @@ class SharedTestSetupTest(unittest.TestCase):
             self.assertFalse(pathlib.Path(d, "tests").exists())
 
     def test_the_django_pack_ships_the_isolation_fixture(self):
-        pack = json.loads((ROOT / "stacks/java-to-django.json").read_text())
+        pack = json.loads(DJANGO_PACK.read_text())
         self.assertIn("django_db_serialized_rollback", pack["shared_test_setup"]["tests/conftest.py"])
 
 
@@ -696,7 +702,7 @@ class SharedTestSetupFormatTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("ruff"), "ruff not installed")
     def test_every_template_is_ruff_clean_at_line_length_88_with_single_quotes(self):
-        pack = json.loads((ROOT / "stacks/java-to-django.json").read_text())
+        pack = json.loads(DJANGO_PACK.read_text())
         for rel, text in pack.get("shared_test_setup", {}).items():
             with tempfile.TemporaryDirectory() as d:
                 (pathlib.Path(d) / "pyproject.toml").write_text(
@@ -706,3 +712,71 @@ class SharedTestSetupFormatTest(unittest.TestCase):
                 for cmd in (["ruff", "format", "--check", str(f)], ["ruff", "check", str(f)]):
                     r = subprocess.run(cmd, cwd=d, capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, f"{rel}: {' '.join(cmd[:2])}\n{r.stdout}{r.stderr}")
+
+
+class StackPackSelectionTest(unittest.TestCase):
+    """ADR-0100: packs compose by side and are selected from the profile's declared stacks."""
+
+    def write(self, d, name, **pack):
+        pathlib.Path(d, f"{name}.json").write_text(json.dumps(dict({"stack": name, "skills": []}, **pack)))
+
+    def test_language_and_framework_packs_follow_the_declared_stacks_and_sides(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write(d, "dotnet", layer="language", matches={"source": ["net-framework-*"], "target": ["dotnet-*"]})
+            self.write(d, "aspnet-mvc5", layer="framework", matches={"source": ["aspnet-mvc-5"]},
+                       graph={"enrich": {"source": ["aspnet-mvc"]}})
+            self.write(d, "django", layer="framework", matches={"source": ["django-*"], "target": ["django-*"]})
+            profile = {"source": {"stacks": ["net-framework-4.8", "aspnet-mvc-5", "ef-6"]},
+                       "target": {"stacks": {"backend": ["dotnet-11", "azure-functions-4"]}}}
+            packs, unmatched = bootstrap.select_packs(profile, d)
+            self.assertEqual([(p["stack"], p["_sides"]) for p in packs],
+                             [("dotnet", ["source", "target"]), ("aspnet-mvc5", ["source"])], "language first")
+            self.assertEqual(unmatched, {"source": ["ef-6"], "target": ["azure-functions-4"]})
+
+    def test_a_bridge_needs_every_side_and_a_named_skill_selects_a_pack_for_its_skills(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write(d, "ora-pg", layer="bridge", matches={"source": ["oracle*"], "target": ["postgresql-*"]},
+                       skills=[{"name": "ora-skill"}])
+            only_target = {"source": {"stacks": ["h2-2.2"]}, "target": {"stacks": ["postgresql-17"]}}
+            self.assertEqual(bootstrap.select_packs(only_target, d)[0], [])
+            both = {"source": {"stacks": ["oracle-db"]}, "target": {"stacks": ["postgresql-17"]}}
+            self.assertEqual(bootstrap.select_packs(both, d)[0][0]["_sides"], ["source", "target"])
+            named = dict(only_target, skills={"specialists": {"data": ["ora-skill"]}})
+            (pack,), _ = bootstrap.select_packs(named, d)
+            self.assertEqual(pack["_sides"], [], "skills only: its graph block doesn't apply")
+
+    def test_a_pack_applies_its_graph_only_on_the_sides_it_was_selected_for(self):
+        pack = {"graph": {"enrich": {"source": ["django"], "target": ["django"]},
+                          "require": {"source": {"nodes": ["page"]}, "target": {"nodes": ["table"]}}},
+                "_sides": ["target"]}
+        self.assertEqual(bootstrap.pack_graph(pack), {"enrich": {"target": ["django"]},
+                                                      "require": {"target": {"nodes": ["table"]}}})
+
+    def test_two_packs_with_different_shared_test_files_stop_bootstrap(self):
+        with tempfile.TemporaryDirectory() as d:
+            profile = {"target": {"shared_test_files": ["tests/conftest.py"]}}
+            a = {"stack": "a", "shared_test_setup": {"tests/conftest.py": "a\n"}}
+            b = {"stack": "b", "shared_test_setup": {"tests/conftest.py": "b\n"}}
+            with self.assertRaisesRegex(bootstrap.BootstrapError, "disagree on shared test file"):
+                bootstrap.scaffold_shared_test_setup(d, profile, [a, b])
+
+    def test_the_harness_packs_select_the_same_skills_the_pair_pack_installed(self):
+        """The split of java-to-django.json changes no install: the synthetic and pilot profiles get the same
+        fifteen stack skills."""
+        import yaml as _yaml
+        pair = {"java-docs", "java-junit", "django-patterns", "django-security", "django-tdd",
+                "django-verification", "django-celery", "pytest-coverage", "python-performance-optimization",
+                "reviewing-oracle-to-postgres-migration", "migrating-oracle-to-postgres-stored-procedures",
+                "planning-oracle-to-postgres-migration-integration-testing",
+                "creating-oracle-to-postgres-migration-bug-report", "postgresql-code-review",
+                "postgresql-optimization"}
+        packs, _ = bootstrap.select_packs(_yaml.safe_load(PROFILE.read_text()))
+        got = {s["name"] for p in packs for s in p["skills"]}
+        self.assertLessEqual(got, pair)
+        self.assertEqual({s["name"] for p in (json.loads(f.read_text()) for f in (ROOT / "stacks").glob("*.json"))
+                          for s in p["skills"]}, pair)
+        enrich = {}
+        for p in packs:
+            for side, names in bootstrap.pack_graph(p)["enrich"].items():
+                enrich.setdefault(side, []).extend(names)
+        self.assertEqual(enrich, {"source": ["java-ee"], "target": ["django"]})

@@ -1,0 +1,44 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "java-ee",
+  "layer": "framework",
+  "notes": "Framework pack: Java EE (JSF, EJB, JPA, JAX-RS, CDI, JMS) on the source side. Its graph enricher and the links the source graph must have (ADR-0020). Split from java-to-django.json (ADR-0100).",
+  "matches": {
+    "source": [
+      "java-ee*",
+      "jsf-*",
+      "ejb-*",
+      "jpa-*",
+      "jax-rs-*",
+      "cdi-*",
+      "jms-*",
+      "jbatch-*"
+    ]
+  },
+  "graph": {
+    "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it.",
+    "enrich": {
+      "source": [
+        "java-ee"
+      ]
+    },
+    "require": {
+      "source": {
+        "nodes": [
+          "table",
+          "page",
+          "endpoint"
+        ],
+        "edges": [
+          "reads_from",
+          "writes_to",
+          "routes",
+          "calls"
+        ]
+      }
+    }
+  },
+  "sources": {},
+  "skills": []
+}
