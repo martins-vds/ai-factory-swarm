@@ -780,3 +780,38 @@ class StackPackSelectionTest(unittest.TestCase):
             for side, names in bootstrap.pack_graph(p)["enrich"].items():
                 enrich.setdefault(side, []).extend(names)
         self.assertEqual(enrich, {"source": ["java-ee"], "target": ["django"]})
+
+
+class StackGapTest(unittest.TestCase):
+    """ADR-0100: a declared stack no pack matches or covers must be named in the checklist."""
+
+    def test_covered_stacks_are_matched_only_when_their_pack_is_selected(self):
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "dotnet.json").write_text(json.dumps({
+                "stack": "dotnet", "layer": "language", "skills": [],
+                "matches": {"source": ["net-framework-*"]}, "covers": ["nuget*", "msbuild*"]}))
+            profile = {"source": {"stacks": ["net-framework-4.8", "nuget", "ef-6"]},
+                       "target": {"stacks": ["nuget"]}}
+            _, unmatched = bootstrap.select_packs(profile, d)
+            self.assertEqual(unmatched, {"source": ["ef-6"], "target": ["nuget"]},
+                             "nuget is covered on the source side, where dotnet was selected")
+
+    def test_an_unmatched_stack_needs_a_stack_pack_entry(self):
+        unmatched = {"source": ["ef-6"], "target": ["azure-functions-4"]}
+        with self.assertRaisesRegex(bootstrap.BootstrapError, r"source: ef-6\n  target: azure-functions-4"):
+            bootstrap.check_stack_gaps(unmatched, {"capabilities": []})
+        caps = {"capabilities": [
+            {"id": "stack-pack", "applies_to": "source", "status": "not-applicable", "stacks": ["EF-6"]},
+            {"id": "stack-pack", "applies_to": "target", "status": "gap", "ticket": "new",
+             "stacks": ["azure-functions-4"]}]}
+        bootstrap.check_stack_gaps(unmatched, caps)
+
+    def test_the_checklist_schema_takes_a_stack_pack_entry(self):
+        import jsonschema
+        schema = json.loads((ROOT / "schemas/capabilities.schema.json").read_text())
+        entry = {"id": "stack-pack", "applies_to": "target", "status": "gap", "ticket": "o/r#1",
+                 "stacks": ["azure-functions-4"]}
+        doc = {"harness_version": "0.2.0", "checked_at": "2026-12-22T00:00:00Z",
+               "characterization": {"legacy_environment": "unknown", "source_builds": "unknown", "tier": "B"},
+               "capabilities": [entry]}
+        self.assertEqual(list(jsonschema.Draft202012Validator(schema).iter_errors(doc)), [])

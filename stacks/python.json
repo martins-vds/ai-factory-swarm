@@ -12,6 +12,12 @@
       "python-*"
     ]
   },
+  "covers": [
+    "uv*",
+    "pip*",
+    "poetry*",
+    "pytest*"
+  ],
   "sources": {
     "awesome-copilot": {
       "repo": "github/awesome-copilot",

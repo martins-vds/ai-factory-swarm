@@ -16,6 +16,21 @@
       "jbatch-*"
     ]
   },
+  "covers": [
+    "hibernate*",
+    "eclipselink*",
+    "payara*",
+    "glassfish*",
+    "weblogic*",
+    "wildfly*",
+    "jboss*",
+    "tomcat*",
+    "tomee*",
+    "primefaces*",
+    "richfaces*",
+    "myfaces*",
+    "arquillian*"
+  ],
   "graph": {
     "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it.",
     "enrich": {

@@ -9,6 +9,14 @@
       "java-*"
     ]
   },
+  "covers": [
+    "maven*",
+    "gradle*",
+    "ant-*",
+    "h2*",
+    "derby*",
+    "hsqldb*"
+  ],
   "source_build_outputs": [
     "target/"
   ],
