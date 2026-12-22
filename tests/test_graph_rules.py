@@ -204,6 +204,27 @@ class AskRuleTest(unittest.TestCase):
             graph_rules.load(bad)
 
 
+class ConfirmFromRecordingsTest(unittest.TestCase):
+    def test_an_endpoint_resolution_a_recording_exercises_is_confirmed(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec = pathlib.Path(d, "rec")
+            rec.mkdir()
+            (rec / "legacy.json").write_text(json.dumps({"archive": {
+                "request": {"method": "POST", "path": "/shop/orders/archive"}, "response": {"status": 200}}}))
+            records = {
+                "a": {"key": "a", "answer": {"kind": "endpoint", "route": "/orders/archive", "http_method": "post"},
+                      "confirmed_by": None},
+                "b": {"key": "b", "answer": {"kind": "endpoint", "route": "/orders/archive", "http_method": "GET"},
+                      "confirmed_by": None},
+                "c": {"key": "c", "answer": {"kind": "table", "reads": ["Order"]}, "confirmed_by": None},
+                "d": {"key": "d", "answer": {"kind": "endpoint", "route": "/orders/archive", "http_method": "POST"},
+                      "confirmed_by": "operator:alice"}}
+            self.assertEqual(graph_rules.confirm_from_recordings(records, rec), ["a"])
+        self.assertEqual(records["a"]["confirmed_by"], "recording:legacy.json#archive")
+        self.assertIsNone(records["b"]["confirmed_by"], "the verb must agree")
+        self.assertEqual(records["d"]["confirmed_by"], "operator:alice", "an existing confirmation is kept")
+
+
 class ProvisionalGateTest(unittest.TestCase):
     def test_the_graph_gate_leaves_provisional_edges_out(self):
         import graph_gate

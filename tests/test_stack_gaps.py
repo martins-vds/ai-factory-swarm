@@ -71,5 +71,26 @@ class StackGapsTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class RecallTest(unittest.TestCase):
+    """ADR-0101: every request the legacy app was recorded making must reach an endpoint that reaches data."""
+
+    def test_recorded_requests_are_matched_to_endpoints_with_data(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec = pathlib.Path(d, "rec")
+            rec.mkdir()
+            (rec / "http.json").write_text(json.dumps({
+                "GET /orders": {"request": {"method": "GET", "path": "/app/orders?page=2"}, "response": {}},
+                "GET /health": {"request": {"method": "GET", "path": "/health"}, "response": {}},
+                "group": {"POST /refunds": {"request": {"method": "post", "path": "/refunds"}, "response": {}}}}))
+            pathlib.Path(d, "full").mkdir()
+            pathlib.Path(d, "full/knowledge-graph.json").write_text(json.dumps(GRAPH))
+            f = stack_gaps.report("source", PROFILE, pathlib.Path(d, "full"), None, rec)
+        r = f["recall"]
+        self.assertEqual((r["recorded_requests"], r["reaching_data"]), (3, 1), "/app/orders reaches GET /orders")
+        self.assertEqual({m["request"]: m["why"] for m in r["misses"]},
+                         {"GET /health": "its endpoint reaches no data", "POST /refunds": "no endpoint in the graph"})
+        self.assertEqual(r["misses"][0]["recording"], "http.json#GET /health")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -439,6 +439,27 @@ def ask_pending(pending, resolutions, asker=ask_copilot, model=None):
     return failed
 
 
+def confirm_from_recordings(records, folder):
+    """ADR-0102: confirm each unconfirmed endpoint resolution a recorded legacy exchange exercises (its method and
+    path match the answer's). Returns the keys it confirmed. Reads and writes don't get confirmed this way: a
+    recording shows the request happened, not which tables it touched."""
+    import enrich_graph
+    import stack_gaps
+    reqs = stack_gaps.recorded_requests(folder)
+    done = []
+    for key, rec in records.items():
+        a = rec.get("answer") or {}
+        if rec.get("confirmed_by") or a.get("kind") != "endpoint" or not a.get("route"):
+            continue
+        ep = [((a.get("http_method") or "GET").upper(), a["route"], key)]
+        hit = next((where for (verb, path), where in sorted(reqs.items())
+                    if enrich_graph.match_endpoints(path, verb, ep)), None)
+        if hit:
+            rec["confirmed_by"] = f"recording:{hit}"
+            done.append(key)
+    return done
+
+
 def main(argv=None):
     """Try a rule pack on a folder without changing any graph: what it adds, and what it leaves unresolved.
     The onboarding flow (ADR-0101) runs this on a draft pack; enrich_graph.py --rules applies it."""
@@ -456,7 +477,18 @@ def main(argv=None):
     ap.add_argument("--ask", action="store_true", help="ask a model each pending construct once and record the "
                     "answers in --resolutions (needs the Copilot SDK; never run by a graph build)")
     ap.add_argument("--model")
+    ap.add_argument("--confirm-from", metavar="RECORDINGS_DIR", help="confirm the endpoint resolutions the recorded "
+                    "legacy exchanges exercise, in --resolutions (ADR-0102)")
     a = ap.parse_args(argv)
+    if a.confirm_from:
+        if not a.resolutions:
+            ap.error("--confirm-from updates --resolutions")
+        records = load_resolutions(a.resolutions)
+        done = confirm_from_recordings(records, a.confirm_from)
+        save_resolutions(a.resolutions, records)
+        for key in done:
+            print(f"  confirmed: {key}: {records[key]['confirmed_by']}")
+        print(f"confirmed {len(done)} resolution(s) from {a.confirm_from}")
     if a.ask and not a.resolutions:
         ap.error("--ask records into --resolutions")
     doc = json.loads(pathlib.Path(a.graph).read_text(encoding="utf-8")) if a.graph else {"nodes": [], "edges": []}

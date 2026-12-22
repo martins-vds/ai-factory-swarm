@@ -14,7 +14,11 @@ what is missing:
   (afs-mutation; target only) and check its runtime (check_runtime.py; target only);
 - **entry points that reach no data:** endpoints, pages and commands with no path to a table, queue or file;
   each one is either a missing rule or an entry point that really touches no data (ADR-0020);
-- **provisional links:** edges an unconfirmed LLM resolution added (ADR-0102), which the graph gate ignores.
+- **provisional links:** edges an unconfirmed LLM resolution added (ADR-0102), which the graph gate ignores;
+- **recall against the recordings** (`--recordings`, default `.migration/characterization/<side>` when it exists):
+  every distinct request the recorded legacy exchanges make (ADR-0067) must reach an endpoint in the graph, and
+  that endpoint must reach data. A recorded request with no endpoint, or with no data behind it, is a miss the
+  rules can't argue with: the legacy app was seen doing it (ADR-0101's proof the agent didn't write).
 
 Writes Markdown to stdout, the same findings as YAML with --out (the onboarding skill reads it), then
 `AFS-RESULT gate=stack-gaps side=<side> gaps=<n> …`. A report: exit 0 unless --strict and gaps were found.
@@ -61,7 +65,7 @@ def capabilities(side, packs):
     return enrich, mutation, layering, runtimes
 
 
-def report(side, profile, graph_dir, stacks_dir=None):
+def report(side, profile, graph_dir, stacks_dir=None, recordings_dir=None):
     import check_graph
     import stack_packs
     packs, unmatched = stack_packs.select_packs(profile, stacks_dir)
@@ -87,9 +91,56 @@ def report(side, profile, graph_dir, stacks_dir=None):
         if found.startswith(("no ", "**NO PATH**")):
             findings["entry_points_without_data"].append({"id": n["id"], "name": n["name"], "type": n["type"],
                                                          "file": n.get("filePath")})
+    findings["recall"] = recall(recordings_dir, nodes, usable, by_id) if recordings_dir else None
     findings["gaps"] = (len(findings["unmatched_stacks"]) + sum(len(r["gaps"]) for r in findings["languages"])
-                        + len(findings["entry_points_without_data"]))
+                        + len(findings["entry_points_without_data"])
+                        + len((findings["recall"] or {}).get("misses") or []))
     return findings
+
+
+def recorded_requests(folder):
+    """{(METHOD, path)}: the requests the recorded legacy exchanges make (ADR-0067), query strings dropped."""
+    import check_recordings
+    out = {}
+    for f in sorted(pathlib.Path(folder).rglob("*.json")):
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        for key, ex in check_recordings.exchanges(doc).items():
+            req = ex.get("request") or {}
+            if isinstance(req, dict) and req.get("path") and req.get("method"):
+                path = str(req["path"]).split("?", 1)[0].split("#", 1)[0]
+                out.setdefault((str(req["method"]).upper(), path), f"{f.name}#{'/'.join(key)}")
+    return out
+
+
+def recall(folder, nodes, edges, by_id):
+    import check_graph
+    import enrich_graph
+    eps = enrich_graph.endpoint_index(types_only(nodes))
+    reqs = recorded_requests(folder)
+    misses, hits = [], 0
+    for (verb, path), where in sorted(reqs.items()):
+        found = enrich_graph.match_endpoints(path, verb, eps)
+        if not found:
+            misses.append({"request": f"{verb} {path}", "recording": where, "why": "no endpoint in the graph"})
+            continue
+        if all(check_graph.data_path(f"{by_id[e]['type']}={by_id[e]['name']}", nodes, edges, by_id)
+               .startswith(("no ", "**NO PATH**")) for e in found):
+            misses.append({"request": f"{verb} {path}", "recording": where, "why": "its endpoint reaches no data"})
+            continue
+        hits += 1
+    return {"recorded_requests": len(reqs), "reaching_data": hits, "misses": misses}
+
+
+def types_only(nodes):
+    """A stand-in for enrich_graph.Graph, enough for endpoint_index."""
+    class G:
+        pass
+    g = G()
+    g.nodes = {n["id"]: n for n in nodes}
+    return g
 
 
 def markdown(f):
@@ -109,6 +160,11 @@ def markdown(f):
     out += ["", "Each one is a missing graph rule (the onboarding flow drafts it, ADR-0101) or an entry point that "
             "touches no data.", "", f"- Provisional links (unconfirmed LLM resolutions, ADR-0102): "
             f"{f['provisional_edges']}"]
+    r = f.get("recall")
+    if r is not None:
+        out += ["", f"## Recall against the recorded exchanges: {r['reaching_data']} of {r['recorded_requests']} "
+                "requests reach data"]
+        out += [f"- `{m['request']}` ({m['recording']}): {m['why']}" for m in r["misses"][:50]]
     return "\n".join(out)
 
 
@@ -120,19 +176,25 @@ def main(argv=None):
     ap.add_argument("--stacks", help="the stack packs folder (default: the harness's stacks/)")
     ap.add_argument("--out", help="also write the findings as YAML here")
     ap.add_argument("--strict", action="store_true", help="exit 1 when there are gaps")
+    ap.add_argument("--recordings", help="recorded legacy exchanges to measure recall against (default "
+                    ".migration/characterization/<side> when it exists; `none` to skip)")
     a = ap.parse_args(argv)
     profile = yaml.safe_load(pathlib.Path(a.profile).read_text(encoding="utf-8")) or {}
     graph = pathlib.Path(a.graph or pathlib.Path(".migration/graphs") / a.side / "full")
     if not (graph / "knowledge-graph.json").is_file():
         print(f"stack_gaps: no graph at {graph}; build it first (afs-understand --side {a.side})", file=sys.stderr)
         return 2
-    f = report(a.side, profile, graph, a.stacks)
+    rec = a.recordings if a.recordings != "none" else None
+    if a.recordings is None and pathlib.Path(".migration/characterization", a.side).is_dir():
+        rec = pathlib.Path(".migration/characterization", a.side)
+    f = report(a.side, profile, graph, a.stacks, rec)
     print(markdown(f))
     if a.out:
         pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         pathlib.Path(a.out).write_text(yaml.safe_dump(f, sort_keys=False), encoding="utf-8")
     print(f"AFS-RESULT gate=stack-gaps side={a.side} gaps={f['gaps']} unmatched={len(f['unmatched_stacks'])} "
-          f"entry_points_without_data={len(f['entry_points_without_data'])} provisional_edges={f['provisional_edges']}")
+          f"entry_points_without_data={len(f['entry_points_without_data'])} provisional_edges={f['provisional_edges']}"
+          + (f" recall={f['recall']['reaching_data']}/{f['recall']['recorded_requests']}" if f.get("recall") else ""))
     return 1 if a.strict and f["gaps"] else 0
 
 
