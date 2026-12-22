@@ -24,7 +24,7 @@ def edges(g, etype):
 class RulePackTest(unittest.TestCase):
     def run_pack(self, doc=None, pack=PACK):
         g = enrich_graph.Graph(doc or {"nodes": [], "edges": []})
-        unresolved = graph_rules.enrich(g, FIX / "csharp", pack)
+        unresolved, _ = graph_rules.enrich(g, FIX / "csharp", pack)
         return g, unresolved
 
     def test_tables_reads_writes_endpoints_and_pages_from_a_generic_mvc_fixture(self):
@@ -111,7 +111,109 @@ class TryPackTest(unittest.TestCase):
                             str(FIX / "csharp")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("mini-mvc/ef-dbset-table: 2", r.stdout)
-        self.assertIn("AFS-RESULT gate=graph-rules pack=mini-mvc unresolved=2", r.stdout)
+        self.assertIn("AFS-RESULT gate=graph-rules pack=mini-mvc unresolved=2 pending=0 provisional_edges=0", r.stdout)
+
+
+class AskRuleTest(unittest.TestCase):
+    """ADR-0102: ask once, record, replay, confirm."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        shutil.copytree(FIX / "csharp", self.tmp / "app")
+        (self.tmp / "app/src/Shop/Controllers/LegacyController.cs").write_text(
+            "using System.Web.Mvc;\nnamespace Shop.Controllers {\n  public class LegacyController : Controller {\n"
+            "    [CustomRoute(\"orders/archive\")]\n    public object Archive() { return Archiver.Run(); }\n  }\n}\n")
+        doc = graph_rules.yaml.safe_load(PACK.read_text())
+        doc["rules"].append({"id": "custom-route", "query": (
+            "(method_declaration (attribute_list (attribute name: (identifier) @a (#eq? @a \"CustomRoute\")))) "
+            "@construct"), "ask": {"question": "Which HTTP endpoint does this method serve?"}})
+        self.pack = self.tmp / "pack.yaml"
+        self.pack.write_text(graph_rules.yaml.safe_dump(doc))
+        self.res = self.tmp / "resolutions.yaml"
+
+    def build(self):
+        g = enrich_graph.Graph({"nodes": [], "edges": []})
+        unresolved, pending = graph_rules.enrich(g, self.tmp / "app", self.pack, self.res)
+        return g, pending
+
+    def answer(self, reply):
+        return lambda prompt, model=None: (reply, "test-model")
+
+    def test_a_pending_construct_is_asked_once_recorded_and_replayed_as_provisional(self):
+        g, pending = self.build()
+        self.assertEqual([p["key"] for p in pending],
+                         ["mini-mvc/custom-route@src/Shop/Controllers/LegacyController.cs:4"])
+        records = {}
+        seen = []
+
+        def asker(prompt, model=None):
+            seen.append(prompt)
+            return ('Looked it up. {"kind": "endpoint", "route": "/orders/archive", "http_method": "post", '
+                    '"reads": ["Order", "Ghost"], "writes": [], "sources": ["https://example.org/docs"], '
+                    '"confidence": 0.7}', "test-model")
+        self.assertEqual(graph_rules.ask_pending(pending, records, asker), [])
+        self.assertIn("CustomRoute", seen[0])
+        self.assertIn('"confidence"', seen[0], "the schema is in the question")
+        graph_rules.save_resolutions(self.res, records)
+        g, pending = self.build()
+        self.assertEqual(pending, [], "replayed, not asked again")
+        ep = next(n for n in g.nodes.values() if n["type"] == "endpoint" and n["name"] == "POST /orders/archive")
+        self.assertTrue(ep["provisional"])
+        legacy = [e for e in g.doc["edges"] if "custom-route" in e["description"]]
+        self.assertEqual(sorted(e["type"] for e in legacy), ["reads_from", "routes"], "Ghost isn't invented")
+        self.assertTrue(all(e["provisional"] for e in legacy))
+        rec = graph_rules.load_resolutions(self.res)["mini-mvc/custom-route@src/Shop/Controllers/LegacyController.cs:4"]
+        self.assertEqual((rec["model"], rec["sources"], rec["confirmed_by"]),
+                         ("test-model", ["https://example.org/docs"], None))
+
+    def test_a_confirmed_resolution_is_not_provisional_and_changed_code_is_asked_again(self):
+        g, pending = self.build()
+        records = {}
+        graph_rules.ask_pending(pending, records, self.answer(
+            '{"kind": "endpoint", "route": "/orders/archive", "http_method": "GET", "sources": [], "confidence": 1}'))
+        key = pending[0]["key"]
+        records[key]["confirmed_by"] = "recording:EX-07"
+        graph_rules.save_resolutions(self.res, records)
+        g, _ = self.build()
+        legacy = [e for e in g.doc["edges"] if "custom-route" in e["description"]]
+        self.assertFalse(any(e.get("provisional") for e in legacy))
+        self.assertIn("confirmed by recording:EX-07", legacy[0]["description"])
+        f = self.tmp / "app/src/Shop/Controllers/LegacyController.cs"
+        f.write_text(f.read_text().replace("orders/archive", "orders/old"))
+        g, pending = self.build()
+        self.assertTrue(pending and pending[0]["stale"], "the code changed: the old answer no longer applies")
+        self.assertFalse(any("custom-route" in e["description"] for e in g.doc["edges"]))
+
+    def test_an_answer_outside_the_schema_is_not_recorded(self):
+        _, pending = self.build()
+        records = {}
+        failed = graph_rules.ask_pending(pending, records, self.answer('{"kind": "controller"}'))
+        self.assertEqual(records, {})
+        self.assertIn("schema", failed[0][1])
+        failed = graph_rules.ask_pending(pending, records, self.answer("I think it's an endpoint."))
+        self.assertIn("no JSON", failed[0][1])
+
+    def test_an_ask_rule_needs_a_question_and_not_both_emit_and_ask(self):
+        bad = self.tmp / "bad.yaml"
+        bad.write_text("enricher: x\nlanguage: c_sharp\nrules: [{id: r, query: '(identifier)', ask: {}}]\n")
+        with self.assertRaisesRegex(graph_rules.RulePackError, "emit` or `ask"):
+            graph_rules.load(bad)
+        bad.write_text("enricher: x\nlanguage: c_sharp\nrules: [{id: r, query: '(identifier)', ask: {q: 1}}]\n")
+        with self.assertRaisesRegex(graph_rules.RulePackError, "question"):
+            graph_rules.load(bad)
+
+
+class ProvisionalGateTest(unittest.TestCase):
+    def test_the_graph_gate_leaves_provisional_edges_out(self):
+        import graph_gate
+        with tempfile.TemporaryDirectory() as d:
+            full = pathlib.Path(d)
+            full.joinpath("knowledge-graph.json").write_text(json.dumps({"nodes": [], "edges": [
+                {"source": "a", "target": "b", "type": "routes"},
+                {"source": "b", "target": "t", "type": "reads_from", "provisional": True}]}))
+            _, edges = graph_gate.load_graph("source", d)
+        self.assertEqual([e["type"] for e in edges], ["routes"])
 
 
 if __name__ == "__main__":

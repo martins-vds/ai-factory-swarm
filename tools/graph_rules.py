@@ -35,9 +35,30 @@ folder at or above the file with a *.csproj, *.fsproj, *.vbproj, pyproject.toml,
 A step whose template can't be filled (a missing capture, an undefined name) is skipped, and counted as
 unresolved, never guessed. `node` with `require_file: true` is added only when its `path` exists.
 Every added node and edge carries `afs-enriched:<pack>/<rule>` (enrich_graph.Graph).
+
+**Ask rules (ADR-0102).** A rule with `ask:` instead of `emit:` matches what the other rules can't classify (a
+custom route attribute, routes registered in code). Its question is answered once by a model, in a fixed schema,
+and recorded; graph builds replay the record and never call a model:
+
+      - id: custom-route
+        query: (method_declaration (attribute_list (attribute name: (identifier) @a (#match? @a "Route$"))) @construct
+        ask: {question: "Which HTTP endpoint does this method serve, and which tables does it read or write?"}
+
+- A construct (the `@construct` capture, else the whole match) is keyed by pack, rule, file and its text's
+  SHA-256. Its recorded **resolution** (`.migration/graphs/<side>/resolutions.yaml`) is applied while the hash
+  matches: `kind: endpoint` adds the endpoint `"<http_method> <route>"` routing to the enclosing method, and
+  `reads` / `writes` name tables (existing table nodes, by name) it reads from and writes to.
+- Those links are **provisional** (`provisional: true`): planning uses them, and graph_gate.py leaves them out
+  until the resolution records `confirmed_by` (a recording, a characterization test, or the operator).
+- A construct with no resolution, or whose code changed, is **pending**: `graph_rules.py --ask` asks the model
+  through the Copilot SDK (web search allowed), validates the answer against RESOLUTION_SCHEMA and records it
+  with the model, the date and the cited sources. Nothing else ever calls a model.
 """
+import datetime
 import fnmatch
+import hashlib
 import importlib
+import json
 import pathlib
 import re
 
@@ -50,6 +71,19 @@ METHOD_TYPES = {"method_declaration", "constructor_declaration", "local_function
 CLASS_TYPES = {"class_declaration", "record_declaration", "struct_declaration", "interface_declaration",
                "class_definition", "class"}
 TEMPLATE = re.compile(r"\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}")
+
+
+RESOLUTION_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["kind", "sources", "confidence"],
+    "properties": {
+        "kind": {"enum": ["endpoint", "page", "table", "none"]},
+        "route": {"type": "string"}, "http_method": {"type": "string"},
+        "reads": {"type": "array", "items": {"type": "string"}},
+        "writes": {"type": "array", "items": {"type": "string"}},
+        "sources": {"type": "array", "items": {"type": "string"}},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    },
+}
 
 
 class RulePackError(Exception):
@@ -66,9 +100,11 @@ def load(path):
         if not doc.get(key):
             raise RulePackError(f"{path}: a rule pack needs `{key}`")
     for i, r in enumerate(doc["rules"]):
-        if not isinstance(r, dict) or not r.get("id") or not r.get("query") or not r.get("emit"):
-            raise RulePackError(f"{path}: rules[{i}] needs `id`, `query` and `emit`")
-        for step in r["emit"]:
+        if not isinstance(r, dict) or not r.get("id") or not r.get("query") or bool(r.get("emit")) == bool(r.get("ask")):
+            raise RulePackError(f"{path}: rules[{i}] needs `id`, `query` and either `emit` or `ask`")
+        if r.get("ask") and not (r["ask"] or {}).get("question"):
+            raise RulePackError(f"{path}: rule {r['id']}: `ask` needs a `question`")
+        for step in r.get("emit") or []:
             if not isinstance(step, dict) or len(step) != 1 or next(iter(step)) not in ("node", "edge", "define"):
                 raise RulePackError(f"{path}: rule {r['id']}: each emit step is one of node, edge, define")
     return doc
@@ -206,10 +242,12 @@ def _missing(name):
 
 
 class Engine:
-    def __init__(self, g, root, pack):
+    def __init__(self, g, root, pack, resolutions=None):
         self.g, self.root, self.pack = g, pathlib.Path(root), pack
         self.defined = {}
         self.unresolved = 0
+        self.resolutions = resolutions if resolutions is not None else {}
+        self.pending = []           # constructs an ask rule matched with no current resolution
 
     def code_node(self, ntype, rel, name, ts_node, rule):
         """The graph's own node for this type or method (Graphify's, by file and name), else a new one."""
@@ -232,8 +270,55 @@ class Engine:
                 raise RulePackError(f"rule {tag}: bad query: {exc}") from exc
             for path, rel, tree in files:
                 for _, captures in ts.QueryCursor(query).matches(tree):
-                    self.apply(Match(self, tag, rel, path, captures), rule["emit"])
+                    m = Match(self, tag, rel, path, captures)
+                    if rule.get("ask"):
+                        self.resolve(m, rule["ask"], captures)
+                    else:
+                        self.apply(m, rule["emit"])
         return self
+
+    def resolve(self, m, ask, captures):
+        """ADR-0102: apply the recorded answer for this construct, provisional until confirmed; else it's pending."""
+        nodes = captures.get("construct") or [n for ns in captures.values() for n in ns]
+        start = min(nodes, key=lambda n: n.start_byte)
+        end = max(nodes, key=lambda n: n.end_byte)
+        text = m.path.read_bytes()[start.start_byte:end.end_byte].decode("utf-8", "replace")
+        key = f"{m.rule}@{m.rel}:{start.start_point[0] + 1}"
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        rec = self.resolutions.get(key)
+        if not rec or rec.get("hash") != digest:
+            self.pending.append({"key": key, "hash": digest, "rule": m.rule, "file": m.rel,
+                                 "line": start.start_point[0] + 1, "question": ask["question"], "code": text,
+                                 "stale": bool(rec)})
+            return
+        answer, confirmed = rec.get("answer") or {}, rec.get("confirmed_by")
+        provisional = not confirmed
+        try:
+            method = m.value("method")
+        except Unresolved:
+            self.unresolved += 1
+            return
+        note = f"resolution {key}" + ("" if provisional else f", confirmed by {confirmed}")
+        if answer.get("kind") == "endpoint" and answer.get("route"):
+            verb = (answer.get("http_method") or "GET").upper()
+            ep = self.g.node("endpoint", m.rel, f"{verb} {answer['route']}", m.rule, summary=f"endpoint ({note})",
+                             line=start.start_point[0] + 1)
+            if provisional:
+                self.g.nodes[ep]["provisional"] = True
+            self.link(ep, method, "routes", m.rule, provisional, note)
+        tables = {n["name"]: n["id"] for n in self.g.nodes.values() if n.get("type") == "table"}
+        for etype, names in (("reads_from", answer.get("reads") or []), ("writes_to", answer.get("writes") or [])):
+            for name in names:
+                if name in tables:
+                    self.link(method, tables[name], etype, m.rule, provisional, note)
+                else:
+                    self.unresolved += 1          # a table the graph doesn't have: never invented
+
+    def link(self, source, target, etype, rule, provisional, note):
+        before = len(self.g.doc["edges"])
+        self.g.edge(source, target, etype, rule, description=note)
+        if provisional and len(self.g.doc["edges"]) > before:
+            self.g.doc["edges"][-1]["provisional"] = True
 
     def apply(self, m, steps):
         for step in steps:
@@ -256,9 +341,102 @@ class Engine:
                 self.unresolved += 1
 
 
-def enrich(g, root, pack_path):
-    """Run a rule pack over the analysed folder; returns the number of steps left unresolved."""
-    return Engine(g, root, load(pack_path)).run().unresolved
+def load_resolutions(path):
+    """{key: record} from a resolutions file (a list of records); none when it doesn't exist."""
+    p = pathlib.Path(path) if path else None
+    if not p or not p.is_file():
+        return {}
+    return {r["key"]: r for r in (yaml.safe_load(p.read_text(encoding="utf-8")) or []) if isinstance(r, dict)}
+
+
+def save_resolutions(path, records):
+    p = pathlib.Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    body = yaml.safe_dump(sorted(records.values(), key=lambda r: r["key"]), sort_keys=False, allow_unicode=True)
+    p.write_text("# LLM-resolved graph links (ADR-0102): answered once, replayed by every graph build, provisional\n"
+                 "# until `confirmed_by` names a recording, a characterization test or the operator.\n" + body,
+                 encoding="utf-8")
+
+
+def enrich(g, root, pack_path, resolutions_path=None):
+    """Run a rule pack over the analysed folder; returns (unresolved steps, pending ask constructs)."""
+    e = Engine(g, root, load(pack_path), load_resolutions(resolutions_path)).run()
+    return e.unresolved, e.pending
+
+
+PROMPT = """You classify one piece of code for a migration's code graph. Answer with ONE JSON object and nothing
+else, matching this JSON schema:
+
+{schema}
+
+- kind: what this code is: an HTTP `endpoint` (give `route` and `http_method`), a `page`, a `table`, or `none`.
+- reads / writes: the names of the database tables (entity or table names) the code reads from or writes to.
+- sources: URLs of the framework documentation you relied on. You may search the web to check the framework's
+  behaviour. Leave it empty only when the code alone settles the answer.
+- confidence: 0 to 1.
+
+Question: {question}
+File: {file}, line {line}
+
+```
+{code}
+```
+"""
+
+
+def parse_answer(text):
+    """The last JSON object in a model reply, validated against RESOLUTION_SCHEMA; raises ValueError."""
+    import jsonschema
+    for m in reversed(list(re.finditer(r"\{.*\}", text, re.S))):
+        try:
+            answer = json.loads(m.group(0))
+        except ValueError:
+            continue
+        errors = sorted(jsonschema.Draft202012Validator(RESOLUTION_SCHEMA).iter_errors(answer), key=str)
+        if errors:
+            raise ValueError(f"the answer doesn't match the schema: {errors[0].message}")
+        return answer
+    raise ValueError("no JSON object in the answer")
+
+
+def ask_copilot(question, model=None, token_env="COPILOT_GITHUB_TOKEN"):
+    """One question to a model through the Copilot SDK, as understand.py talks to it; returns (reply, model)."""
+    import asyncio
+    import os
+
+    async def go():
+        from copilot import CopilotClient
+        from copilot.session import PermissionHandler
+        replies = []
+        async with CopilotClient(github_token=os.environ.get(token_env) or None) as client:
+            session = await client.create_session(on_permission_request=PermissionHandler.approve_all,
+                                                  **({"model": model} if model else {}))
+            session.on(lambda ev: replies.append(getattr(getattr(ev, "data", None), "content", None) or ""))
+            try:
+                await session.send_and_wait(question, timeout=600)
+            finally:
+                await session.disconnect()
+        return "\n".join(r for r in replies if isinstance(r, str))
+    return asyncio.run(go()), model or "default"
+
+
+def ask_pending(pending, resolutions, asker=ask_copilot, model=None):
+    """Ask each pending construct once and record the schema-valid answers; returns the keys that failed."""
+    failed = []
+    for p in pending:
+        prompt = PROMPT.format(schema=json.dumps(RESOLUTION_SCHEMA, indent=2), question=p["question"],
+                               file=p["file"], line=p["line"], code=p["code"])
+        try:
+            reply, used = asker(prompt, model=model)
+            answer = parse_answer(reply)
+        except Exception as exc:              # noqa: BLE001 (SDK, network and schema errors alike)
+            failed.append((p["key"], str(exc)))
+            continue
+        resolutions[p["key"]] = {"key": p["key"], "hash": p["hash"], "file": p["file"], "line": p["line"],
+                                 "rule": p["rule"], "question": p["question"], "answer": answer,
+                                 "model": used, "asked": datetime.date.today().isoformat(),
+                                 "sources": answer.get("sources", []), "confirmed_by": None}
+    return failed
 
 
 def main(argv=None):
@@ -274,21 +452,42 @@ def main(argv=None):
     ap.add_argument("pack")
     ap.add_argument("--root", required=True, help="the folder to match against")
     ap.add_argument("--graph", help="a knowledge graph whose method and class nodes the links should reuse")
+    ap.add_argument("--resolutions", help="the recorded answers for the pack's ask rules (ADR-0102)")
+    ap.add_argument("--ask", action="store_true", help="ask a model each pending construct once and record the "
+                    "answers in --resolutions (needs the Copilot SDK; never run by a graph build)")
+    ap.add_argument("--model")
     a = ap.parse_args(argv)
+    if a.ask and not a.resolutions:
+        ap.error("--ask records into --resolutions")
     doc = json.loads(pathlib.Path(a.graph).read_text(encoding="utf-8")) if a.graph else {"nodes": [], "edges": []}
     g = enrich_graph.Graph(doc)
     try:
-        unresolved = enrich(g, a.root, a.pack)
+        unresolved, pending = enrich(g, a.root, a.pack, a.resolutions)
     except RulePackError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    if a.ask and pending:
+        records = load_resolutions(a.resolutions)
+        failed = ask_pending(pending, records, model=a.model)
+        save_resolutions(a.resolutions, records)
+        for key, why in failed:
+            print(f"  not resolved: {key}: {why}", file=sys.stderr)
+        print(f"asked {len(pending)}, recorded {len(pending) - len(failed)} in {a.resolutions}")
+        g = enrich_graph.Graph(json.loads(pathlib.Path(a.graph).read_text(encoding="utf-8")) if a.graph
+                               else {"nodes": [], "edges": []})
+        doc = g.doc
+        unresolved, pending = enrich(g, a.root, a.pack, a.resolutions)
+    for p in pending:
+        print(f"  pending: {p['key']}{' (code changed since it was answered)' if p['stale'] else ''}")
     by_rule = collections.Counter(t for n in doc["nodes"] for t in n.get("tags", [])[1:])
     by_rule.update(e["description"].split(" ")[0].split(":", 1)[1] for e in doc["edges"]
                    if e.get("description", "").startswith("afs-enriched:"))
     for rule, count in sorted(by_rule.items()):
         print(f"  {rule}: {count}")
     summary = " ".join(f"{k.replace(':', '_')}={v}" for k, v in sorted(g.added.items()))
-    print(f"AFS-RESULT gate=graph-rules pack={pathlib.Path(a.pack).stem} unresolved={unresolved} {summary}".rstrip())
+    provisional = sum(1 for e in doc["edges"] if e.get("provisional"))
+    print(f"AFS-RESULT gate=graph-rules pack={pathlib.Path(a.pack).stem} unresolved={unresolved} "
+          f"pending={len(pending)} provisional_edges={provisional} {summary}".rstrip())
     return 0
 
 
