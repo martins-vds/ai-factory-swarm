@@ -1,0 +1,49 @@
+# A small rule pack for the engine's tests (ADR-0101): EF6 DbSets, reads and writes, MVC actions and views.
+# Not a stack pack: the real ones are drafted by the onboarding flow and reviewed.
+enricher: mini-mvc
+language: c_sharp
+files: ["**/*.cs"]
+rules:
+  - id: ef-dbset-table
+    query: |
+      (class_declaration
+        (base_list (identifier) @base (#eq? @base "DbContext"))
+        body: (declaration_list (property_declaration
+          type: (generic_name (identifier) @g (#eq? @g "DbSet") (type_argument_list (identifier) @entity))
+          name: (identifier) @prop)))
+    emit:
+      - node: {type: table, name: "{entity}"}
+      - define: {key: "dbset:{prop}", value: "{node}"}
+  - id: ef-read
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Where|Find|First|FirstOrDefault|ToList|Any|Count)$")))
+    emit:
+      - edge: {type: reads_from, from: "{method}", to: "{@dbset:{set}}"}
+  - id: ef-write
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Add|Remove|Attach)$")))
+    emit:
+      - edge: {type: writes_to, from: "{method}", to: "{@dbset:{set}}"}
+  - id: mvc-action
+    query: |
+      (class_declaration
+        name: (identifier) @controller (#match? @controller "Controller$")
+        body: (declaration_list (method_declaration
+          (attribute_list (attribute name: (identifier) @verb (#match? @verb "^Http(Get|Post|Put|Delete)$")))?
+          returns: (identifier) @ret (#match? @ret "ActionResult$")
+          name: (identifier) @action)))
+    emit:
+      - node: {type: endpoint, name: "{verb|strip_prefix:Http|upper|default:GET} /{controller|strip_suffix:Controller}/{action}"}
+      - edge: {type: routes, from: "{node}", to: "{method}"}
+  - id: mvc-view
+    query: |
+      (method_declaration
+        name: (identifier) @action
+        body: (block (return_statement (invocation_expression function: (identifier) @fn (#eq? @fn "View")))))
+    emit:
+      - node: {type: page, path: "{project_dir}/Views/{class_name|strip_suffix:Controller}/{action}.cshtml", require_file: true}
+      - edge: {type: routes, from: "{method}", to: "{node}"}

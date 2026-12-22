@@ -14,7 +14,9 @@ Two layers (ADR-0025):
   stack     framework level: what a framework's conventions mean, which no parser infers. A rule relies on a
             documented convention and is proven on the generic fixtures, never on one project (ADR-0023).
 
-Framework enrichers (the stack pack names which ones a migration uses):
+Framework enrichers (the stack packs name which ones a migration uses). A name that isn't one of the hand-written
+enrichers below is a rule pack, `rules/<name>.yaml` next to this tool, run by graph_rules.py (ADR-0101); --rules runs
+a pack file directly.
   java-ee   JPA @Entity/@Table → table; EntityManager queries/find → reads_from; persist/merge/remove →
             writes_to; JAX-RS @Path + verbs → endpoint, routes; JSF *.xhtml, static HTML and JSP → page, EL #{bean.x} →
             routes to the @Named bean; CDI/EJB @Inject/@EJB fields → calls; JMS producers →
@@ -1143,6 +1145,7 @@ def dispatch_methods(g):
 
 
 ENRICHERS = {"java-ee": enrich_java_ee, "django": enrich_django}
+RULES_DIR = pathlib.Path(__file__).resolve().parent / "rules"   # rule packs (ADR-0101): data, not code
 
 MANAGE_CMD = re.compile(r"\bmanage\.py\s+([A-Za-z_][\w-]*)")
 MAPPING_ARG = re.compile(r"--mapping[=\s]+(\S+)")
@@ -1193,7 +1196,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("graph")
     ap.add_argument("--root", required=True, help="the folder the graph was built from")
-    ap.add_argument("--enricher", action="append", default=[], choices=sorted(ENRICHERS))
+    ap.add_argument("--enricher", action="append", default=[],
+                    help=f"a hand-written enricher ({', '.join(sorted(ENRICHERS))}) or the name of a rule pack in "
+                    "rules/<name>.yaml next to this tool (ADR-0101)")
+    ap.add_argument("--rules", action="append", default=[], metavar="PACK_YAML",
+                    help="a rule pack file to run, e.g. a draft under review (graph_rules.py)")
     ap.add_argument("--graphify", metavar="GRAPH_JSON", help="Graphify's graph.json for the same folder: merged "
                     "first, as the language-level layer (ADR-0025)")
     ap.add_argument("--profile", help="the target's profile.yaml: its data.load/export commands and mapping add "
@@ -1204,8 +1211,17 @@ def main(argv=None):
     doc = json.loads(path.read_text(encoding="utf-8"))
     g = Graph(doc)
     root = pathlib.Path(a.root)
-    if not a.enricher and not a.graphify:
-        ap.error("give --graphify and/or at least one --enricher")
+    if not a.enricher and not a.graphify and not a.rules:
+        ap.error("give --graphify and/or at least one --enricher or --rules")
+    packs = {}
+    for name in a.enricher:
+        if name not in ENRICHERS:
+            pack = RULES_DIR / f"{name}.yaml"
+            if not pack.is_file():
+                ap.error(f"--enricher {name}: no hand-written enricher or rule pack {pack} by that name")
+            packs[name] = pack
+    for f in a.rules:
+        packs[pathlib.Path(f).stem] = pathlib.Path(f)
     if a.graphify:
         try:
             merge_graphify(g, json.loads(pathlib.Path(a.graphify).read_text(encoding="utf-8")))
@@ -1215,9 +1231,19 @@ def main(argv=None):
         print(f"graphify: +{sum(g.added.values())}")
         gmeta = json.loads(pathlib.Path(a.graphify).read_text(encoding="utf-8")).get("graph") or {}
     for name in a.enricher:
+        if name in ENRICHERS:
+            before = sum(g.added.values())
+            ENRICHERS[name](g, root)
+            print(f"{name}: +{sum(g.added.values()) - before}")
+    for name, pack in packs.items():
+        import graph_rules
         before = sum(g.added.values())
-        ENRICHERS[name](g, root)
-        print(f"{name}: +{sum(g.added.values()) - before}")
+        try:
+            unresolved = graph_rules.enrich(g, root, pack)
+        except graph_rules.RulePackError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        print(f"{name} (rule pack): +{sum(g.added.values()) - before}, {unresolved} unresolved")
     before = sum(g.added.values())
     dispatch_methods(g)
     print(f"method-dispatch: +{sum(g.added.values()) - before}")
@@ -1225,7 +1251,8 @@ def main(argv=None):
         before = sum(g.added.values())
         enrich_data_mapping(g, a.profile)
         print(f"data-mapping: +{sum(g.added.values()) - before}")
-    used = (["graphify"] if a.graphify else []) + a.enricher + (["data-mapping"] if a.profile else [])
+    used = (["graphify"] if a.graphify else []) + a.enricher + [n for n in packs if n not in a.enricher] \
+        + (["data-mapping"] if a.profile else [])
     doc.setdefault("project", {})["afsEnrichment"] = {"enrichers": used, "added": dict(sorted(g.added.items())),
                                                       **({"graphify": gmeta} if a.graphify else {})}
     pathlib.Path(a.out or path).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

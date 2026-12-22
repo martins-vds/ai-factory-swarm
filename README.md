@@ -256,6 +256,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 
 - `understand.py`: Understand Anything through the Copilot SDK
 - `enrich_graph.py`: merge Graphify's language layer, then add framework meaning
+- `graph_rules.py`: rule packs (ADR-0101): framework links written as tree-sitter queries plus what each match adds; `enrich_graph.py --enricher <pack>` or `--rules <file>` runs one
 - `graph_gate.py`: required node/edge types; every slice anchor reaches data; every entry point owned
 - `check_graph.py`: what a graph contains, for review
 - `check_graph_fresh.py`: graphs describe the code they claim to
