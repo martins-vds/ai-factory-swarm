@@ -25,6 +25,10 @@ A file that a contract's `files` globs match may not import a module that a `for
 - A `known` violation is reported but doesn't fail, so a contract can start strict on new code while old debt
   stays named. A known entry that no longer occurs is reported, to be removed.
 - Imports guarded by `if TYPE_CHECKING:` are skipped. They are type-only and never run.
+- **C# files** (`*.cs`; `bin/` and `obj/` skipped) are checked the same way, with namespaces as the dotted names:
+  every `using` directive's target (`global`, `static` and aliased ones too) and every qualified type name in the
+  code count, so `files: ["src/**/Application/**/*.cs"]` with `forbid: ["Microsoft.AspNetCore", "*.Infrastructure"]`
+  keeps a use-case layer off the web and the database. Parsed with tree-sitter (ADR-0100).
 
 Why a tool: in eval baseline b3c the Verifier missed every import-level layering defect it was shown (a use case
 raising Http404; a use case calling the framework clock and the ORM; a view calling the repository). A tool
@@ -100,6 +104,48 @@ def imports(path, own):
     return out
 
 
+def csharp_imports(path):
+    """[(line, namespace or type)] for a C# file (ADR-0100): the target of every `using` directive (`global`,
+    `static` and aliased ones too), and every qualified type name written in the code (`Microsoft.EntityFramework
+    Core.DbContext db`), which needs no `using`. Comments and strings don't count: tree-sitter parses the file.
+    Member-access chains (`System.IO.File.ReadAllText`) are left out, since a.b.c may be a variable's members."""
+    try:
+        import tree_sitter
+        import tree_sitter_c_sharp
+    except ImportError as exc:
+        raise SyntaxError("C# layering needs the tree-sitter and tree-sitter-c-sharp packages, which bootstrap pins "
+                          "in the harness environment") from exc
+    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_c_sharp.language()))
+    root = parser.parse(path.read_bytes()).root_node
+    if root.has_error:
+        bad = next((n for n in _walk(root) if n.type == "ERROR" or n.is_missing), root)
+        raise SyntaxError("not valid C#", (str(path), bad.start_point[0] + 1, 0, ""))
+    out = []
+    for node in _walk(root):
+        if node.type == "using_directive":
+            names = [c for c in node.children if c.type in ("qualified_name", "identifier")]
+            if any(c.type == "=" for c in node.children):
+                names = names[1:]               # `using Alias = Target;`: the alias isn't a dependency
+            out += [(node.start_point[0] + 1, n.text.decode()) for n in names[-1:]]
+        elif node.type == "qualified_name" and node.parent is not None \
+                and node.parent.type not in ("qualified_name", "using_directive", "namespace_declaration",
+                                             "file_scoped_namespace_declaration"):
+            out.append((node.start_point[0] + 1, node.text.decode()))
+    return out
+
+
+def _walk(node):
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n.children))
+
+
+LANGUAGES = {".py": "python", ".cs": "csharp"}
+SKIP_DIRS = {".git", ".venv", "venv", "node_modules", ".migration", "__pycache__", "bin", "obj"}
+
+
 def matches(module, pattern):
     return fnmatch.fnmatchcase(module, pattern) or fnmatch.fnmatchcase(module, pattern + ".*")
 
@@ -146,9 +192,8 @@ def check(root, contracts, source_root="."):
     """[(path, line, module, message)] for every forbidden import."""
     root = pathlib.Path(root).resolve()
     src_root = (root / source_root).resolve()
-    files = sorted(p for p in root.rglob("*.py")
-                   if not {".git", ".venv", "venv", "node_modules", ".migration", "__pycache__"} & set(
-                       p.relative_to(root).parts))
+    files = sorted(p for p in root.rglob("*") if p.suffix in LANGUAGES and p.is_file()
+                   and not SKIP_DIRS & set(p.relative_to(root).parts))
     found = []
     for path in files:
         rel = path.relative_to(root).as_posix()
@@ -157,9 +202,9 @@ def check(root, contracts, source_root="."):
                 and not any(glob_match(rel, g) for g in c.get("except_files") or [])]
         if not mine:
             continue
-        own = module_name(path, src_root) or ""
         try:
-            imported = imports(path, own)
+            imported = (csharp_imports(path) if path.suffix == ".cs"
+                        else imports(path, module_name(path, src_root) or ""))
         except SyntaxError as exc:
             found.append((rel, exc.lineno or 0, "", f"can't parse: {exc.msg}"))
             continue
