@@ -118,6 +118,50 @@ class LayersTest(unittest.TestCase):
         code, out = self.run_gate(layering)
         self.assertEqual(code, 0, out)
 
+    CSHARP = {"contracts": [{"name": "use cases stay off the web and the database", "adr": "ADR-0001",
+                             "files": ["src/**/Application/**/*.cs"],
+                             "forbid": ["Microsoft.AspNetCore", "Microsoft.EntityFrameworkCore", "*.Infrastructure"],
+                             "allow": ["Microsoft.AspNetCore.Http.Abstractions"]}]}
+
+    def test_csharp_using_directives_and_qualified_types_are_checked(self):
+        """ADR-0100: C# layering reads `using` targets and qualified type names, with tree-sitter."""
+        self.write("src/BookCatalog/Application/Books/ListBooks.cs", """\
+            global using System.Linq;
+            using System;
+            using static Microsoft.AspNetCore.Http.Results;
+            using Db = BookCatalog.Infrastructure.Data;
+            namespace BookCatalog.Application.Books;
+            // using Microsoft.EntityFrameworkCore.Ignored;
+            public class ListBooks {
+                private readonly Microsoft.EntityFrameworkCore.DbContext db;
+                private string note = "using Microsoft.AspNetCore.Mvc;";
+            }
+            """)
+        code, out = self.run_gate(self.CSHARP)
+        self.assertEqual(code, 1, out)
+        self.assertIn("ListBooks.cs:3", out)
+        self.assertIn("`Microsoft.AspNetCore.Http.Results`", out)
+        self.assertIn("ListBooks.cs:4", out, "the alias's target, not the alias")
+        self.assertIn("`BookCatalog.Infrastructure.Data`", out)
+        self.assertIn("ListBooks.cs:8", out, "a qualified type needs no using")
+        self.assertNotIn("Ignored", out, "comments don't count")
+        self.assertNotIn("Mvc", out, "strings don't count")
+        self.assertIn("violations=3", out)
+
+    def test_clean_csharp_passes_and_build_output_is_skipped(self):
+        self.write("src/BookCatalog/Application/Books/ListBooks.cs",
+                   "using System.Collections.Generic;\nusing Microsoft.AspNetCore.Http.Abstractions;\n"
+                   "namespace BookCatalog.Application.Books { public class ListBooks {} }\n")
+        self.write("src/BookCatalog/Application/obj/Debug/Generated.cs", "using Microsoft.AspNetCore.Mvc;\n")
+        code, out = self.run_gate(self.CSHARP)
+        self.assertEqual(code, 0, out)
+
+    def test_csharp_that_doesnt_parse_is_reported(self):
+        self.write("src/BookCatalog/Application/Broken.cs", "using System\npublic class {\n")
+        code, out = self.run_gate(self.CSHARP)
+        self.assertEqual(code, 1, out)
+        self.assertIn("can't parse", out)
+
     def test_a_known_violation_is_reported_but_does_not_fail(self):
         self.write("src/app/booking/application/routing.py", "from django.http import Http404\n")
         layering = dict(PILOT, known=[{"file": "src/app/booking/application/routing.py", "module": "django.http",

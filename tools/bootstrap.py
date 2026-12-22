@@ -61,7 +61,7 @@ HARNESS_TOOLS = ["afs-run", "stack_refresh.py", "close_gap_issues.py", "check_ve
                  "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup", "afs_sockets.py", "afs-source-copy", "check_entry_points.py", "afs-understand", "afs-gates", "afs-preflight", "check_pr_hygiene.py", "afs-worker"]
 COPILOT_CLI_VERSION = "1.0.105"   # spike M1-1
 COPILOT_SDK_VERSION = "1.0.28"
-PIP_PACKAGES = "jsonschema pyyaml lizard"
+PIP_PACKAGES = "jsonschema pyyaml lizard tree-sitter==0.25.2 tree-sitter-c-sharp==0.23.5"   # tree-sitter: C# layering (ADR-0100)
 DEFAULT_PYTHON = "3.12"   # when the profile declares no python-X.Y stack
 BOOTSTRAP_LOCK = ".afs-bootstrap.lock"
 TRANSACTION_PREFIX = ".afs-bootstrap-txn-"
