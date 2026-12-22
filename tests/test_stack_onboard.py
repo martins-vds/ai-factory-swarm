@@ -33,6 +33,9 @@ class HarnessPacksTest(unittest.TestCase):
             with self.subTest(pack=name):
                 self.assertTrue((ROOT / "tools/rules" / f"{name}.yaml").is_file(), "fixtures without a rule pack")
         self.assertEqual(stack_onboard.check(names), 0)
+        for name in names:
+            with self.subTest(pack=name, drill=True):
+                self.assertEqual(stack_onboard.drill(name), [], "a rule the fixtures don't pin")
 
 
 class DraftAndCheckTest(unittest.TestCase):
@@ -75,7 +78,15 @@ class DraftAndCheckTest(unittest.TestCase):
         self.assertIn({"type": "writes_to", "from": "method:OrdersController.Create", "to": "table:Order"},
                       expected["edges"])
         self.assertEqual(stack_onboard.check(["mini-mvc"], root=self.root), 0)
+        self.assertEqual(stack_onboard.drill("mini-mvc", self.root), [], "every mini-mvc rule is pinned")
         rules = self.root / "tools/rules/mini-mvc.yaml"
+        doc = yaml.safe_load(rules.read_text())
+        doc["rules"].append(dict(doc["rules"][1], id="ef-read-again"))       # duplicates ef-read: pins nothing
+        rules.write_text(yaml.safe_dump(doc, sort_keys=False))
+        self.assertEqual(stack_onboard.drill("mini-mvc", self.root), ["ef-read", "ef-read-again"],
+                         "each copy is redundant with the other")
+        doc["rules"].pop()
+        rules.write_text(yaml.safe_dump(doc, sort_keys=False))
         rules.write_text(rules.read_text().replace("Add|Remove|Attach", "Remove|Attach"))
         self.assertEqual(stack_onboard.check(["mini-mvc"], root=self.root), 1, "a changed rule fails its fixtures")
 

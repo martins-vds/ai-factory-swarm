@@ -49,13 +49,17 @@ a PR description. Rules match the framework's conventions, not one project's nam
    rule, including a negative case per rule (a matching name in a comment or string, a generated file under
    `obj/`). Then `python tools/stack_onboard.py check --name <name> --write` records what the rules produce in
    `expected.yaml`. **Read it line by line**: every node and edge must be one the framework really implies.
-   Fix the rules, not the expectation, until it is.
+   Fix the rules, not the expectation, until it is. Then `check --name <name> --drill`: with each rule taken out in
+   turn, the fixtures must notice; a rule they don't pin needs a case.
 7. **Try it on the source**, in the target, without changing its graph:
    `python <harness>/tools/graph_rules.py <harness>/tools/rules/<name>.yaml --root .source --graph
    .migration/graphs/source/full/knowledge-graph.json` — the count per rule, what stayed unresolved, and the
    ask constructs still pending. Rerun `stack_gaps.py` with the draft (`enrich_graph.py --rules`) and compare
    the data-less entry points: each that remains is a missing rule or an entry point that touches no data;
-   say which in the PR.
+   say which in the PR. The report's **recall** section checks every request the recorded legacy exchanges make:
+   each must reach an endpoint that reaches data, and a miss there is never "touches no data". Confirm the `ask`
+   answers those recordings exercise: `graph_rules.py … --resolutions … --confirm-from
+   .migration/characterization/source`.
 8. **Open the harness PR** (`stack/<name>`): what the gap report showed, what the pack covers and doesn't, the
    per-rule counts on the source (numbers only, no customer names), the remaining data-less entry points, and
    any harness code change it needs. The harness CI runs `stack_onboard.py check` on every pack's fixtures.

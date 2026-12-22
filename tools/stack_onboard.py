@@ -14,7 +14,8 @@
 It never overwrites a file. With --gaps (stack_gaps.py's YAML) the fixture README lists the entry points that
 reached no data, as the cases the rules must cover.
 
-`check` runs each pack's rule pack over its fixtures' source/ and compares the result with expected.yaml:
+`check --drill` also takes each rule out in turn: the fixtures must notice, or that rule is unpinned (ADR-0101's
+drill). `check` runs each pack's rule pack over its fixtures' source/ and compares the result with expected.yaml:
 nodes by type and name, edges by type and the names of their ends. Harness CI runs it for every pack
 (tests/test_stack_onboard.py), so a pack's rules can't drift from what was reviewed. `--write` records the
 current result as expected.yaml, for the drafting agent; the reviewer reads that diff like any other.
@@ -126,6 +127,28 @@ def check(names, write=False, root=ROOT):
     return failures
 
 
+def drill(name, root=ROOT):
+    """Every rule must matter: with one rule taken out, the pack's output must differ from its fixtures. A rule
+    no fixture exercises could break, or match nothing on any project, unseen. Returns the rules nothing pins."""
+    import tempfile
+    pack_path = root / "tools/rules" / f"{name}.yaml"
+    doc = yaml.safe_load(pack_path.read_text(encoding="utf-8"))
+    want = expected_of(name, root)
+    loose = []
+    for i, rule in enumerate(doc["rules"]):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = pathlib.Path(d)
+            (tmp / "tools/rules").mkdir(parents=True)
+            (tmp / "tests/fixtures/stacks").mkdir(parents=True)
+            (tmp / "tests/fixtures/stacks" / name).symlink_to(root / "tests/fixtures/stacks" / name)
+            (tmp / "tools/rules" / f"{name}.yaml").write_text(
+                yaml.safe_dump(dict(doc, rules=doc["rules"][:i] + doc["rules"][i + 1:]), sort_keys=False),
+                encoding="utf-8")
+            if run_pack(name, tmp) == want:
+                loose.append(rule["id"])
+    return loose
+
+
 def packs_with_fixtures(root=ROOT):
     base = root / "tests/fixtures/stacks"
     return sorted(d.name for d in base.iterdir() if (d / "expected.yaml").is_file()) if base.is_dir() else []
@@ -145,11 +168,17 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("--name", action="append")
     c.add_argument("--write", action="store_true")
+    c.add_argument("--drill", action="store_true", help="also take each rule out in turn: the fixtures must notice")
     a = ap.parse_args(argv)
     if a.cmd == "draft":
         return draft(a)
     names = a.name or packs_with_fixtures()
     failures = check(names, a.write)
+    if a.drill and not a.write:
+        for name in names:
+            for rule in drill(name):
+                failures += 1
+                print(f"{name}: rule {rule} changes nothing the fixtures check: add a fixture case it must produce")
     print(f"AFS-RESULT gate=stack-fixtures packs={len(names)} failed={failures}")
     return 1 if failures else 0
 
