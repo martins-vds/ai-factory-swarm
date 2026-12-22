@@ -3,9 +3,13 @@
 
 Reads `target.stacks.*` from the profile and checks each entry that names a runtime with a version:
 
-  python-3.13   → `python --version` is 3.13.x
-  node-22       → `node --version`   is 22.x
-  java-21       → `java -version`    is 21.x
+  python-3.13   → `python --version`     is 3.13.x
+  node-22       → `node --version`       is 22.x
+  java-21       → `java -version`        is 21.x
+  dotnet-11     → `dotnet --list-sdks`   has an 11.x SDK (SDKs install side by side)
+
+The runtimes are a table (RUNTIMES): a new language is one entry (ADR-0100). A source runtime that only runs on
+Windows (.NET Framework) isn't in it: the legacy app is recorded on Windows, and its exchanges replayed here.
 
 Other stack entries (frameworks, databases) are ignored: the compose services pin those.
 Exit 1 with one line per mismatch or missing runtime. Bootstrap writes the same Python version into
@@ -22,12 +26,13 @@ import sys
 
 import yaml
 
-RUNTIMES = {
+RUNTIMES = {   # name: (command, pattern; every match is an installed version)
     "python": (["python", "--version"], r"Python (\d+(?:\.\d+)*)"),
     "node": (["node", "--version"], r"v(\d+(?:\.\d+)*)"),
     "java": (["java", "-version"], r'version "(?:1\.)?(\d+(?:\.\d+)*)'),
+    "dotnet": (["dotnet", "--list-sdks"], r"(?m)^(\d+\.\d+\.\d+)\S*\s+\["),
 }
-STACK = re.compile(r"^(python|node|java)-(\d+(?:\.\d+)?)$")
+STACK = re.compile(rf"^({'|'.join(RUNTIMES)})-(\d+(?:\.\d+)?)$")
 
 
 def declared(profile):
@@ -67,13 +72,20 @@ def python_version(profile, default="3.12"):
     return next((v for rt, v in declared(profile) if rt == "python"), default)
 
 
-def actual(runtime):
+def installed(runtime):
+    """Every version of the runtime the PATH offers: one for most, each SDK for dotnet."""
     cmd, pattern = RUNTIMES[runtime]
     if shutil.which(cmd[0]) is None:
-        return None
+        return []
     r = subprocess.run(cmd, capture_output=True, text=True)
-    m = re.search(pattern, r.stdout + r.stderr)
-    return m.group(1) if m else None
+    return re.findall(pattern, r.stdout + r.stderr)
+
+
+def actual(runtime, want=None):
+    """The installed version that matches `want`, else the first one found, else None."""
+    versions = installed(runtime)
+    return next((v for v in versions if matches(want, v)), versions[0] if versions else None) if want \
+        else (versions[0] if versions else None)
 
 
 def matches(want, got):
@@ -87,7 +99,7 @@ def main(argv=None):
     profile = yaml.safe_load(pathlib.Path(a.profile).read_text(encoding="utf-8")) or {}
     problems, ok = [], []
     for runtime, want, side in checked(profile):
-        got = actual(runtime)
+        got = actual(runtime, want)
         label = runtime if side == "target" else f"{runtime} (source)"
         if matches(want, got):
             ok.append(f"{label} {got}")

@@ -324,6 +324,56 @@ class RuntimesTest(Base):
         self.assertEqual(self.setup().run_steps(["runtimes"]), [])
 
 
+class DotnetTest(Base):
+    """ADR-0100: the .NET SDK the profile declares: the PATH's when it has one, else installed into DIR/dotnet."""
+
+    def profile(self, want):
+        return {**PROFILE, "target": {"stacks": {"backend": [f"dotnet-{want}"]}}}
+
+    def install_tool(self, sdks=()):
+        (self.root / ".migration/harness/tools/check_runtime.py").write_bytes(
+            (ROOT / "tools/check_runtime.py").read_bytes())
+        # shadows any real dotnet on the PATH (GitHub's runners have several SDKs, an 11.x among them)
+        executable(self.bin / "dotnet", "#!/bin/sh\n" + "".join(f"echo '{v} [/usr/share/dotnet/sdk]'\n" for v in sdks))
+
+    def test_an_sdk_on_the_path_is_used(self):
+        self.harness(profile=self.profile("11"))
+        self.install_tool(sdks=["8.0.404", "11.0.100"])
+        self.assertEqual(self.setup().run_steps(["runtimes"]), [])
+        env = self.tmp / "session.env"
+        self.assertNotIn("DOTNET_ROOT", env.read_text() if env.exists() else "")
+
+    def test_a_missing_sdk_is_installed_into_the_session_home(self):
+        self.harness(profile=self.profile("11"))
+        self.install_tool()
+        script = self.tmp / "dotnet-install.sh"
+        script.write_text('while [ $# -gt 0 ]; do case "$1" in --install-dir) d="$2"; shift;; --channel) c="$2"; '
+                          'shift;; esac; shift; done; mkdir -p "$d/sdk/${c%.0}.0.100"; echo "$c" > "$d/channel"\n')
+        orig = ss.DOTNET_INSTALL
+        ss.DOTNET_INSTALL = script.as_uri()
+        try:
+            s = self.setup()
+            self.assertEqual(s.run_steps(["runtimes"]), [])
+            root = s.home / "dotnet"
+            self.assertEqual((root / "channel").read_text().strip(), "11.0")
+            self.assertEqual(self.exported()["DOTNET_ROOT"], str(root))
+            self.assertIn(str(root), self.path_file.read_text().split())
+            self.assertEqual(ss.dotnet_sdk(root, "11"), "11.0.100")
+            self.assertIsNone(ss.dotnet_sdk(root, "1"))
+        finally:
+            ss.DOTNET_INSTALL = orig
+
+    def test_an_unreachable_installer_says_what_to_do(self):
+        self.harness(profile=self.profile("11"))
+        self.install_tool()
+        orig = ss.DOTNET_INSTALL
+        ss.DOTNET_INSTALL = (self.tmp / "missing.sh").as_uri()
+        try:
+            self.assertEqual(self.setup().run_steps(["runtimes"]), ["runtimes"])
+        finally:
+            ss.DOTNET_INSTALL = orig
+
+
 class SourceTest(Base):
     def test_the_pinned_source_is_checked_out_read_only_and_excluded(self):
         src = self.tmp / "github/acme/legacy.git"

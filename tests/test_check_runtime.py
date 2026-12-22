@@ -35,6 +35,26 @@ class RuntimeTest(unittest.TestCase):
         self.assertFalse(cr.matches("3.1", "3.13.0"))
         self.assertFalse(cr.matches("3.13", None))
 
+    def test_dotnet_is_one_table_entry_and_any_installed_sdk_matches(self):
+        """ADR-0100: SDKs install side by side, so dotnet-11 holds when any SDK is 11.x."""
+        prof = {"target": {"stacks": {"backend": ["dotnet-11", "azure-functions-4"]}},
+                "source": {"stacks": ["net-framework-4.8", "aspnet-mvc-5"]}}
+        self.assertEqual(cr.checked(prof), [("dotnet", "11", "target")], ".NET Framework runs only on Windows")
+        with tempfile.TemporaryDirectory() as d:
+            fake = pathlib.Path(d) / "dotnet"
+            fake.write_text("#!/bin/sh\necho '8.0.404 [/usr/share/dotnet/sdk]'\n"
+                            "echo '11.0.100 [/usr/share/dotnet/sdk]'\n")
+            fake.chmod(0o755)
+            import os
+            old = os.environ["PATH"]
+            os.environ["PATH"] = f"{d}:{old}"
+            try:
+                self.assertEqual(cr.installed("dotnet"), ["8.0.404", "11.0.100"])
+                self.assertEqual(cr.actual("dotnet", "11"), "11.0.100")
+                self.assertEqual(cr.actual("dotnet", "10"), "8.0.404", "a mismatch reports what is there")
+            finally:
+                os.environ["PATH"] = old
+
     def run_tool(self, stacks):
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d) / "profile.yaml"
