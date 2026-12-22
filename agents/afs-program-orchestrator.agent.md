@@ -23,6 +23,8 @@ The operator's request; once started: `.migration/source.lock`, `.migration/prof
 - `afs-bootstrap` (with `setup-matt-pocock-skills`, `find-skills`, `skill-creator`, `self-learning`,
   `architecture-patterns`, `docker-expert`, `multi-stage-dockerfile`, `docker-compose-orchestration`) —
   intake (ADR-0046).
+- `afs-stack-onboarding` — a declared stack no stack pack matches or covers: draft its pack in the harness
+  (ADR-0101).
 - `wayfinder`, `to-tickets` (operator-invoked); `grilling`, `to-spec`, `research`,
   `improve-codebase-architecture`, `ui-ux-pro-max` — the decision map: interviews, specs, facts, CRAP
   hot-spot designs, the UI direction.

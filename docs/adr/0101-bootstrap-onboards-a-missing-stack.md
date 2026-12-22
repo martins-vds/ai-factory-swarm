@@ -45,3 +45,12 @@ A source whose stacks all have packs skips steps 2 to 5.
   none of them gets a pack only on review.
 - The packs' rules have to be data where possible (ADR-0102 adds LLM resolutions for what they can't express), so
   most of a new stack is a rule pack and settings, not code.
+
+## Amendment: fixtures never carry private code
+
+The harness is public, and the first migration on a new stack may be a customer's private code. Golden fixtures
+are therefore small code written for them, reproducing each construct, or excerpts of a source whose license
+allows it. A customer's code, names or schema never go into a fixture, a rule or a pack PR, which reports
+per-rule counts on the source instead. `tools/stack_onboard.py` drafts the pack, its rule pack and fixtures in a
+harness clone, and checks every pack's rules against its fixtures in harness CI; the `afs-stack-onboarding` skill
+is the procedure.
