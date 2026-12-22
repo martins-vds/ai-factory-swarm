@@ -10,7 +10,8 @@ Steps, run in the order given (`all` = source rtk python runtimes services snaps
   python      a uv virtual environment in DIR/venv with the pinned Python, the harness packages and the target's
               dev requirements (Playwright's browser too, when the requirements bring Playwright)
   runtimes    the JDK the profile declares (target.stacks, or source.stacks for the legacy app) as JAVA_HOME, its
-              bin first on the PATH, from a runner's JAVA_HOME_<v>_* or /usr/lib/jvm (ADR-0089)
+              bin first on the PATH, from a runner's JAVA_HOME_<v>_* or /usr/lib/jvm (ADR-0089); the .NET SDK
+              it declares (dotnet-11): the PATH's if it has one, else installed into DIR/dotnet (ADR-0100)
   services    start the profile's test services (afs-services up)
   snapshot    fetch the newest data snapshot, when the profile defines data.snapshot
   understand  Understand Anything at its pinned commit, patched, in DIR/understand-anything
@@ -106,6 +107,18 @@ def find_jdk(want, env=None, jvm_dir=pathlib.Path("/usr/lib/jvm")):
         candidates += [str(d) for d in sorted(jvm_dir.iterdir())
                        if d.is_dir() and re.search(rf"(?:^|[-_.]){want}(?:[-_.]|$)", d.name)]
     return next((c for c in candidates if jdk_version(c) == str(want)), None)
+
+
+DOTNET_INSTALL = "https://dot.net/v1/dotnet-install.sh"
+
+
+def dotnet_sdk(root, want):
+    """The SDK version under `root`/sdk that matches `want` (`11`, `8.0`), or None."""
+    sdk = pathlib.Path(root) / "sdk"
+    if not sdk.is_dir():
+        return None
+    return next((d.name for d in sorted(sdk.iterdir())
+                 if d.is_dir() and (d.name == want or d.name.startswith(want + "."))), None)
 
 
 def read_lock(root):
@@ -258,7 +271,11 @@ class Setup:
             self.out("runtimes: harness not installed yet; skipped")
             return
         import check_runtime
-        want = next((v for rt, v, _ in check_runtime.checked(load_yaml(profile_path)) if rt == "java"), None)
+        declared = check_runtime.checked(load_yaml(profile_path))
+        dotnet = next((v for rt, v, _ in declared if rt == "dotnet"), None)
+        if dotnet:
+            self.dotnet(dotnet)
+        want = next((v for rt, v, _ in declared if rt == "java"), None)
         if not want:
             self.out("runtimes: the profile declares no Java")
             return
@@ -269,6 +286,33 @@ class Setup:
         self.export(JAVA_HOME=home)
         self.add_path(pathlib.Path(home) / "bin")
         self.out(f"runtimes: java {want} at {home}")
+
+    def dotnet(self, want):
+        """The .NET SDK the profile declares (ADR-0100). SDKs install side by side: use the PATH's dotnet when it
+        has one for `want`, else install that channel into DIR/dotnet with Microsoft's dotnet-install.sh."""
+        import check_runtime
+        if check_runtime.matches(want, check_runtime.actual("dotnet", want)):
+            self.out(f"runtimes: dotnet SDK {check_runtime.actual('dotnet', want)} on the PATH")
+            return
+        root = self.home / "dotnet"
+        if not dotnet_sdk(root, want):
+            script = self.home / "dotnet-install.sh"
+            self.home.mkdir(parents=True, exist_ok=True)
+            try:
+                import urllib.request
+                urllib.request.urlretrieve(DOTNET_INSTALL, script)
+            except OSError as e:
+                raise SetupError(f"runtimes: the profile declares dotnet-{want}; no SDK {want} is installed, and "
+                                 f"{DOTNET_INSTALL} couldn't be fetched ({e}). Install the .NET {want} SDK, or let "
+                                 "the session reach builds.dotnet.microsoft.com") from e
+            channel = want if "." in want else f"{want}.0"
+            run(["bash", str(script), "--channel", channel, "--install-dir", str(root), "--no-path"])
+        found = dotnet_sdk(root, want)
+        if not found:
+            raise SetupError(f"runtimes: dotnet-install.sh ran, but {root} has no SDK {want}")
+        self.export(DOTNET_ROOT=root, DOTNET_CLI_TELEMETRY_OPTOUT=1, DOTNET_NOLOGO=1)
+        self.add_path(root)
+        self.out(f"runtimes: dotnet SDK {found} at {root}")
 
     def compose_env(self):
         env = dict(os.environ)
