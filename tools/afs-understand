@@ -286,6 +286,9 @@ def build(a):
         cmd += ["--enricher", n]
     if a.side == "target":
         cmd += ["--profile", ".migration/profile.yaml"]
+    resolutions = pathlib.Path(".migration/graphs") / a.side / "resolutions.yaml"
+    if resolutions.is_file():                 # ADR-0102: recorded LLM answers, replayed; no model call here
+        cmd += ["--resolutions", resolutions.resolve()]
     run(cmd)
     ident = identity(a)
     stamp(out, ident)

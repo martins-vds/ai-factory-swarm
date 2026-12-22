@@ -1199,6 +1199,7 @@ def main(argv=None):
     ap.add_argument("--enricher", action="append", default=[],
                     help=f"a hand-written enricher ({', '.join(sorted(ENRICHERS))}) or the name of a rule pack in "
                     "rules/<name>.yaml next to this tool (ADR-0101)")
+    ap.add_argument("--resolutions", help="recorded answers for rule packs' ask rules (ADR-0102), replayed here")
     ap.add_argument("--rules", action="append", default=[], metavar="PACK_YAML",
                     help="a rule pack file to run, e.g. a draft under review (graph_rules.py)")
     ap.add_argument("--graphify", metavar="GRAPH_JSON", help="Graphify's graph.json for the same folder: merged "
@@ -1239,11 +1240,15 @@ def main(argv=None):
         import graph_rules
         before = sum(g.added.values())
         try:
-            unresolved = graph_rules.enrich(g, root, pack)
+            unresolved, pending = graph_rules.enrich(g, root, pack, a.resolutions)
         except graph_rules.RulePackError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-        print(f"{name} (rule pack): +{sum(g.added.values()) - before}, {unresolved} unresolved")
+        print(f"{name} (rule pack): +{sum(g.added.values()) - before}, {unresolved} unresolved, "
+              f"{len(pending)} pending question(s)")
+        for p in pending:
+            print(f"::notice::graph rule pack {name}: {p['key']} has no current resolution (ADR-0102); "
+                  "graph_rules.py --ask records one")
     before = sum(g.added.values())
     dispatch_methods(g)
     print(f"method-dispatch: +{sum(g.added.values()) - before}")

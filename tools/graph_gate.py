@@ -26,6 +26,7 @@ Usage:
                                                graph built for its commit (ADR-0035)
   graph_gate.py --side target --enforce-ownership   the acceptance run's own gate: unowned entry points fail
 AFS_GRAPH_TARGET_DIR (set by afs-acceptance) points the target side at the acceptance run's own build.
+Edges an LLM resolution added (`provisional: true`, ADR-0102) don't count until it's confirmed.
 Writes a Markdown report to stdout, then `AFS-RESULT gate=graph side=<side> verdict=<pass|fail> …`.
 """
 import argparse
@@ -57,7 +58,7 @@ def load_graph(side, graph=None):
         if p.is_file():
             d = json.loads(p.read_text(encoding="utf-8"))
             nodes += d.get("nodes", [])
-            edges += d.get("edges", [])
+            edges += [e for e in d.get("edges", []) if not e.get("provisional")]   # ADR-0102: until confirmed
     return nodes, edges
 
 
