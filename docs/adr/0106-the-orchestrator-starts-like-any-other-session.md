@@ -15,13 +15,16 @@ run under `python3` with pyyaml.
 - On the operator's machine `rtk` wasn't on the PATH. Every tool call was "Denied by preToolUse hook (hook
   errored)", and the orchestrator stopped after 59 seconds, having planned nothing.
 - The machine also had `python3` but no `python`, which harness agents call.
+- With RTK and Python in place, the second run's setup check stopped on the profile's .NET 11: the machine had
+  SDKs 8, 9 and 10.
 
 ADR-0054 already rejected making RTK's hook pass when RTK is missing. The harness check wants the hook exactly as
 `rtk init --copilot` writes it, and a silent pass hides a session running without RTK.
 
 ## Decision
 The orchestrator starts through **`afs-orchestrate`**, installed with the harness:
-- It runs `afs-session-setup rtk python` into `.afs-local` in the clone. That directory is git-excluded, and
+- It runs `afs-session-setup rtk python runtimes` into `.afs-local` in the clone. `runtimes` uses the PATH's
+  SDK or JDK when it matches the profile, and otherwise installs it there. That directory is git-excluded, and
   nothing goes in the operator's home.
 - It then starts `copilot --agent=afs-program-orchestrator` with RTK and the pinned Python venv first on the
   PATH. Arguments after `--` go to copilot.
@@ -31,6 +34,7 @@ The orchestrator starts through **`afs-orchestrate`**, installed with the harnes
 README step 6 uses it. RTK's hook stays as RTK writes it.
 
 ## Consequences
-- The orchestrator's first tool call works on a machine with neither RTK nor `python` on the PATH.
+- The orchestrator's first tool call works on a machine with neither RTK nor `python` on the PATH, and its setup
+  check passes without the operator installing the profile's SDK.
 - Every kind of session now starts the same way: cloud, local worker, self-hosted runner, and the operator's
   orchestrator.

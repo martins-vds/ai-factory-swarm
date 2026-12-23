@@ -100,9 +100,9 @@ gh run watch "$(gh run list --workflow afs-understand.yml --limit 1 --json datab
 ```
 
 **6. Run the Program Orchestrator.** Start it from the target clone, with your own `gh` sign-in: it dispatches
-tickets, opens issues and merges, which agent sessions can't do. `afs-orchestrate` first installs RTK and the
-pinned Python into the clone's `.afs-local` (git-excluded), because the target's hooks need them on every tool
-call (ADR-0106):
+tickets, opens issues and merges, which agent sessions can't do. `afs-orchestrate` first installs RTK, the
+pinned Python and any missing declared SDK into the clone's `.afs-local` (git-excluded), because the target's
+hooks and setup check need them (ADR-0106):
 
 ```bash
 python3 .migration/harness/tools/afs-orchestrate
