@@ -116,8 +116,15 @@ def main(argv=None):
                     help="an entry point no slice owns fails (as at acceptance); the acceptance run uses this")
     ap.add_argument("--graph", metavar="DIR", help="gate this graph folder instead of .migration/graphs/<side>/full, "
                     "e.g. a local build in .afs-graphs/<side>/full (ADR-0095)")
+    ap.add_argument("--built-without", action="store_true",
+                    help="print the profile's enrichers for this side that the graph wasn't built with, space-separated, "
+                    "and exit 0 (ADR-0103: the understand workflow builds the graph when this is not empty)")
     a = ap.parse_args(argv)
     ci = "GITHUB_ACTIONS" in os.environ
+    if a.built_without:
+        prof = yaml.safe_load(pathlib.Path(".migration/profile.yaml").read_text(encoding="utf-8")) or {}
+        print(" ".join(built_without(a.side, a.graph, prof)))
+        return 0
     if a.acceptance_since and not check_graph_fresh.accepting(a.acceptance_since):
         print(f"graph gate ({a.side}): not an acceptance; skipped")
         return 0

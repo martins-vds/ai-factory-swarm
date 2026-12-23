@@ -1067,3 +1067,20 @@ class StaleGraphTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("required node type `table` is absent", r.stderr)
             self.assertNotIn("built without", r.stderr)
+
+
+    def test_built_without_lists_the_missing_enrichers_for_the_understand_workflow(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.repo(d, ["graphify"])
+            r = self.gate(d, "--built-without")
+            self.assertEqual((r.returncode, r.stdout), (0, "aspnet-mvc5\n"))     # the workflow reads stdout whole
+        with tempfile.TemporaryDirectory() as d:
+            self.repo(d, ["graphify", "aspnet-mvc5"])
+            self.assertEqual(self.gate(d, "--built-without").stdout, "\n")
+
+    def test_the_understand_workflow_builds_when_the_profile_names_new_enrichers(self):
+        t = (ROOT / "templates/target/afs-understand.yml").read_text()
+        self.assertIn("paths: [.migration/source.lock, .migration/profile.yaml]", t)
+        self.assertIn("graph_gate.py --side source --built-without", t)
+        self.assertIn("if: needs.need.outputs.build == 'true'", t)
+        self.assertIn('if [ -n "$SIDE_INPUT" ]', t)       # the acceptance run's call (its event may be a push) builds
