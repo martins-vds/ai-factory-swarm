@@ -172,24 +172,20 @@
         "enrich": {
           "type": "object",
           "additionalProperties": false,
-          "description": "ADR-0020: harness enrichers (tools/enrich_graph.py) run on each side's graph after Understand Anything, adding the tables, endpoints, pages, routes and data links it cannot infer. Values come from the stack pack's `graph` block.",
+          "description": "ADR-0020: harness enrichers (tools/enrich_graph.py) run on each side's graph after Understand Anything, adding the tables, endpoints, pages, routes and data links it cannot infer. Values come from the stack packs' `graph` blocks: a hand-written enricher (java-ee, django) or a rule pack in tools/rules/<name>.yaml (ADR-0101); validate.py checks the name exists in the installed harness.",
           "properties": {
             "source": {
               "type": "array",
               "items": {
-                "enum": [
-                  "java-ee",
-                  "django"
-                ]
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
               }
             },
             "target": {
               "type": "array",
               "items": {
-                "enum": [
-                  "java-ee",
-                  "django"
-                ]
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
               }
             }
           }
