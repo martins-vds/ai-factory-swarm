@@ -100,10 +100,12 @@ gh run watch "$(gh run list --workflow afs-understand.yml --limit 1 --json datab
 ```
 
 **6. Run the Program Orchestrator.** Start it from the target clone, with your own `gh` sign-in: it dispatches
-tickets, opens issues and merges, which agent sessions can't do.
+tickets, opens issues and merges, which agent sessions can't do. `afs-orchestrate` first installs RTK and the
+pinned Python into the clone's `.afs-local` (git-excluded), because the target's hooks need them on every tool
+call (ADR-0106):
 
 ```bash
-copilot --agent=afs-program-orchestrator   # or start copilot and pick the agent with /agent
+python3 .migration/harness/tools/afs-orchestrate
 # > Start the migration: plan the first slice.
 ```
 
@@ -236,6 +238,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `install-afs-worker.sh`: the one-line worker install (`curl -LsSf …/tools/install-afs-worker.sh | bash -s -- --tag … --dir …`): downloads a release, checks its SHA-256, installs it into the folder and puts it on the PATH in `~/.bashrc`; also attached to each release
 - `afs-flaky`: turns flaky runs (failed, then passed on the same code: `afs-run`'s records and CI re-runs) into one `afs-flaky` issue per test, from the AFS flaky tests workflow (ADR-0070)
 - `afs-spec`: the customer spec as data (`.migration/spec/`): check it, run it through the stack adapter (`afs_spec_django.py`), render a slice's living spec (ADR-0061); replay recorded legacy exchanges (ADR-0067); stub gateways with real local HTTP servers (`afs_spec_stub.py`) and check contracts at the boundary (ADR-0068)
+- `afs-orchestrate`: starts the Program Orchestrator on the operator's machine like any other session, with RTK and the pinned Python set up in the clone's `.afs-local` first, so the target's hooks can run (ADR-0106)
 - `afs-record`: records the legacy app's HTTP exchanges from the Characterizer's request files on the runner the source pack names (Windows for ASP.NET MVC 5), appending new exchanges only and reporting drift; the AFS record workflow runs it and proposes the recordings (ADR-0104)
 - `afs_spec_http.py`: afs-spec's HTTP adapter: runs spec cases against the target as a running app started from `spec.serve` or its stack pack's `serve`, with a reset per case; `when.replay.as` replays a recorded exchange on the target's own route (ADR-0105). `afs_serve.py` starts, waits for and stops an app for it and for afs-record
 - `crap.py`: CRAP from complexity and coverage
