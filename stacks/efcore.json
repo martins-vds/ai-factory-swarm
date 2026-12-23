@@ -79,7 +79,7 @@
     }
   ],
   "graph": {
-    "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it.",
+    "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it. The target requires reads only: a target graph grows slice by slice, and a read-only first slice (M7) has no writes yet; each slice's own entry points are held to their data by its data_paths (ADR-0020). The source, graphed whole, requires both.",
     "enrich": {
       "source": [
         "efcore"
@@ -103,8 +103,7 @@
           "table"
         ],
         "edges": [
-          "reads_from",
-          "writes_to"
+          "reads_from"
         ]
       }
     }

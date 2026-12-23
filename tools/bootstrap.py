@@ -59,7 +59,7 @@ HARNESS_TOOLS = ["afs-run", "stack_refresh.py", "close_gap_issues.py", "check_ve
                  "enrich_graph.py", "graph_gate.py", "afs-cost-hook", "afs-costs",
                  "fog_rewalk.py", "check_slice_returns.py", "locks/graphify.lock",
                  "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup", "afs_sockets.py", "afs-source-copy", "check_entry_points.py", "afs-understand", "afs-gates", "afs-preflight", "check_pr_hygiene.py", "afs-record", "afs-orchestrate", "afs-quirk-open", "afs_serve.py", "afs_spec_http.py", "afs-worker"]
-HARNESS_TOOLS += ["graph_rules.py", "stack_packs.py", "stack_gaps.py"] + sorted(f"rules/{p.name}" for p in (ROOT / "tools/rules").glob("*.yaml"))
+HARNESS_TOOLS += ["graph_rules.py", "csharp_di.py", "stack_packs.py", "stack_gaps.py"] + sorted(f"rules/{p.name}" for p in (ROOT / "tools/rules").glob("*.yaml"))
 COPILOT_CLI_VERSION = "1.0.105"   # spike M1-1
 COPILOT_SDK_VERSION = "1.0.28"
 PIP_PACKAGES = "jsonschema pyyaml lizard tree-sitter==0.25.2 tree-sitter-c-sharp==0.23.5"   # tree-sitter: C# layering (ADR-0100)
