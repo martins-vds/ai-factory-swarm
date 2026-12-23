@@ -12,7 +12,8 @@ Steps, run in the order given (`all` = source rtk python runtimes tools services
   runtimes    the JDK the profile declares (target.stacks, or source.stacks for the legacy app) as JAVA_HOME, its
               bin first on the PATH, from a runner's JAVA_HOME_<v>_* or /usr/lib/jvm (ADR-0089); the .NET SDK
               it declares (dotnet-11): the PATH's if it has one, else installed into DIR/dotnet (ADR-0100)
-  tools       the .NET tools the selected stack packs pin (`dotnet_tools`: crap4csharp, Stryker.NET) into DIR/dotnet-tools,
+  tools       the CLIs the stack packs pin as release downloads (`host_tools`: Azure Functions Core Tools), checked by
+              sha256, into DIR/<name>-<version>; and the .NET tools they pin (`dotnet_tools`: crap4csharp, Stryker.NET) into DIR/dotnet-tools,
               first on the PATH; each built from its pinned commit or installed from NuGet at its pinned version, with
               the .NET runtime it needs installed beside the SDK (ADR-0100)
   services    start the profile's test services (afs-services up)
@@ -317,11 +318,50 @@ class Setup:
         self.add_path(root)
         self.out(f"runtimes: dotnet SDK {found} at {root}")
 
+    def host_tools(self):
+        """The CLIs the stack packs pin from a release download (`host_tools`: Azure Functions Core Tools, M7): the
+        asset for this machine's architecture, checked against its sha256, unpacked into DIR/<name>-<version>."""
+        import hashlib
+        import urllib.request
+        import zipfile
+        for t in (self.pins or {}).get("host_tools") or []:
+            dest = self.home / f"{t['name']}-{t['version']}"
+            if not (dest / t["command"]).is_file():
+                arch = platform.machine().lower()
+                asset = (t.get("assets") or {}).get({"amd64": "x86_64", "arm64": "aarch64"}.get(arch, arch))
+                if not asset:
+                    raise SetupError(f"tools: {t['name']} {t['version']} has no download for {arch} "
+                                     f"(the pack pins {', '.join(t.get('assets') or {}) or 'none'})")
+                self.home.mkdir(parents=True, exist_ok=True)
+                archive = self.home / pathlib.PurePosixPath(asset["url"]).name
+                try:
+                    urllib.request.urlretrieve(asset["url"], archive)
+                except OSError as e:
+                    raise SetupError(f"tools: {t['name']}: {asset['url']} couldn't be fetched ({e})") from e
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                if digest != asset["sha256"]:
+                    archive.unlink()
+                    raise SetupError(f"tools: {t['name']}: {archive.name} has sha256 {digest}, not the pinned "
+                                     f"{asset['sha256']}")
+                with zipfile.ZipFile(archive) as z:
+                    z.extractall(dest)
+                archive.unlink()
+                for exe in [t["command"], *(t.get("executables") or [])]:
+                    if (dest / exe).is_file():
+                        (dest / exe).chmod(0o755)
+                self.out(f"tools: {t['name']} {t['version']} installed")
+            else:
+                self.out(f"tools: {t['name']} {t['version']} already installed")
+            self.add_path(dest)
+
     def step_tools(self):
-        """ADR-0100: the .NET tools the stack packs pin (session_pins.json `dotnet_tools`)."""
+        """ADR-0100: the .NET tools the stack packs pin (session_pins.json `dotnet_tools`), and their release-download
+        CLIs (`host_tools`)."""
+        self.host_tools()
         tools = (self.pins or {}).get("dotnet_tools") or []
         if not tools:
-            self.out("tools: no stack pack pins a tool")
+            if not (self.pins or {}).get("host_tools"):
+                self.out("tools: no stack pack pins a tool")
             return
         if not shutil.which("dotnet"):
             raise SetupError("tools: the stack packs pin .NET tools, and dotnet isn't on the PATH (the runtimes step "
