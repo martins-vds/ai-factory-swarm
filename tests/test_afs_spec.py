@@ -191,6 +191,20 @@ class SpecTest(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+    def test_source_code_is_never_an_oracle_even_where_the_checkout_exists(self):
+        """M7: a Characterizer named `.source/...` files; they existed in its session, so the check passed there,
+        and failed in CI, which has no source checkout. Code isn't an independent oracle anyway (ADR-0061)."""
+        src = self.root.parent / ".source/app/Controllers"
+        src.mkdir(parents=True)
+        (src / "BooksController.cs").write_text("// legacy")
+        doc = yaml.safe_load(self.path.read_text())
+        doc["cases"][1]["oracle"] = ".source/app/Controllers/BooksController.cs"
+        self.path.write_text(yaml.safe_dump(doc))
+        problems = "\n".join(self.check())
+        self.assertIn("names oracle '.source/app/Controllers/BooksController.cs' in the source checkout: source code "
+                      "isn't an oracle", problems)
+        self.assertNotIn("which doesn't exist", problems)
+
     def test_with_require_every_case_says_where_its_values_come_from(self):
         doc = yaml.safe_load(self.path.read_text())
         del doc["cases"][0]["oracle"]

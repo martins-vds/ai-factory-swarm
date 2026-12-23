@@ -72,7 +72,7 @@
         "oracle": {
           "type": "string",
           "minLength": 1,
-          "description": "Where the expected values come from: a recorded legacy output or characterization test, as a path from the repo root (ADR-0062). The legacy app is the independent oracle; a value from anywhere else needs a `ruling`. With the profile's `spec.required`, every case names an oracle or a ruling, and the path must exist."
+          "description": "Where the expected values come from: a recorded legacy output or characterization test, as a path from the repo root (ADR-0062). The legacy app is the independent oracle; a value from anywhere else needs a `ruling`. With the profile's `spec.required`, every case names an oracle or a ruling, and the path must exist. Never a path in `.source/`: source code isn't an oracle, and CI has no source checkout."
         },
         "ruling": {
           "type": "string",
