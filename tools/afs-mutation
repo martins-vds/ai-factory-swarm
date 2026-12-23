@@ -42,7 +42,8 @@ Usage (run it through afs-run so the run lands in the journal):
   unit tests, so the score says how much of the code the customer's own cases pin down. It is a report:
   the line is `AFS-RESULT gate=spec-mutation …`, the exit is 0 whatever the score (2 on a tool error), and
   survivors go to `.migration/evidence/mutants/<ticket>.spec.md`. Slice acceptance runs it with --all.
-* **C# files** (ADR-0100) go to **Stryker.NET** (`dotnet stryker`, from the target's tool manifest), which reads
+* **C# files** (ADR-0100) go to **Stryker.NET** (`dotnet stryker`, which the dotnet stack pack pins and
+  afs-session-setup's tools step installs), which reads
   the target's `stryker-config.json` (solution, test projects). afs-mutation adds the files to mutate, the JSON
   reporter and a scratch output folder, with Stryker's own thresholds off. Its report follows the
   mutation-testing report schema (Stryker.NET, StrykerJS and Stryker4s write it), scored by the same rule:
@@ -501,8 +502,8 @@ def main():
             defaults, _ = services_env(a.profile)
             cs_env = {**defaults, **os.environ}
             if not stryker_available(cs_env):
-                print("afs-mutation: C# files changed, and `dotnet stryker` isn't available: add dotnet-stryker to "
-                      "the target's tool manifest (dotnet new tool-manifest; dotnet tool install dotnet-stryker)",
+                print("afs-mutation: C# files changed, and `dotnet stryker` isn't available: the dotnet stack pack pins "
+                      "it, and afs-session-setup's tools step installs it (or add it to the target's tool manifest)",
                       file=sys.stderr)
                 return 2
             report, tail = run_stryker(cs_paths, cs_env)

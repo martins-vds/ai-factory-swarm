@@ -1,0 +1,138 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "dotnet",
+  "layer": "language",
+  "notes": "Language pack: C# on .NET (and .NET Framework sources). Pinned C# skills, the CRAP and mutation tools its gates run (crap4csharp, Stryker.NET), build outputs, and the file that shows a target has code (M7, #329; ADR-0100).",
+  "matches": {
+    "source": [
+      "net-framework-*",
+      "dotnet-*",
+      "net-*"
+    ],
+    "target": [
+      "dotnet-*",
+      "net-*"
+    ]
+  },
+  "covers": [
+    "nuget*",
+    "msbuild*",
+    "xunit*",
+    "nunit*",
+    "mstest*",
+    "coverlet*",
+    "iis-express*"
+  ],
+  "project_marker": "**/*.csproj",
+  "source_build_outputs": [
+    "bin/",
+    "obj/",
+    "packages/"
+  ],
+  "dotnet_tools": [
+    {
+      "name": "crap4csharp",
+      "command": "crap4csharp",
+      "runtime": "8.0",
+      "source": {
+        "repo": "martins-vds/crap4csharp",
+        "commit": "06efbb273212b50fa0eaceaef9a20ebf0890c40b",
+        "license": "CC0-1.0",
+        "licenseEvidence": "LICENSE"
+      },
+      "build": {
+        "project": "src/Crap4CSharp/Crap4CSharp.csproj",
+        "package_id": "Microsoft.Crap4CSharp",
+        "version": "1.1.0"
+      },
+      "notes": "The operator's C# port of crap4java: Coverlet Cobertura per member; exit 2 over --crap-threshold. Not on NuGet: built from the pinned commit.",
+      "license": "CC0-1.0"
+    },
+    {
+      "name": "dotnet-stryker",
+      "command": "dotnet-stryker",
+      "runtime": "10.0",
+      "nuget": {
+        "package_id": "dotnet-stryker",
+        "version": "5.2.0"
+      },
+      "notes": "Stryker.NET, which afs-mutation drives for C# (`dotnet stryker`).",
+      "license": "Apache-2.0"
+    }
+  ],
+  "sources": {
+    "awesome-copilot": {
+      "repo": "github/awesome-copilot",
+      "commit": "5269f7ea2d6c3a9bfda5ed878b6726cf509121fd",
+      "license": "MIT",
+      "licenseEvidence": "LICENSE"
+    }
+  },
+  "skills": [
+    {
+      "name": "csharp-docs",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/csharp-docs",
+      "install": "upstream",
+      "roles": [
+        "analyst",
+        "characterizer"
+      ],
+      "profile": "source.read"
+    },
+    {
+      "name": "csharp-xunit",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/csharp-xunit",
+      "install": "upstream",
+      "roles": [
+        "characterizer",
+        "migrator",
+        "verifier"
+      ],
+      "profile": "target.tdd"
+    },
+    {
+      "name": "csharp-async",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/csharp-async",
+      "install": "upstream",
+      "roles": [
+        "migrator",
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "target.async"
+    },
+    {
+      "name": "dotnet-best-practices",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/dotnet-best-practices",
+      "install": "upstream",
+      "roles": [
+        "migrator",
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "target.patterns"
+    },
+    {
+      "name": "dotnet-upgrade",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/dotnet-upgrade",
+      "install": "upstream",
+      "roles": [
+        "analyst",
+        "migrator",
+        "verifier"
+      ],
+      "profile": "target.upgrade"
+    }
+  ]
+}

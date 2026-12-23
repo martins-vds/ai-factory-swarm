@@ -374,6 +374,64 @@ class DotnetTest(Base):
             ss.DOTNET_INSTALL = orig
 
 
+class DotnetToolsTest(Base):
+    """ADR-0100: the .NET tools the stack packs pin, installed into DIR/dotnet-tools and put on the PATH."""
+
+    TOOLS = [{"name": "crap4csharp", "command": "crap4csharp", "runtime": "8.0",
+              "source": {"repo": "martins-vds/crap4csharp", "commit": "a" * 40},
+              "build": {"project": "src/Crap4CSharp/Crap4CSharp.csproj", "package_id": "Microsoft.Crap4CSharp",
+                        "version": "1.1.0"}},
+             {"name": "dotnet-stryker", "command": "dotnet-stryker", "nuget": {"package_id": "dotnet-stryker",
+                                                                              "version": "5.2.0"}}]
+
+    def fake_dotnet(self, runtimes="Microsoft.NETCore.App 8.0.11 [/usr/share/dotnet/shared/Microsoft.NETCore.App]"):
+        log = self.tmp / "dotnet.log"
+        executable(self.bin / "dotnet", f"""#!/bin/sh
+echo "$@" >> {log}
+case "$1" in
+  --list-runtimes) echo '{runtimes}';;
+  --version) echo 11.0.101;;
+  tool) while [ $# -gt 0 ]; do [ "$1" = --tool-path ] && d="$2"; shift; done; mkdir -p "$d"; touch "$d/installed";;
+esac
+""")
+        executable(self.bin / "git", f"#!/bin/sh\necho git \"$@\" >> {log}\n")
+        return log
+
+    def test_nuget_and_source_built_tools_are_installed_and_put_on_the_path(self):
+        self.harness(pins={**PINS, "dotnet_tools": self.TOOLS})
+        log = self.fake_dotnet()
+        s = self.setup()
+        self.assertEqual(s.run_steps(["tools"]), [])
+        calls = log.read_text().splitlines()
+        self.assertTrue(any(c.startswith("git ") and "github.com/martins-vds/crap4csharp.git" in c and "a" * 40 in c
+                            for c in calls), calls)
+        self.assertTrue(any(c.startswith("pack ") and "Crap4CSharp.csproj" in c for c in calls))
+        self.assertTrue(any("Microsoft.Crap4CSharp --version 1.1.0 --add-source" in c for c in calls))
+        self.assertTrue(any("dotnet-stryker --version 5.2.0" in c for c in calls))
+        self.assertIn(str(s.home / "dotnet-tools"), self.path_file.read_text().split())
+
+    def test_a_missing_runtime_is_installed_beside_the_sdk(self):
+        self.harness(pins={**PINS, "dotnet_tools": self.TOOLS[:1]})
+        self.fake_dotnet(runtimes="Microsoft.NETCore.App 11.0.1 [/usr/share/dotnet/shared/Microsoft.NETCore.App]")
+        script = self.tmp / "dotnet-install.sh"
+        script.write_text(f'echo "$@" >> {self.tmp}/install.log\n')
+        orig = ss.DOTNET_INSTALL
+        ss.DOTNET_INSTALL = script.as_uri()
+        try:
+            s = self.setup()
+            self.assertEqual(s.run_steps(["tools"]), [])
+        finally:
+            ss.DOTNET_INSTALL = orig
+        installs = (self.tmp / "install.log").read_text().splitlines()
+        self.assertTrue(any("--channel 11.0" in c for c in installs), "the profile's SDK moves beside the runtime")
+        self.assertTrue(any("--runtime dotnet --channel 8.0" in c for c in installs))
+        self.assertEqual(self.exported()["DOTNET_ROOT"], str(s.home / "dotnet"))
+
+    def test_no_pinned_tools_is_nothing_to_do(self):
+        self.harness()
+        self.assertEqual(self.setup().run_steps(["tools"]), [])
+
+
 class SourceTest(Base):
     def test_the_pinned_source_is_checked_out_read_only_and_excluded(self):
         src = self.tmp / "github/acme/legacy.git"

@@ -174,7 +174,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("pip install -q " + " ".join(pins["pip_packages"]), steps)
         self.assertEqual(pins["source_build_outputs"], ["target/"])
         self.assertIn("aarch64", pins["rtk"]["assets"], "ADR-0086: a local session on ARM gets an ARM build")
-        self.assertIn("afs-session-setup runtimes services snapshot understand", steps)
+        self.assertIn("afs-session-setup runtimes tools services snapshot understand", steps)
         gates = (self.target / ".github/workflows/afs-harness-check.yml").read_text()
         self.assertLess(gates.index("afs-session-setup runtimes"), gates.index("check_runtime.py"),
                         "CI selects the declared JDK before checking it (ADR-0089)")
@@ -773,8 +773,8 @@ class StackPackSelectionTest(unittest.TestCase):
         packs, _ = bootstrap.select_packs(_yaml.safe_load(PROFILE.read_text()))
         got = {s["name"] for p in packs for s in p["skills"]}
         self.assertLessEqual(got, pair)
-        self.assertEqual({s["name"] for p in (json.loads(f.read_text()) for f in (ROOT / "stacks").glob("*.json"))
-                          for s in p["skills"]}, pair)
+        self.assertLessEqual(pair, {s["name"] for p in (json.loads(f.read_text()) for f in (ROOT / "stacks").glob("*.json"))
+                                    for s in p["skills"]}, "the split kept every pair-pack skill")
         enrich = {}
         for p in packs:
             for side, names in bootstrap.pack_graph(p)["enrich"].items():
@@ -815,3 +815,38 @@ class StackGapTest(unittest.TestCase):
                "characterization": {"legacy_environment": "unknown", "source_builds": "unknown", "tier": "B"},
                "capabilities": [entry]}
         self.assertEqual(list(jsonschema.Draft202012Validator(schema).iter_errors(doc)), [])
+
+
+
+class DotnetPackTest(unittest.TestCase):
+    """M7: the dotnet language pack pins its tools and says when a target has code."""
+
+    def test_the_code_marker_comes_from_the_most_specific_pack(self):
+        dj = {"stack": "django", "layer": "framework", "project_marker": "manage.py", "_sides": ["target"]}
+        dn = {"stack": "dotnet", "layer": "language", "project_marker": "**/*.csproj", "_sides": ["source", "target"]}
+        self.assertEqual(bootstrap.project_marker([dn, dj]), "manage.py", "a framework's marker first")
+        self.assertEqual(bootstrap.project_marker([dn]), "**/*.csproj")
+        self.assertEqual(bootstrap.project_marker([dict(dn, _sides=["source"])]), "manage.py", "target side only")
+        self.assertEqual(bootstrap.project_marker([]), "manage.py")
+
+    def test_a_net_profile_selects_the_dotnet_pack_and_its_tools_reach_the_session_pins(self):
+        profile = {"source": {"stacks": ["net-framework-4.8", "aspnet-mvc-5"]},
+                   "target": {"stacks": {"backend": ["dotnet-11", "azure-functions-4"]}}}
+        packs, unmatched = bootstrap.select_packs(profile)
+        self.assertEqual([(p["stack"], p["_sides"]) for p in packs], [("dotnet", ["source", "target"])])
+        self.assertEqual(unmatched, {"source": ["aspnet-mvc-5"], "target": ["azure-functions-4"]})
+        lock = json.loads((ROOT / "skills.lock.json").read_text())
+        pins = json.loads(bootstrap.session_pins(lock, profile, packs))
+        self.assertEqual([t["name"] for t in pins["dotnet_tools"]], ["crap4csharp", "dotnet-stryker"])
+        self.assertEqual(pins["source_build_outputs"], ["bin/", "obj/", "packages/"])
+        self.assertEqual(bootstrap.project_marker(packs), "**/*.csproj")
+
+    def test_check_lock_rejects_an_unpinned_dotnet_tool(self):
+        import check_lock
+        pack = json.loads((ROOT / "stacks/dotnet.json").read_text())
+        self.assertEqual(check_lock.pack_shape_errors(pack), [])
+        pack["dotnet_tools"][1]["nuget"].pop("version")
+        pack["dotnet_tools"][0]["source"]["commit"] = "main"
+        errors = check_lock.pack_shape_errors(pack)
+        self.assertTrue(any("nuget needs package_id and version" in e for e in errors), errors)
+        self.assertTrue(any("40-char commit" in e for e in errors), errors)

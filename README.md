@@ -136,7 +136,7 @@ Several harness gates also run per language, not just per profile command.
 | Source → target | Stack pack | Status |
 |---|---|---|
 | Java EE (JSF, EJB, JPA; Oracle) → Python 3.13 / Django 5 (PostgreSQL) | [`java`](stacks/java.json), [`java-ee`](stacks/java-ee.json), [`python`](stacks/python.json), [`django`](stacks/django.json), [`postgresql`](stacks/postgresql.json), [`oracle-to-postgres`](stacks/oracle-to-postgres.json) | Supported: the Cargo Tracker pilot and the synthetic target |
-| ASP.NET MVC 5 (.NET Framework 4.8) → Azure Functions on .NET 11 | none yet | **In progress**: M7, [#329](https://github.com/martins-vds/ai-factory-swarm/issues/329) |
+| ASP.NET MVC 5 (.NET Framework 4.8) → Azure Functions on .NET 11 | [`dotnet`](stacks/dotnet.json); framework packs to come | **In progress**: M7, [#329](https://github.com/martins-vds/ai-factory-swarm/issues/329) |
 
 **What another stack pair needs, for example C# → C#.** Each of these is harness work. Bootstrap records each
 missing one as a capability `gap`, and a gap stops the migration until it's met or waived:
