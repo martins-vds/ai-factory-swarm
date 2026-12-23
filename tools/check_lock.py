@@ -64,6 +64,18 @@ def pack_shape_errors(pack):
                   and build.get("package_id") and build.get("version")):
             errors.append(f"dotnet tool {name}: give nuget {{package_id, version}}, or source {{repo, 40-char commit}} "
                           "and build {project, package_id, version}")
+    for t in pack.get("host_tools") or []:      # M7: a CLI the session needs, from a pinned release download
+        name = t.get("name", "?")
+        if not (t.get("command") and t.get("version")):
+            errors.append(f"host tool {name}: needs `command` and a pinned `version`")
+        if t.get("license") not in ALLOWED_LICENSES:
+            errors.append(f"host tool {name}: license '{t.get('license')}' not allowed")
+        assets = t.get("assets") or {}
+        if not assets:
+            errors.append(f"host tool {name}: needs `assets`, a download per machine architecture")
+        for arch, a in assets.items():
+            if not (str(a.get("url", "")).startswith("https://") and re.fullmatch(r"[0-9a-f]{64}", a.get("sha256", ""))):
+                errors.append(f"host tool {name} ({arch}): an asset needs an https `url` and its `sha256`")
     for key in ("enrich", "require"):
         extra = set(((pack.get("graph") or {}).get(key) or {})) - SIDES
         if extra:

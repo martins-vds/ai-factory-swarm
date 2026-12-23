@@ -71,11 +71,15 @@ the recorded status and body, so use it exactly where the API is meant to answer
 
 ## 4. The function app
 
+- **Project file (.NET 11)**: `<Project Sdk="Azure.Functions.Sdk/1.1.0">` with `<TargetFramework>net11.0</TargetFramework>`,
+  a `FrameworkReference` to `Microsoft.AspNetCore.App`, and `PackageReference`s to `Microsoft.Azure.Functions.Worker`
+  and `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore`. **Not** the `Microsoft.Azure.Functions.Worker.Sdk`
+  package: on .NET 11 it fails the build ("Targeting .NET 11 is not supported … Migrate to the 'Azure.Functions.Sdk'
+  MSBuild SDK"), and the new SDK needs neither `OutputType` nor `AzureFunctionsVersion` (both removed). Checked on
+  ubuntu-latest in M7.
 - **Host setup**: `FunctionsApplication.CreateBuilder(args)` with `ConfigureFunctionsWebApplication()` for ASP.NET
-  Core integration, so functions take `HttpRequest` and return `IActionResult`. That needs the 2.x worker packages
-  (`Microsoft.Azure.Functions.Worker`, `Microsoft.Azure.Functions.Worker.Sdk`) and
-  `Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore`; check the minimum versions for the target .NET in
-  Microsoft's isolated worker guide when pinning them.
+  Core integration, so functions take `HttpRequest` and return `IActionResult`. `Program.cs`, the functions and
+  `host.json` are the same under either SDK.
 - **EF Core**: register the context in `Program.cs` (`builder.Services.AddDbContext<...>(o => o.UseSqlServer(...))`)
   and take it in the function class's constructor; it's scoped to one invocation. The connection string comes from
   app settings (`ConnectionStrings__<Name>`, or a Key Vault reference), `local.settings.json` locally.
@@ -88,8 +92,16 @@ the recorded status and body, so use it exactly where the API is meant to answer
 
 ## 5. Running it for specs
 
-The HTTP spec adapter starts the function app from its serve config (`spec.serve` in the profile, or the
-`azure-functions` pack's `serve` once proven). Running isolated-worker functions locally takes the Functions host
-(Azure Functions Core Tools v4) and a storage connection the host accepts; a `reset` command that recreates the
-test database keeps cases independent. Until the pack carries a proven `serve` block, set `spec.serve` in the
-profile and say in the PR how it was proven.
+The `azure-functions` pack installs Azure Functions Core Tools (pinned, checked by sha256) in every session, the
+gates and acceptance, and its `serve` block starts the app with `func start --port {port}` from the function
+project's folder, for afs-spec's HTTP adapter (ADR-0105). Set `spec.adapter: http` in the profile, and a `reset` in
+`spec.serve` that seeds the test database, with `given.state` for cases that need other data.
+
+What the M7 probe on ubuntu-latest showed:
+- HTTP triggers need no `AzureWebJobsStorage` locally; `local.settings.json` needs only
+  `FUNCTIONS_WORKER_RUNTIME: dotnet-isolated`.
+- `dotnet run` launches the host through Core Tools, so it needs them too (AZFW0100 without).
+- A route constraint like `{id:int}` answers 404 for a non-number (`/api/books/abc`) before the function runs.
+- **A local host doesn't enforce function keys.** A call with no key to an `AuthorizationLevel.Function` route got
+  200. So "a call without its key is refused" can't be a local spec case; check the `AuthorizationLevel` in review,
+  or in a deployed environment's smoke test.

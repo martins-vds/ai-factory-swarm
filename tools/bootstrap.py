@@ -550,6 +550,7 @@ def session_pins(lock, profile=None, packs=None):
         "source_build_outputs": build_outputs(packs),
         "in_repo_source": bool(in_repo_source_path(profile or {})),
         "dotnet_tools": [tool for p in packs or [] for tool in p.get("dotnet_tools") or []],
+        "host_tools": [tool for p in packs or [] for tool in p.get("host_tools") or []],
     }, indent=2) + "\n"
 
 

@@ -33,5 +33,34 @@
         ]
       }
     }
+  },
+  "host_tools": [
+    {
+      "name": "azure-functions-core-tools",
+      "version": "4.17.0",
+      "command": "func",
+      "executables": [
+        "gozip"
+      ],
+      "license": "MIT",
+      "notes": "The Functions host. `func start` serves the app for specs, and on .NET 11 `dotnet run` itself needs it (AZFW0100). Checked on ubuntu-latest in M7: Core Tools 4.17.0 serves an Azure.Functions.Sdk 1.1.0 / net11.0 isolated-worker app, with no AzureWebJobsStorage for HTTP triggers.",
+      "assets": {
+        "x86_64": {
+          "url": "https://github.com/Azure/azure-functions-core-tools/releases/download/4.17.0/Azure.Functions.Cli.linux-x64.4.17.0.zip",
+          "sha256": "39a83314502804bcfb70b5a9f280ae9a1afe7fe6a6c33386a05087a2c424ecd3"
+        },
+        "aarch64": {
+          "url": "https://github.com/Azure/azure-functions-core-tools/releases/download/4.17.0/Azure.Functions.Cli.linux-arm64.4.17.0.zip",
+          "sha256": "5cac628fc65beabf8bce9119183bccb0aa5808294f596a9b7cbc839e2e68bfe6"
+        }
+      }
+    }
+  ],
+  "serve": {
+    "notes": "ADR-0105: how afs-spec's HTTP adapter starts the function app. Proven on ubuntu-latest in M7 (func start serves the app; GET answers in about 4 s). Function keys are not enforced by a local host: AuthorizationLevel.Function can't be proven by a local spec.",
+    "start": "p=$(git ls-files '*.csproj' | xargs grep -l -E 'Azure\\.Functions\\.Sdk|Microsoft\\.Azure\\.Functions\\.Worker' | grep -v -i test | head -1); [ -n \"$p\" ] || { echo 'no Azure Functions project in the repository' >&2; exit 1; }; cd \"$(dirname \"$p\")\" && exec func start --port {port}",
+    "port": 7071,
+    "ready": "/",
+    "ready_timeout": 300
   }
 }

@@ -542,3 +542,57 @@ class GraphifyTest(Base):
         (self.root / ".migration/harness/tools/locks/graphify.lock").unlink()
         self.assertEqual(self.setup().run_steps(["graphify"]), [])
         self.assertEqual(self.calls(), [])
+
+
+class HostToolsTest(Base):
+    """M7: the Copilot cloud Migrator had no Functions host. The azure-functions pack pins Core Tools as a release
+    download, which the tools step installs, checked by sha256."""
+
+    def asset(self):
+        import hashlib
+        import zipfile
+        z = self.tmp / "Azure.Functions.Cli.linux.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("func", "#!/bin/sh\necho 4.17.0\n")
+            f.writestr("gozip", "#!/bin/sh\n")
+        return z, hashlib.sha256(z.read_bytes()).hexdigest()
+
+    def tool(self, url, sha, arch=None):
+        import platform
+        arch = arch or platform.machine().lower()
+        return {"name": "azure-functions-core-tools", "version": "4.17.0", "command": "func", "executables": ["gozip"],
+                "license": "MIT", "assets": {arch: {"url": url, "sha256": sha}}}
+
+    def test_the_download_is_checked_unpacked_made_executable_and_put_on_the_path(self):
+        z, sha = self.asset()
+        self.harness(pins={**PINS, "host_tools": [self.tool(z.as_uri(), sha)]})
+        s = self.setup()
+        self.assertEqual(s.run_steps(["tools"]), [])
+        dest = s.home / "azure-functions-core-tools-4.17.0"
+        self.assertTrue(os.access(dest / "func", os.X_OK))
+        self.assertTrue(os.access(dest / "gozip", os.X_OK))
+        self.assertIn(str(dest), self.path_file.read_text().split())
+        self.assertEqual(s.run_steps(["tools"]), [])          # a second run reuses it
+
+    def test_a_download_whose_checksum_differs_is_refused(self):
+        z, _ = self.asset()
+        self.harness(pins={**PINS, "host_tools": [self.tool(z.as_uri(), "0" * 64)]})
+        s = self.setup()
+        self.assertEqual(s.run_steps(["tools"]), ["tools"])
+        self.assertFalse((s.home / "azure-functions-core-tools-4.17.0" / "func").exists())
+
+    def test_a_machine_the_pack_has_no_download_for_is_refused(self):
+        z, sha = self.asset()
+        self.harness(pins={**PINS, "host_tools": [self.tool(z.as_uri(), sha, arch="riscv64")]})
+        self.assertEqual(self.setup().run_steps(["tools"]), ["tools"])
+
+    def test_the_azure_functions_pack_pins_core_tools_for_both_architectures_and_passes_the_shape_check(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import check_lock
+        pack = json.loads((ROOT / "stacks/azure-functions.json").read_text())
+        self.assertEqual(check_lock.pack_shape_errors(pack), [])
+        (t,) = pack["host_tools"]
+        self.assertEqual((t["command"], sorted(t["assets"])), ("func", ["aarch64", "x86_64"]))
+        self.assertIn("func start --port {port}", pack["serve"]["start"])
+        broken = dict(pack, host_tools=[dict(t, assets={"x86_64": {"url": "http://x", "sha256": "nope"}})])
+        self.assertTrue(any("https `url` and its `sha256`" in e for e in check_lock.pack_shape_errors(broken)))
