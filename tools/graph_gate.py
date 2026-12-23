@@ -19,7 +19,8 @@ a project template). At acceptance that fails the gate; otherwise it is a warnin
 
 Usage:
   graph_gate.py --side source                  exit 1 on a failure; no graph yet = notice, exit 0
-  graph_gate.py --side source --require-graph  also exit 1 when the graph is missing (Planner, setup)
+  graph_gate.py --side source --require-graph  also exit 1 when the graph is missing, or the profile requires
+                                               nothing of it (Planner, setup)
   graph_gate.py --side target --acceptance-since origin/main
                                                when the change records an acceptance (auditor verdict:
                                                complete), check that its acceptance run gated a target
@@ -139,6 +140,12 @@ def main(argv=None):
         out.append(f"- edge `{t}`: {etypes.get(t, 0)}")
         if not etypes.get(t):
             failures.append(f"required edge type `{t}` is absent")
+    warnings = []
+    if not (req.get("nodes") or req.get("edges")):
+        # M7: a new stack's graph had no endpoints and no tables, and this gate passed it, requiring nothing
+        msg = (f"the profile requires nothing of the {a.side} graph (graph.require.{a.side}): no stack pack gives this "
+               "side graph rules yet, so the graph has no routes or data links to check (a stack-pack gap, ADR-0101)")
+        (failures if a.require_graph else warnings).append(msg)
     out.append("\n## Data paths (slice specs data_paths)\n")
     found = anchors(a.side)
     if not found:
@@ -146,7 +153,6 @@ def main(argv=None):
     # Target: a slice's planned entry points exist only once its code is merged. Until then its data paths
     # are reported, not enforced (pilot: booking's URLs were unwired while data migration was accepted).
     building = check_plan.unbuilt(".migration") if a.side == "target" else {}
-    warnings = []
     for slice_name, anchor in found:
         line = check_graph.data_path(anchor, nodes, edges, by_id)
         pending = building.get(slice_name)
@@ -174,6 +180,9 @@ def main(argv=None):
     reach = [n for n in entries if not check_graph.data_path(f"{n['type']}={n['name']}", nodes, edges, by_id)
              .startswith(("**NO PATH**", "no matching"))]
     out.append(f"\n## Entry points reaching data (for review)\n\n- {len(reach)} of {len(entries)} pages/endpoints")
+    if not entries and any(n.get("type") == "file" for n in nodes):
+        warnings.append(f"the {a.side} graph has code but no page or endpoint: nothing shows the app's front doors "
+                        "(a missing graph rule pack, ADR-0101)")
     for n in entries:
         if n not in reach:
             out.append(f"  - no path: {n['type']} `{n['name']}`")
