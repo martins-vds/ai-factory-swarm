@@ -78,6 +78,63 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(svc.check(self.services, pathlib.Path(".")), 1)
 
 
+class PlatformTest(unittest.TestCase):
+    """M7: SQL Server 2022's image is amd64-only; on an ARM machine `db` exited with an `exec format error` in its
+    log, and every check said only `db: exited`."""
+    services = {"compose": "compose.yaml", "test": ["db"]}
+    MSSQL = {"manifests": [{"platform": {"architecture": "amd64", "os": "linux"}},
+                           {"platform": {"architecture": "unknown", "os": "unknown"}}]}
+
+    def docker(self, arch="arm64", manifest=None, service=None, ps=None, manifest_rc=0):
+        service = service or {"image": "mcr.microsoft.com/mssql/server:2022-latest"}
+
+        def run(cmd, *a, **k):
+            joined = " ".join(cmd)
+            if cmd[:2] == ["docker", "version"]:
+                out, rc = arch, 0
+            elif "manifest inspect" in joined:
+                out, rc = json.dumps(manifest or self.MSSQL), manifest_rc
+            elif " config " in f" {joined} ":
+                out, rc = json.dumps({"services": {"db": service}}), 0
+            elif " ps " in f" {joined} ":
+                out, rc = ps or "", 0
+            else:
+                out, rc = "", 0
+            return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+        return mock.patch.object(svc.subprocess, "run", side_effect=run)
+
+    def test_an_image_without_this_machines_architecture_is_named_with_where_to_run(self):
+        with self.docker():
+            problems = svc.platform_problems(self.services, pathlib.Path("."))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("db: image mcr.microsoft.com/mssql/server:2022-latest has no linux/arm64 build "
+                      "(it has linux/amd64)", problems[0])
+        self.assertIn("the Copilot cloud agent", problems[0])
+
+    def test_a_matching_image_a_chosen_platform_a_build_or_an_unreadable_manifest_makes_no_claim(self):
+        with self.docker(arch="x86_64"):
+            self.assertEqual(svc.platform_problems(self.services, pathlib.Path(".")), [])
+        for service in ({"image": "mssql", "platform": "linux/amd64"}, {"build": "."}):
+            with self.docker(service=service):
+                self.assertEqual(svc.platform_problems(self.services, pathlib.Path(".")), [])
+        with self.docker(manifest_rc=1):
+            self.assertEqual(svc.platform_problems(self.services, pathlib.Path(".")), [])
+
+    def test_up_stops_before_compose_and_check_explains_an_exited_service(self):
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "compose.yaml").write_text(
+                "services:\n  db:\n    image: mssql\n    healthcheck: {test: [CMD, x]}\n")
+            with self.docker() as run, mock.patch("sys.stderr"):
+                self.assertEqual(svc.up(self.services, pathlib.Path(d), 10), 1)
+            self.assertFalse(any(" up " in " ".join(c.args[0]) for c in run.call_args_list))
+        ps = json.dumps({"Service": "db", "State": "exited", "Health": ""})
+        with self.docker(ps=ps), mock.patch("sys.stderr") as err:
+            self.assertEqual(svc.check(self.services, pathlib.Path(".")), 1)
+        written = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("db: exited", written)
+        self.assertIn("has no linux/arm64 build", written)
+
+
 class EnvAndCliTest(unittest.TestCase):
     def test_env_goes_to_github_env(self):
         with tempfile.NamedTemporaryFile("r+", delete=False) as f:

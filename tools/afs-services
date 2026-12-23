@@ -8,6 +8,12 @@ sessions and CI run against the same real services; the human runs the same file
   afs-services up      start profile services.test with `docker compose up -d --wait`
   afs-services check   every services.test service is running and healthy (afs-setup-check)
   afs-services lint    the compose file exists and every services.test service is defined with a healthcheck
+  afs-services platforms  every services.test image has a build for the architecture this machine's Docker runs
+
+`up` checks platforms first and stops with the reason, and `check` gives it for a service that exited: an image
+with no build for this machine (SQL Server 2022 is amd64-only, M7 on an ARM machine) otherwise fails late, as an
+`exec format error` in the container's log. A service that sets `platform:` chose emulation and isn't checked; an
+image whose manifest can't be read (offline, a private registry) gets no claim either way.
 
 Profile (.migration/profile.yaml):
   services:
@@ -84,8 +90,76 @@ def export_env(services):
         print(f"export {k}={v}")
 
 
+ARCH = {"x86_64": "amd64", "aarch64": "arm64", "armv7l": "arm"}
+
+
+def docker_arch():
+    """The architecture Docker's engine runs containers for, or None when Docker can't say."""
+    r = subprocess.run(["docker", "version", "--format", "{{.Server.Arch}}"], capture_output=True, text=True)
+    arch = r.stdout.strip() if r.returncode == 0 else ""
+    return ARCH.get(arch, arch) or None
+
+
+def image_platforms(image):
+    """The linux architectures an image's manifest list offers, read from the registry without pulling; None when
+    unknown (no manifest list, or it can't be read)."""
+    r = subprocess.run(["docker", "manifest", "inspect", image], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    try:
+        doc = json.loads(r.stdout)
+    except ValueError:
+        return None
+    archs = {m.get("platform", {}).get("architecture") for m in doc.get("manifests") or []
+             if (m.get("platform") or {}).get("os", "linux") == "linux"}
+    archs.discard(None)
+    archs.discard("unknown")              # attestation manifests
+    return archs or None
+
+
+def compose_config(services, root):
+    r = subprocess.run(compose(services, root, "config", "--format", "json"), capture_output=True, text=True)
+    if r.returncode:
+        return {}
+    try:
+        doc = json.loads(r.stdout)
+    except ValueError:
+        return {}
+    return (doc.get("services") or {}) if isinstance(doc, dict) else {}
+
+
+def platform_problems(services, root, names=None):
+    """For each test service whose image has no build for this machine's Docker: why, and where to run instead."""
+    arch = docker_arch()
+    if not arch:
+        return []
+    config = compose_config(services, root)
+    problems = []
+    for name in names or services["test"]:
+        svc = config.get(name) or {}
+        image = svc.get("image")
+        if not image or svc.get("build") or svc.get("platform"):
+            continue
+        archs = image_platforms(image)
+        if archs is not None and arch not in archs:
+            problems.append(f"{name}: image {image} has no linux/{arch} build (it has "
+                            f"{', '.join('linux/' + a for a in sorted(archs))}), and this machine's Docker runs "
+                            f"linux/{arch}: run the work where the image runs (the Copilot cloud agent, an x64 "
+                            f"runner), or set the service's `platform:` with emulation installed")
+    return problems
+
+
+def platforms(services, root):
+    problems = platform_problems(services, root)
+    if problems:
+        print("services UNSUPPORTED here: " + "; ".join(problems), file=sys.stderr)
+        return 1
+    print("services platforms OK: " + ", ".join(services["test"]))
+    return 0
+
+
 def up(services, root, timeout):
-    errors = lint(services, root)
+    errors = lint(services, root) or platform_problems(services, root)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
@@ -155,7 +229,8 @@ def check(services, root):
         elif row.get("State") != "running" or row.get("Health", "healthy") not in ("healthy", ""):
             bad.append(f"{name}: {row.get('State')} {row.get('Health', '')}".strip())
     if bad:
-        print("services DOWN: " + "; ".join(bad), file=sys.stderr)
+        down = [n for n in services["test"] if any(b.startswith(f"{n}:") for b in bad)]
+        print("services DOWN: " + "; ".join(bad + platform_problems(services, root, down)), file=sys.stderr)
         return 1
     print("services OK: " + ", ".join(services["test"]))
     return 0
@@ -163,7 +238,7 @@ def check(services, root):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=["up", "check", "lint"])
+    ap.add_argument("action", choices=["up", "check", "lint", "platforms"])
     ap.add_argument("--profile", default=".migration/profile.yaml")
     ap.add_argument("--root", default=".", help="repo root the compose path is relative to")
     ap.add_argument("--timeout", type=int, default=180, help="seconds `up --wait` waits for health")
@@ -177,6 +252,8 @@ def main(argv=None):
         errors = lint(services, root)
         print("\n".join(errors) or "compose OK", file=sys.stderr if errors else sys.stdout)
         return 1 if errors else 0
+    if a.action == "platforms":
+        return platforms(services, root)
     return up(services, root, a.timeout) if a.action == "up" else check(services, root)
 
 
