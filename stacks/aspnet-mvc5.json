@@ -20,7 +20,23 @@
     "bootstrap*"
   ],
   "sources": {},
-  "skills": [],
+  "skills": [
+    {
+      "name": "afs-dotnet-modernization",
+      "category": "stack",
+      "path": "skills/afs-dotnet-modernization",
+      "install": "harness",
+      "roles": [
+        "analyst",
+        "characterizer",
+        "planner",
+        "migrator",
+        "verifier",
+        "auditor"
+      ],
+      "notes": "Adapted from microsoft/dotnet-modernization-for-beginners (MIT) with attribution; M7 (#329)."
+    }
+  ],
   "graph": {
     "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it.",
     "enrich": {
