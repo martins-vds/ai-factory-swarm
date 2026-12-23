@@ -186,6 +186,11 @@
               }
             }
           }
+        },
+        "state": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "The named data state this case starts from (the HTTP adapter, ADR-0105): passed to the serve config's `reset` as AFS_SPEC_STATE and `{state}`, so one target can be seeded differently per case (an empty catalog, a tie) without a write endpoint. Default `default`. The Django adapter sets state with `fixtures` instead."
         }
       }
     },
