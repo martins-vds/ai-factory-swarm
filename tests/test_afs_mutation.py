@@ -143,6 +143,11 @@ class AfsMutationTest(unittest.TestCase):
         self.assertFalse(m.keep("src/cargotracker/settings.py", ex))
         self.assertFalse(m.keep("tests/test_x.py", ex))
         self.assertTrue(m.keep("src/cargotracker/voyage/domain/voyage.py", ex))
+        # M7: C#'s composition root, the Functions worker's or ASP.NET Core's; its own code still counts
+        self.assertFalse(m.keep("src/BookCatalog.Functions/Program.cs", ex))
+        self.assertFalse(m.keep("Program.cs", ex))
+        self.assertTrue(m.keep("src/BookCatalog.Functions/BookQueries.cs", ex))
+        self.assertTrue(m.keep("src/BookCatalog.Functions/ProgramOptions.cs", ex))
 
     def test_context_tests_and_shards(self):
         with tempfile.TemporaryDirectory() as t:
