@@ -526,6 +526,15 @@ def build_outputs(packs):
 SESSION_PINS = ".migration/harness/session-setup.json"
 
 
+def project_marker(packs):
+    """The path glob that shows a target has code, so its gates start (ADR-0100): the most specific selected pack's
+    (a framework's before a language's); manage.py when no pack names one."""
+    for p in sorted(packs or [], key=lambda p: 0 if p.get("layer") == "framework" else 1):
+        if p.get("project_marker") and "target" in (p.get("_sides") or ["target"]):
+            return p["project_marker"]
+    return "manage.py"
+
+
 def session_pins(lock, profile=None, packs=None):
     """What afs-session-setup installs (ADR-0085), from the same lock and profile copilot-setup-steps is filled
     from, so a local worker session gets the cloud session's RTK, Python and Understand Anything."""
@@ -540,6 +549,7 @@ def session_pins(lock, profile=None, packs=None):
                                 "patches": [p for pl in lock.get("plugins", []) for p in pl.get("patches", [])]},
         "source_build_outputs": build_outputs(packs),
         "in_repo_source": bool(in_repo_source_path(profile or {})),
+        "dotnet_tools": [tool for p in packs or [] for tool in p.get("dotnet_tools") or []],
     }, indent=2) + "\n"
 
 
@@ -554,7 +564,7 @@ def write_copilot_files(target, lock, version, commit, profile=None, packs=None)
                pip_packages=PIP_PACKAGES, ua_repo=ua_src["repo"], ua_commit=ua_src["commit"],
                ua_commit_short=ua_src["commit"][:7], ua_patch_steps=ua_patch_steps,
                source_build_outputs=" ".join(build_outputs(packs)),
-               project_marker="manage.py", copilot_cli_version=COPILOT_CLI_VERSION,
+               project_marker=project_marker(packs), copilot_cli_version=COPILOT_CLI_VERSION,
                copilot_sdk_version=COPILOT_SDK_VERSION)
     write(target / SESSION_PINS, session_pins(lock, profile, packs))
     tpl = ROOT / "templates/target"

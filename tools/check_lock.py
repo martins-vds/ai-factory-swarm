@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 from afs_fetch import shallow_fetch  # noqa: E402
 ARCHITECTURES = {"x86_64", "aarch64"}
-ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC"}
+ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0"}
 ROLES = {"program-orchestrator", "analyst", "characterizer", "planner",
          "migrator", "specialist-migrator", "verifier", "auditor"}
 INSTALL = {"upstream", "vendored", "harness"}
@@ -50,6 +50,20 @@ def pack_shape_errors(pack):
     if not isinstance(matches, dict) or not matches or set(matches) - SIDES \
             or not all(isinstance(v, list) and v and all(isinstance(x, str) for x in v) for v in matches.values()):
         errors.append(f"stack pack {pack.get('stack')}: matches must map source and/or target to stack patterns")
+    for t in pack.get("dotnet_tools") or []:
+        name = t.get("name", "?")
+        if not t.get("command"):
+            errors.append(f"dotnet tool {name}: needs `command`, the executable it installs")
+        if t.get("license") not in ALLOWED_LICENSES:
+            errors.append(f"dotnet tool {name}: license '{t.get('license')}' not allowed")
+        nuget, src, build = t.get("nuget") or {}, t.get("source") or {}, t.get("build") or {}
+        if nuget:
+            if not (nuget.get("package_id") and nuget.get("version")):
+                errors.append(f"dotnet tool {name}: nuget needs package_id and version (pinned)")
+        elif not (SHA.match(src.get("commit", "")) and src.get("repo") and build.get("project")
+                  and build.get("package_id") and build.get("version")):
+            errors.append(f"dotnet tool {name}: give nuget {{package_id, version}}, or source {{repo, 40-char commit}} "
+                          "and build {project, package_id, version}")
     for key in ("enrich", "require"):
         extra = set(((pack.get("graph") or {}).get(key) or {})) - SIDES
         if extra:

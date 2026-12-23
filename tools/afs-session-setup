@@ -4,7 +4,7 @@ local worker session gets from afs-worker (ADR-0085). One script, so both kinds 
 
   afs-session-setup STEP... [--home DIR] [--env-file F] [--path-file F] [--isolate NAME]
 
-Steps, run in the order given (`all` = source rtk python runtimes services snapshot understand):
+Steps, run in the order given (`all` = source rtk python runtimes tools services snapshot understand):
   source      check out the pinned source (.migration/source.lock) read-only into .source, git-excluded
   rtk         install the pinned RTK into DIR/bin
   python      a uv virtual environment in DIR/venv with the pinned Python, the harness packages and the target's
@@ -12,6 +12,9 @@ Steps, run in the order given (`all` = source rtk python runtimes services snaps
   runtimes    the JDK the profile declares (target.stacks, or source.stacks for the legacy app) as JAVA_HOME, its
               bin first on the PATH, from a runner's JAVA_HOME_<v>_* or /usr/lib/jvm (ADR-0089); the .NET SDK
               it declares (dotnet-11): the PATH's if it has one, else installed into DIR/dotnet (ADR-0100)
+  tools       the .NET tools the selected stack packs pin (`dotnet_tools`: crap4csharp, Stryker.NET) into DIR/dotnet-tools,
+              first on the PATH; each built from its pinned commit or installed from NuGet at its pinned version, with
+              the .NET runtime it needs installed beside the SDK (ADR-0100)
   services    start the profile's test services (afs-services up)
   snapshot    fetch the newest data snapshot, when the profile defines data.snapshot
   understand  Understand Anything at its pinned commit, patched, in DIR/understand-anything
@@ -49,7 +52,7 @@ import afs_sockets  # noqa: E402  (beside this script, in the harness's tools)
 
 HARNESS = pathlib.Path(".migration/harness")
 PINS = HARNESS / "session-setup.json"
-STEPS = ("source", "rtk", "python", "runtimes", "services", "snapshot", "understand", "graphify")
+STEPS = ("source", "rtk", "python", "runtimes", "tools", "services", "snapshot", "understand", "graphify")
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
 EXCLUDE_MARK = "# afs-session-setup"
 REACH = ("sockets", "ports")
@@ -313,6 +316,69 @@ class Setup:
         self.export(DOTNET_ROOT=root, DOTNET_CLI_TELEMETRY_OPTOUT=1, DOTNET_NOLOGO=1)
         self.add_path(root)
         self.out(f"runtimes: dotnet SDK {found} at {root}")
+
+    def step_tools(self):
+        """ADR-0100: the .NET tools the stack packs pin (session_pins.json `dotnet_tools`)."""
+        tools = (self.pins or {}).get("dotnet_tools") or []
+        if not tools:
+            self.out("tools: no stack pack pins a tool")
+            return
+        if not shutil.which("dotnet"):
+            raise SetupError("tools: the stack packs pin .NET tools, and dotnet isn't on the PATH (the runtimes step "
+                             "installs the SDK the profile declares)")
+        tool_dir = self.home / "dotnet-tools"
+        for t in tools:
+            if t.get("runtime"):
+                self.dotnet_runtime(t["runtime"])
+            if (tool_dir / t["command"]).exists():
+                self.out(f"tools: {t['name']} already installed")
+                continue
+            if t.get("nuget"):
+                n = t["nuget"]
+                run(["dotnet", "tool", "install", "--tool-path", str(tool_dir), n["package_id"], "--version",
+                     n["version"]], env={**os.environ, **self.env})
+            else:
+                src, build = t["source"], t["build"]
+                work = self.home / "src" / t["name"]
+                if not (work / ".git").is_dir():
+                    work.mkdir(parents=True, exist_ok=True)
+                    run(["git", "init", "-q", str(work)])
+                    run(["git", "-C", str(work), "fetch", "-q", "--depth", "1",
+                         f"https://github.com/{src['repo']}.git", src["commit"]])
+                    run(["git", "-C", str(work), "checkout", "-q", "FETCH_HEAD"])
+                feed = self.home / "nupkgs"
+                run(["dotnet", "pack", str(work / build["project"]), "-c", "Release", "-o", str(feed), "--nologo"],
+                    env={**os.environ, **self.env})
+                run(["dotnet", "tool", "install", "--tool-path", str(tool_dir), build["package_id"], "--version",
+                     build["version"], "--add-source", str(feed)], env={**os.environ, **self.env})
+            self.out(f"tools: {t['name']} installed")
+        self.add_path(tool_dir)
+
+    def dotnet_runtime(self, want):
+        """The .NET runtime a tool targets (crap4csharp: 8.0), beside the SDK. The PATH's dotnet may be a system one
+        this session can't write to: then the profile's SDK and this runtime go into DIR/dotnet together."""
+        listed = subprocess.run(["dotnet", "--list-runtimes"], capture_output=True, text=True, env={**os.environ, **self.env}).stdout
+        if re.search(rf"^Microsoft\.NETCore\.App {re.escape(want)}\.", listed, re.M):
+            return
+        root = self.home / "dotnet"
+        script = self.home / "dotnet-install.sh"
+        self.home.mkdir(parents=True, exist_ok=True)
+        if not script.is_file():
+            import urllib.request
+            try:
+                urllib.request.urlretrieve(DOTNET_INSTALL, script)
+            except OSError as e:
+                raise SetupError(f"tools: a pinned tool needs the .NET {want} runtime, and {DOTNET_INSTALL} couldn't be "
+                                 f"fetched ({e})") from e
+        if pathlib.Path(self.env.get("DOTNET_ROOT", "")) != root:
+            sdk = re.search(r"^(\d+\.\d+)\.", subprocess.run(["dotnet", "--version"], capture_output=True, text=True,
+                                                               env={**os.environ, **self.env}).stdout or "")
+            if sdk:
+                run(["bash", str(script), "--channel", sdk.group(1), "--install-dir", str(root), "--no-path"])
+            self.export(DOTNET_ROOT=root, DOTNET_CLI_TELEMETRY_OPTOUT=1, DOTNET_NOLOGO=1)
+            self.add_path(root)
+        run(["bash", str(script), "--runtime", "dotnet", "--channel", want, "--install-dir", str(root), "--no-path"])
+        self.out(f"tools: .NET runtime {want} at {root}")
 
     def compose_env(self):
         env = dict(os.environ)

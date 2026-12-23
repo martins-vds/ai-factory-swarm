@@ -53,8 +53,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if not a.ticket:
         ap.error("--ticket is required outside CI (or set AFS_TICKET)")
-    if a.marker and not pathlib.Path(a.marker).exists():
-        print(f"{'::notice::' if CI else ''}No target code yet ({a.marker} missing); gates start with the first slice.")
+    if a.marker and not any(pathlib.Path(".").glob(a.marker)):
+        print(f"{'::notice::' if CI else ''}No target code yet (no {a.marker}); gates start with the first slice.")
         return 0
     wanted = PR_GATES + (COUPLING,)
     if a.only:

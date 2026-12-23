@@ -55,7 +55,7 @@ jobs:
       # legacy app run (ADR-0089), in its own step so the next ones see JAVA_HOME and the PATH.
       - name: Runtimes the profile declares
         run: |
-          python .migration/harness/tools/afs-session-setup runtimes --home "$HOME/.afs" \
+          python .migration/harness/tools/afs-session-setup runtimes tools --home "$HOME/.afs" \
             --env-file "$GITHUB_ENV" --path-file "$GITHUB_PATH"
       - name: Start real test services
         run: python .migration/harness/tools/afs-services up

@@ -114,6 +114,7 @@ jobs:
       # The rest is afs-session-setup, the script a local worker session runs too (ADR-0085), so cloud and local
       # sessions start alike. Before bootstrap installs the harness there is no script and nothing to do (ADR-0055).
       # runtimes: the JDK the profile declares (the runner has several) as JAVA_HOME (ADR-0089).
+      # tools: the .NET tools the stack packs pin (crap4csharp, Stryker.NET), on the PATH (ADR-0100).
       # services: the compose services the CI gates use (profile `services`), so agents run integration tests
       #   against the real database; afs-setup-check confirms they are healthy.
       # snapshot: data tickets start with the newest snapshot from the AFS data snapshot workflow (ADR-0032).
@@ -127,5 +128,5 @@ jobs:
             echo "harness not installed yet; no test services, snapshot or Understand Anything"
             exit 0
           fi
-          python .migration/harness/tools/afs-session-setup runtimes services snapshot understand graphify \
+          python .migration/harness/tools/afs-session-setup runtimes tools services snapshot understand graphify \
             --home "$HOME/.afs" --env-file "$GITHUB_ENV" --path-file "$GITHUB_PATH"

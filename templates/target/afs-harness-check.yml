@@ -223,7 +223,7 @@ jobs:
       - name: Runtimes the profile declares
         run: |
           pip install -q pyyaml
-          python .migration/harness/tools/afs-session-setup runtimes --home "$HOME/.afs" \
+          python .migration/harness/tools/afs-session-setup runtimes tools --home "$HOME/.afs" \
             --env-file "$GITHUB_ENV" --path-file "$GITHUB_PATH"
       - name: Runtimes match the profile
         run: python .migration/harness/tools/check_runtime.py
@@ -238,8 +238,8 @@ jobs:
       # ADR-0096: afs-gates runs the profile's PR gates and the coupling guard; sessions run the same command.
       - name: Run gates through afs-run
         run: |
-          if [ ! -f {project_marker} ]; then
-            echo "::notice::No target code yet ({project_marker} missing); gates start with the first slice."
+          if [ -z "$(git ls-files -- ':(glob){project_marker}' | head -1)" ]; then
+            echo "::notice::No target code yet (no {project_marker}); gates start with the first slice."
             exit 0
           fi
           pip install -q {pip_packages}
