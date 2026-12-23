@@ -281,6 +281,13 @@ class ReturnFileTest(unittest.TestCase):
         self.assertTrue(crc.is_agent_pr({"head": {"ref": "copilot/tc-03"}, "user": {"login": "Copilot"}}))
         # ADR-0080: a local worker's session PR is opened under the operator's account, on local/<ticket>
         self.assertTrue(crc.is_agent_pr({"head": {"ref": "local/HM-07"}, "user": {"login": "martins-vds"}}))
+        # M7: the recordings workflow's PR (a bot author) failed for having no return file; no session made it
+        for ref, who in (("afs/recordings-51385288251", "github-actions[bot]"),
+                         ("afs/graph-source-full-42", "afs-factory[bot]")):
+            self.assertFalse(crc.is_agent_pr({"head": {"ref": ref}, "user": {"login": who}}))
+        # an agent's own afs/ branch is still an agent PR
+        self.assertTrue(crc.is_agent_pr({"head": {"ref": "afs/bookcatalog-read-plan-15b"},
+                                         "user": {"login": "afs-factory[bot]"}}))
 
 
 class SupersededReturnTest(unittest.TestCase):

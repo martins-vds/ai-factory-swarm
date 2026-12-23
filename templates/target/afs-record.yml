@@ -65,10 +65,28 @@ jobs:
           pip install -q pyyaml
           python .migration/harness/tools/afs-record --source ".source/${{{{ steps.lock.outputs.path }}}}"
       # Recordings are evidence, appended only (ADR-0077): proposed as a PR like the code graphs, never pushed to main.
+      # A PR opened with this workflow's own token starts no workflows, so its checks never ran (M7, stand-in #30).
+      # Opened with a token from the AFS GitHub App (ADR-0098), it gets its checks like any other PR.
+      - name: Token to open the PR from the AFS GitHub App
+        id: pr-app
+        if: vars.AFS_APP_CLIENT_ID != ''
+        continue-on-error: true   # the app isn't installed here: fall back to this workflow's token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{{{ vars.AFS_APP_CLIENT_ID }}}}
+          private-key: ${{{{ secrets.AFS_APP_PRIVATE_KEY }}}}
+          owner: ${{{{ github.repository_owner }}}}
+          repositories: ${{{{ github.event.repository.name }}}}
+          permission-contents: read
+          permission-pull-requests: write
       - name: Propose the recordings as a PR
         env:
-          GH_TOKEN: ${{{{ github.token }}}}
+          GH_TOKEN: ${{{{ steps.pr-app.outputs.token || github.token }}}}
+          APP_TOKEN: ${{{{ steps.pr-app.outputs.token }}}}
         run: |
+          if [ -z "$APP_TOKEN" ]; then
+            echo "::notice title=Checks won't start by themselves::This PR is opened with the workflow's own token, which starts no workflows: close and reopen it, or set up the AFS GitHub App (docs/operator-setup.md, ADR-0098)."
+          fi
           if [ -z "$(git status --porcelain -- .migration/characterization)" ]; then
             echo "Nothing new recorded."; exit 0
           fi
