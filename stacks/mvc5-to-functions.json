@@ -1,0 +1,32 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-23",
+  "stack": "mvc5-to-functions",
+  "layer": "bridge",
+  "notes": "Bridge pack: ASP.NET MVC 5 to Azure Functions (.NET isolated worker). Selected when the source declares ASP.NET MVC 5 and the target Azure Functions, or when the profile names its skill. Pair knowledge only: the action-to-function and route map, how specs hold functions to recorded MVC behaviour (when.replay.as, ADR-0105), and what a function doesn't do that MVC did (antiforgery, model validation, Bind). M7 (#329).",
+  "matches": {
+    "source": [
+      "aspnet-mvc-5*",
+      "asp-net-mvc-5*"
+    ],
+    "target": [
+      "azure-functions-*"
+    ]
+  },
+  "skills": [
+    {
+      "name": "afs-mvc5-to-functions",
+      "category": "stack",
+      "path": "skills/afs-mvc5-to-functions",
+      "install": "harness",
+      "roles": [
+        "analyst",
+        "characterizer",
+        "planner",
+        "migrator",
+        "verifier",
+        "auditor"
+      ]
+    }
+  ]
+}
