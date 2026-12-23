@@ -75,6 +75,22 @@ def anchors(side, key="data_paths"):
 ENTRY_TYPES = ("endpoint", "command")
 
 
+def built_without(side, graph, profile):
+    """ADR-0103: the profile's enrichers for this side that the committed graph was not built with. A re-pin that
+    adds a stack pack names new enrichers before the graph can be rebuilt (the build runs on the base branch,
+    after merge), so the graph lacks what they find. [] when the graph doesn't record its enrichers."""
+    env = os.environ.get("AFS_GRAPH_TARGET_DIR") if side == "target" else None
+    kg = pathlib.Path(graph or env or pathlib.Path(".migration/graphs") / side / "full") / "knowledge-graph.json"
+    try:
+        rec = (json.loads(kg.read_text(encoding="utf-8")).get("project") or {}).get("afsEnrichment")
+    except (OSError, ValueError):
+        return []
+    if not isinstance(rec, dict):
+        return []
+    used = set(rec.get("enrichers") or [])
+    return [n for n in (((profile.get("graph") or {}).get("enrich") or {}).get(side) or []) if n not in used]
+
+
 def unowned(nodes, edges):
     """Target entry points no slice owns, and listed entry points that match nothing. Like data paths, a
     slice's entry points exist only once its code is merged: a slice still being built isn't held to them."""
@@ -141,6 +157,18 @@ def main(argv=None):
         if not etypes.get(t):
             failures.append(f"required edge type `{t}` is absent")
     warnings = []
+    missing = built_without(a.side, a.graph, profile)
+    if missing:
+        # ADR-0103: judge what the graph must hold only on a graph built with the profile's enrichers. On a PR
+        # that adds them, say so and name the rebuild; acceptance and --require-graph still fail.
+        msg = (f"the {a.side} graph was built without {', '.join(missing)} (profile graph.enrich.{a.side}): it "
+               f"rebuilds after merge (AFS understand, side {a.side}); until then it can't show what they find")
+        out.append(f"- stale: built without {', '.join(missing)}")
+        if a.require_graph or a.acceptance_since:
+            failures.append(msg)
+        else:
+            warnings.append(msg + (f"; not enforced here: {'; '.join(failures)}" if failures else ""))
+            failures = []
     if not (req.get("nodes") or req.get("edges")):
         # M7: a new stack's graph had no endpoints and no tables, and this gate passed it, requiring nothing
         msg = (f"the profile requires nothing of the {a.side} graph (graph.require.{a.side}): no stack pack gives this "
@@ -180,7 +208,7 @@ def main(argv=None):
     reach = [n for n in entries if not check_graph.data_path(f"{n['type']}={n['name']}", nodes, edges, by_id)
              .startswith(("**NO PATH**", "no matching"))]
     out.append(f"\n## Entry points reaching data (for review)\n\n- {len(reach)} of {len(entries)} pages/endpoints")
-    if not entries and any(n.get("type") == "file" for n in nodes):
+    if not entries and not missing and any(n.get("type") == "file" for n in nodes):
         warnings.append(f"the {a.side} graph has code but no page or endpoint: nothing shows the app's front doors "
                         "(a missing graph rule pack, ADR-0101)")
     for n in entries:

@@ -6,7 +6,7 @@
 The acceptance gates fail on target endpoints no slice owns (graph gate, ADR-0026), but they run only when a
 slice is accepted. LI-03 added five About-page routes, every per-PR gate passed, and acceptance found them
 unowned. This check runs on each PR: it builds an endpoints-only graph of the target with the profile's
-deterministic enrichers (`graph.enrich.target`; no LLM), at the PR's base and at its head, and applies the graph
+deterministic enrichers and rule packs (`graph.enrich.target`; no LLM), at the PR's base and at its head, and applies the graph
 gate's ownership rule. An endpoint the PR adds that no slice owns fails, with the fix: list it in a slice's
 `entry_points.target` (or reach it from its `data_paths.target`). Endpoints that existed before the PR are the
 acceptance gate's business, so an unrelated PR isn't held up by them.
@@ -40,7 +40,8 @@ def endpoint_graph(root, names):
     g = enrich_graph.Graph(doc)
     for name in names:
         with contextlib.redirect_stdout(sys.stderr):
-            enrich_graph.ENRICHERS[name](g, pathlib.Path(root))
+            res = pathlib.Path(root) / ".migration/graphs/target/resolutions.yaml"   # ADR-0102: recorded answers
+            enrich_graph.run_enricher(g, root, name, res if res.is_file() else None)
     return doc
 
 

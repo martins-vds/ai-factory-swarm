@@ -1024,3 +1024,46 @@ class RazorLinksTest(unittest.TestCase):
             ("page:Index", "GET /Orders/Details/{id}", "razor/action-link"),
             ("page:Index", "GET /Shelves/Index", "razor/tag-helper"),
         ], "a link to an endpoint the graph doesn't have (Gone) is left out")
+
+
+class StaleGraphTest(unittest.TestCase):
+    """ADR-0103, M7: a re-pin added the aspnet-mvc5 rule pack and required tables, endpoints and pages of the source
+    graph. The committed graph, built before the pack, had none, and the PR could only pass by rebuilding the graph,
+    which runs on the base branch after merge."""
+
+    def repo(self, d, built_with):
+        r = pathlib.Path(d)
+        (r / ".migration/slices").mkdir(parents=True)
+        (r / ".migration/profile.yaml").write_text(json.dumps({"graph": {
+            "enrich": {"source": ["aspnet-mvc5"]}, "require": {"source": {"nodes": ["table", "endpoint"]}}}}))
+        (r / ".migration/graphs/source/full").mkdir(parents=True)
+        doc = {"nodes": [{"id": "f1", "type": "file", "name": "a.cs"}], "edges": [],
+               "project": {"afsEnrichment": {"enrichers": built_with}}}
+        (r / ".migration/graphs/source/full/knowledge-graph.json").write_text(json.dumps(doc))
+
+    def gate(self, cwd, *args):
+        env = dict(os.environ)
+        env.pop("GITHUB_ACTIONS", None)
+        return subprocess.run([sys.executable, str(ROOT / "tools/graph_gate.py"), "--side", "source", *args],
+                              cwd=cwd, capture_output=True, text=True, env=env)
+
+    def test_a_graph_built_without_the_profiles_enrichers_warns_on_a_pr_and_fails_at_acceptance(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.repo(d, ["graphify"])
+            r = self.gate(d)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("built without aspnet-mvc5", r.stderr)
+            self.assertIn("rebuilds after merge", r.stderr)
+            self.assertIn("required node type `table` is absent", r.stderr)     # still said, as a warning
+            self.assertNotIn("front doors", r.stderr)
+            r = self.gate(d, "--require-graph")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("built without aspnet-mvc5", r.stderr)
+
+    def test_a_graph_built_with_them_is_judged_as_before(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.repo(d, ["graphify", "aspnet-mvc5"])
+            r = self.gate(d)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("required node type `table` is absent", r.stderr)
+            self.assertNotIn("built without", r.stderr)
