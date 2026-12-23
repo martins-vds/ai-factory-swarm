@@ -25,15 +25,24 @@ stack's graph support is data an onboarding agent can draft and a person can rev
         emit:
           - edge: {type: reads_from, from: "{method}", to: "{@dbset:{set}}"}
 
+A rule may narrow its matches with `where:` regexes: `construct` / `not_construct` on the matched text (the
+`@construct` capture, else the whole match), and `method` / `not_method` on the enclosing method's text. They say
+what a query can't: "a method without an [ActionName] attribute", "a read in a method that calls SaveChanges".
+
+`extract:` regexes (`construct` or `method`) with named groups add template values the query can't capture, such
+as the verb of `[HttpPost, ActionName("Delete")]`, which shares one attribute list with the name.
+
 Templates: `{capture}` is the captured text (the first capture of that name), `{@key}` looks up a defined name
 (itself a template), and filters follow a bar: `{controller|strip_suffix:Controller}`, `|lower`, `|upper`,
-`|unquote`, `|default:GET`. Built in: `{file}` (the file, relative to the analysed folder), `{line}`, `{node}`
+`|unquote`, `|default:GET`, and `|absent` (fills with nothing when the capture is missing, and fails when it
+is there: for an `if:` that says "no [HttpPost]"). `{=id}` is a literal `{id}` (a route parameter). Built in: `{file}` (the file, relative to the analysed folder), `{line}`, `{node}`
 (the last node this match added), `{class}` / `{class_name}` and `{method}` / `{method_name}` (the enclosing
 type and method: the graph's own node when Graphify made one, else a new one), `{project_dir}` (the nearest
 folder at or above the file with a *.csproj, *.fsproj, *.vbproj, pyproject.toml, package.json or pom.xml).
 
 A step whose template can't be filled (a missing capture, an undefined name) is skipped, and counted as
-unresolved, never guessed. `node` with `require_file: true` is added only when its `path` exists.
+unresolved, never guessed. A step's `if:` template is a condition: when it can't be filled the step is skipped
+without counting ("only for the route's default action"). `node` with `require_file: true` is added only when its `path` exists.
 Every added node and edge carries `afs-enriched:<pack>/<rule>` (enrich_graph.Graph).
 
 **Ask rules (ADR-0102).** A rule with `ask:` instead of `emit:` matches what the other rules can't classify (a
@@ -46,7 +55,8 @@ and recorded; graph builds replay the record and never call a model:
 
 - A construct (the `@construct` capture, else the whole match) is keyed by pack, rule, file and its text's
   SHA-256. Its recorded **resolution** (`.migration/graphs/<side>/resolutions.yaml`) is applied while the hash
-  matches: `kind: endpoint` adds the endpoint `"<http_method> <route>"` routing to the enclosing method, and
+  matches: `kind: endpoint` adds the endpoint `"<http_method> <route>"` routing to the enclosing method (or to the
+  `handler` the answer names, `Class.Method`, for a construct that only registers it), and
   `reads` / `writes` name tables (existing table nodes, by name) it reads from and writes to.
 - Those links are **provisional** (`provisional: true`): planning uses them, and graph_gate.py leaves them out
   until the resolution records `confirmed_by` (a recording, a characterization test, or the operator).
@@ -78,6 +88,7 @@ RESOLUTION_SCHEMA = {
     "properties": {
         "kind": {"enum": ["endpoint", "page", "table", "none"]},
         "route": {"type": "string"}, "http_method": {"type": "string"},
+        "handler": {"type": "string", "description": "Class.Method that handles it, when the construct only registers it"},
         "reads": {"type": "array", "items": {"type": "string"}},
         "writes": {"type": "array", "items": {"type": "string"}},
         "sources": {"type": "array", "items": {"type": "string"}},
@@ -102,6 +113,10 @@ def load(path):
     for i, r in enumerate(doc["rules"]):
         if not isinstance(r, dict) or not r.get("id") or not r.get("query") or bool(r.get("emit")) == bool(r.get("ask")):
             raise RulePackError(f"{path}: rules[{i}] needs `id`, `query` and either `emit` or `ask`")
+        bad = (set(r.get("where") or {}) - {"construct", "not_construct", "method", "not_method"}) | \
+              (set(r.get("extract") or {}) - {"construct", "method"})
+        if bad:
+            raise RulePackError(f"{path}: rule {r['id']}: unknown `where` key(s) {sorted(bad)}")
         if r.get("ask") and not (r["ask"] or {}).get("question"):
             raise RulePackError(f"{path}: rule {r['id']}: `ask` needs a `question`")
         for step in r.get("emit") or []:
@@ -130,7 +145,8 @@ def source_files(root, globs):
 
 
 def ancestor(node, types):
-    n = node.parent
+    """The nearest node of these types at or above `node`."""
+    n = node
     while n is not None and n.type not in types:
         n = n.parent
     return n
@@ -157,12 +173,45 @@ class Match:
 
     def __init__(self, engine, rule, rel, path, captures):
         self.engine, self.rule, self.rel, self.path, self.captures = engine, rule, rel, path, captures
-        first = min((n for ns in captures.values() for n in ns), key=lambda n: n.start_byte, default=None)
-        self.anchor = first
+        # the innermost capture: `{method}` of a query that starts at the class is the method the match ends in
+        self.anchor = max((n for ns in captures.values() for n in ns), key=lambda n: n.start_byte, default=None)
         self.node_id = None
+
+    def construct_text(self):
+        nodes = self.captures.get("construct") or [n for ns in self.captures.values() for n in ns]
+        if not nodes:
+            return ""
+        start = min(n.start_byte for n in nodes)
+        end = max(n.end_byte for n in nodes)
+        return self.path.read_bytes()[start:end].decode("utf-8", "replace")
+
+    def method_text(self):
+        meth = ancestor(self.anchor, METHOD_TYPES) if self.anchor else None
+        return meth.text.decode("utf-8", "replace") if meth is not None else ""
+
+    def passes(self, where):
+        """The rule's `where:` regexes (re.S), all of which must hold."""
+        for key, text in (("construct", self.construct_text), ("method", self.method_text)):
+            if where.get(key) and not re.search(where[key], text(), re.S):
+                return False
+            if where.get(f"not_{key}") and re.search(where[f"not_{key}"], text(), re.S):
+                return False
+        return True
+
+    def extract(self, spec):
+        """`extract:` regexes with named groups, on the construct's or the enclosing method's text: each group that
+        matched becomes a template value, as a capture would."""
+        self.extracted = {}
+        for key, text in (("construct", self.construct_text), ("method", self.method_text)):
+            if spec.get(key):
+                found = re.search(spec[key], text(), re.S)
+                if found:
+                    self.extracted.update({k: v for k, v in found.groupdict().items() if v is not None})
 
     def value(self, name):
         g, engine = self.engine.g, self.engine
+        if name in getattr(self, "extracted", {}):
+            return self.extracted[name]
         if name in self.captures:
             return self.captures[name][0].text.decode()
         if name == "file":
@@ -175,7 +224,8 @@ class Match:
             return self.node_id
         if name == "project_dir":
             return project_dir(self.path, engine.root)
-        cls = ancestor(self.anchor, CLASS_TYPES) if self.anchor else None
+        meth_or_anchor = ancestor(self.anchor, METHOD_TYPES) if self.anchor else None
+        cls = ancestor(meth_or_anchor or self.anchor, CLASS_TYPES) if self.anchor else None
         if name == "class_name":
             return name_of(cls) or _missing(name)
         if name == "class":
@@ -193,12 +243,14 @@ class Match:
     def fill(self, template):
         def one(m):
             expr = m.group(1)
+            if expr.startswith("="):            # `{=id}` is the literal `{id}`: a route parameter
+                return "{" + expr[1:] + "}"
             parts = expr.split("|")
             head, filters = parts[0], parts[1:]
             if head.startswith("@"):
                 key = self.fill(head[1:])
                 if key not in self.engine.defined:
-                    if not any(f.startswith("default:") for f in filters):
+                    if not any(f.startswith("default:") or f == "absent" for f in filters):
                         raise Unresolved(head)
                     text = None
                 else:
@@ -207,13 +259,17 @@ class Match:
                 try:
                     text = self.value(head)
                 except Unresolved:
-                    if not any(f.startswith("default:") for f in filters):
+                    if not any(f.startswith("default:") or f == "absent" for f in filters):
                         raise
                     text = None
-            has_default = any(f.startswith("default:") for f in filters)
+            has_default = any(f.startswith("default:") or f == "absent" for f in filters)
             for f in filters:
                 op, _, arg = f.partition(":")
-                if op == "default":
+                if op == "absent":                     # a condition: holds only when the capture is missing
+                    if text is not None:
+                        raise Unresolved(head)
+                    text = ""
+                elif op == "default":
                     text = arg if not text else text
                 elif text is None:
                     if has_default:
@@ -271,6 +327,10 @@ class Engine:
             for path, rel, tree in files:
                 for _, captures in ts.QueryCursor(query).matches(tree):
                     m = Match(self, tag, rel, path, captures)
+                    if rule.get("where") and not m.passes(rule["where"]):
+                        continue
+                    if rule.get("extract"):
+                        m.extract(rule["extract"])
                     if rule.get("ask"):
                         self.resolve(m, rule["ask"], captures)
                     else:
@@ -298,6 +358,12 @@ class Engine:
         except Unresolved:
             self.unresolved += 1
             return
+        if answer.get("handler"):                  # a registration (a route table): link the action it names
+            method = next((n["id"] for n in self.g.nodes.values()
+                           if n.get("type") in ("method", "function") and n.get("name") == answer["handler"]), None)
+            if method is None:
+                self.unresolved += 1               # a handler the graph doesn't have: never invented
+                return
         note = f"resolution {key}" + ("" if provisional else f", confirmed by {confirmed}")
         if answer.get("kind") == "endpoint" and answer.get("route"):
             verb = (answer.get("http_method") or "GET").upper()
@@ -323,6 +389,11 @@ class Engine:
     def apply(self, m, steps):
         for step in steps:
             kind, spec = next(iter(step.items()))
+            if spec.get("if"):                      # a condition, not a link: unmet means skipped, not unresolved
+                try:
+                    m.fill(spec["if"])
+                except Unresolved:
+                    continue
             try:
                 if kind == "define":
                     self.defined[m.fill(spec["key"])] = m.fill(spec["value"])
@@ -370,6 +441,7 @@ else, matching this JSON schema:
 {schema}
 
 - kind: what this code is: an HTTP `endpoint` (give `route` and `http_method`), a `page`, a `table`, or `none`.
+- handler: when the code only registers the endpoint (a route table), the `Class.Method` that handles it.
 - reads / writes: the names of the database tables (entity or table names) the code reads from or writes to.
 - sources: URLs of the framework documentation you relied on. You may search the web to check the framework's
   behaviour. Leave it empty only when the code alone settles the answer.

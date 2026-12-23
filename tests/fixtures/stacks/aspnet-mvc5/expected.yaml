@@ -1,0 +1,127 @@
+pack: aspnet-mvc5
+nodes:
+- type: endpoint
+  name: GET /
+- type: endpoint
+  name: GET /Items
+- type: endpoint
+  name: GET /Items/Create
+- type: endpoint
+  name: GET /Items/Details/{id}
+- type: endpoint
+  name: GET /Items/Expiring
+- type: endpoint
+  name: GET /Items/Index
+- type: endpoint
+  name: GET /Shelves
+- type: endpoint
+  name: GET /Shelves/All
+- type: endpoint
+  name: GET /Shelves/Index
+- type: endpoint
+  name: GET /soon/{days}
+- type: endpoint
+  name: POST /Items/Create
+- type: endpoint
+  name: POST /Items/Delete/{id}
+- type: endpoint
+  name: POST /Items/Rename/{id}
+- type: page
+  name: Views/Items/Create.cshtml
+- type: page
+  name: Views/Items/Details.cshtml
+- type: page
+  name: Views/Items/Index.cshtml
+- type: page
+  name: Views/Items/Soon.cshtml
+- type: page
+  name: Views/Shelves/Index.cshtml
+- type: table
+  name: Item
+- type: table
+  name: Shelf
+edges:
+- type: reads_from
+  from: method:ItemsController.DeleteConfirmed
+  to: table:Item
+- type: reads_from
+  from: method:ItemsController.Details
+  to: table:Item
+- type: reads_from
+  from: method:ItemsController.Expiring
+  to: table:Item
+- type: reads_from
+  from: method:ItemsController.Index
+  to: table:Item
+- type: reads_from
+  from: method:ItemsController.Rename
+  to: table:Item
+- type: reads_from
+  from: method:ShelvesController.Index
+  to: table:Shelf
+- type: reads_from
+  from: method:ShelvesController.ListAll
+  to: table:Shelf
+- type: routes
+  from: endpoint:GET /
+  to: method:ItemsController.Index
+- type: routes
+  from: endpoint:GET /Items
+  to: method:ItemsController.Index
+- type: routes
+  from: endpoint:GET /Items/Create
+  to: method:ItemsController.Create
+- type: routes
+  from: endpoint:GET /Items/Details/{id}
+  to: method:ItemsController.Details
+- type: routes
+  from: endpoint:GET /Items/Expiring
+  to: method:ItemsController.Expiring
+- type: routes
+  from: endpoint:GET /Items/Index
+  to: method:ItemsController.Index
+- type: routes
+  from: endpoint:GET /Shelves
+  to: method:ShelvesController.Index
+- type: routes
+  from: endpoint:GET /Shelves/All
+  to: method:ShelvesController.ListAll
+- type: routes
+  from: endpoint:GET /Shelves/Index
+  to: method:ShelvesController.Index
+- type: routes
+  from: endpoint:GET /soon/{days}
+  to: method:ItemsController.Expiring
+- type: routes
+  from: endpoint:POST /Items/Create
+  to: method:ItemsController.Create
+- type: routes
+  from: endpoint:POST /Items/Delete/{id}
+  to: method:ItemsController.DeleteConfirmed
+- type: routes
+  from: endpoint:POST /Items/Rename/{id}
+  to: method:ItemsController.Rename
+- type: routes
+  from: method:ItemsController.Create
+  to: page:Views/Items/Create.cshtml
+- type: routes
+  from: method:ItemsController.Details
+  to: page:Views/Items/Details.cshtml
+- type: routes
+  from: method:ItemsController.Expiring
+  to: page:Views/Items/Soon.cshtml
+- type: routes
+  from: method:ItemsController.Index
+  to: page:Views/Items/Index.cshtml
+- type: routes
+  from: method:ShelvesController.Index
+  to: page:Views/Shelves/Index.cshtml
+- type: writes_to
+  from: method:ItemsController.Create
+  to: table:Item
+- type: writes_to
+  from: method:ItemsController.DeleteConfirmed
+  to: table:Item
+- type: writes_to
+  from: method:ItemsController.Rename
+  to: table:Item

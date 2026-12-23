@@ -225,6 +225,43 @@ class ConfirmFromRecordingsTest(unittest.TestCase):
         self.assertEqual(records["d"]["confirmed_by"], "operator:alice", "an existing confirmation is kept")
 
 
+class EngineFeaturesTest(unittest.TestCase):
+    """The aspnet-mvc5 onboarding run needed these; each is generic (ADR-0101)."""
+
+    def test_literal_braces_absent_and_conditions(self):
+        m = graph_rules.Match(graph_rules.Engine(None, FIX, {}), "r", "a.cs", FIX / "a.cs", {})
+        self.assertEqual(m.fill("/Items/Details/{=id}"), "/Items/Details/{id}")
+        self.assertEqual(m.fill("{verb|absent}"), "")
+        m.extracted = {"verb": "HttpPost"}
+        with self.assertRaises(graph_rules.Unresolved):
+            m.fill("{verb|absent}")
+        self.assertEqual(m.fill("{verb|strip_prefix:Http|upper}"), "POST")
+
+    def test_where_extract_and_if(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = pathlib.Path(d, "src")
+            src.mkdir()
+            (src / "A.cs").write_text(
+                "class A {\n  [X, Verb(\"post\")] public void Keep() { Save(); }\n  public void Drop() { }\n}\n")
+            pack = pathlib.Path(d, "p.yaml")
+            pack.write_text(graph_rules.yaml.safe_dump({"enricher": "t", "language": "c_sharp", "rules": [
+                {"id": "m", "query": "(method_declaration name: (identifier) @name)",
+                 "where": {"method": r"Save\(", "not_method": "Nope"},
+                 "extract": {"method": r'Verb\("(?P<verb>\w+)"\)'},
+                 "emit": [{"node": {"type": "endpoint", "name": "{verb|upper} /{name}"}},
+                          {"node": {"type": "page", "name": "never", "if": "{undefined}"}}]}]}))
+            g = enrich_graph.Graph({"nodes": [], "edges": []})
+            unresolved, _ = graph_rules.enrich(g, src, pack)
+        self.assertEqual([n["name"] for n in g.doc["nodes"]], ["POST /Keep"], "Drop has no Save(); `if` held nothing")
+        self.assertEqual(unresolved, 0, "an unmet condition isn't counted as unresolved")
+
+    def test_a_handler_in_the_answer_takes_the_link(self):
+        g = enrich_graph.Graph({"nodes": [{"id": "m:h", "type": "method", "name": "ItemsController.Expiring"}],
+                                "edges": []})
+        e = graph_rules.Engine(g, FIX, {"enricher": "t"})
+        self.assertIn("handler", graph_rules.RESOLUTION_SCHEMA["properties"])
+
+
 class ProvisionalGateTest(unittest.TestCase):
     def test_the_graph_gate_leaves_provisional_edges_out(self):
         import graph_gate
