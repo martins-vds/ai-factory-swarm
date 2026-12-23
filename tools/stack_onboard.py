@@ -9,8 +9,9 @@
 (skills/afs-stack-onboarding):
   stacks/<name>.json                   the pack: layer, sides, matches, covers, graph enrich/require, skills
   tools/rules/<name>.yaml              its graph rule pack (graph_rules.py), when it has graph rules
-  tests/fixtures/stacks/<name>/        golden fixtures: source/ (small code the rules must understand) and
-                                       expected.yaml (the nodes and edges they must produce, exactly)
+  tests/fixtures/stacks/<name>/        golden fixtures: source/ (small code the rules must understand),
+                                       expected.yaml (the nodes and edges they must produce, exactly) and, for
+                                       ask rules, resolutions.yaml (recorded answers the check replays)
 It never overwrites a file. With --gaps (stack_gaps.py's YAML) the fixture README lists the entry points that
 reached no data, as the cases the rules must cover.
 
@@ -86,7 +87,9 @@ def run_pack(name, root=ROOT):
     import enrich_graph
     import graph_rules
     g = enrich_graph.Graph({"nodes": [], "edges": []})
-    graph_rules.enrich(g, root / "tests/fixtures/stacks" / name / "source", root / "tools/rules" / f"{name}.yaml")
+    fx = root / "tests/fixtures/stacks" / name
+    res = fx / "resolutions.yaml"           # recorded answers for the pack's ask rules (ADR-0102), replayed
+    graph_rules.enrich(g, fx / "source", root / "tools/rules" / f"{name}.yaml", res if res.is_file() else None)
     names = {n["id"]: f"{n['type']}:{n['name']}" for n in g.doc["nodes"]}
     nodes = sorted({(n["type"], n["name"]) for n in g.doc["nodes"] if n["type"] not in ("method", "class")})
     edges = sorted({(e["type"], names.get(e["source"], e["source"]), names.get(e["target"], e["target"]))

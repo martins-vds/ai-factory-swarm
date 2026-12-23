@@ -1,0 +1,25 @@
+# LLM-resolved graph links (ADR-0102): answered once, replayed by every graph build, provisional
+# until `confirmed_by` names a recording, a characterization test or the operator.
+- key: aspnet-mvc5/mvc-custom-route@src/Pantry.Web/App_Start/RouteConfig.cs:14
+  hash: 40282a1c95632a8f5b4becddc92e55bdf2354cd0bc3870ffce6cd4e6d7547786
+  file: src/Pantry.Web/App_Start/RouteConfig.cs
+  line: 14
+  rule: aspnet-mvc5/mvc-custom-route
+  question: This ASP.NET MVC 5 route maps a URL pattern to a controller action. Which
+    HTTP endpoint does it add (the route with its parameters in braces, e.g. /soon/{days}),
+    and which tables does the action it reaches read or write?
+  answer:
+    kind: endpoint
+    route: /soon/{days}
+    http_method: GET
+    handler: ItemsController.Expiring
+    reads:
+    - Item
+    writes: []
+    sources:
+    - https://learn.microsoft.com/aspnet/mvc/overview/older-versions-1/controllers-and-routing/creating-custom-routes-cs
+    confidence: 0.9
+  model: fixture (written for the test, not asked)
+  asked: '2026-12-22'
+  sources: []
+  confirmed_by: null

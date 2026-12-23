@@ -1,0 +1,176 @@
+# Graph rule pack for ASP.NET MVC 5 with Entity Framework 6 (ADR-0101): tree-sitter queries plus what each match adds.
+# Format and templates: tools/graph_rules.py. Try it: graph_rules.py <this file> --root <source>.
+# Conventions, from the ASP.NET MVC 5 and EF6 documentation:
+#   - a DbContext subclass's DbSet<T> / IDbSet<T> properties are its tables (one per entity);
+#   - LINQ on a set reads it; Add/AddRange/Remove/RemoveRange/Attach write it, and so does a read in a method that
+#     calls SaveChanges (change tracking: a loaded entity changed and saved). That last rule is conservative: it can
+#     mark a set written that the method only read before saving something else;
+#   - a public action of a *Controller class returning an ActionResult type answers the conventional route
+#     /{controller}/{action}/{id}: the verb from [HttpPost]/[HttpPut]/[HttpDelete]/[HttpPatch] (GET otherwise), the
+#     action name from [ActionName("X")] when present, and /{id} when the action takes an `id` parameter;
+#   - `return View()` renders Views/{controller}/{action}.cshtml, `return View("Name", ...)` Views/{controller}/Name.cshtml;
+#   - the Default route's defaults answer `/` and `/{controller}` with the default action.
+# A MapRoute whose url isn't the conventional one goes to a model (an ask rule, ADR-0102), answered once and recorded.
+enricher: aspnet-mvc5
+language: c_sharp
+files: ["**/*.cs"]
+rules:
+  - id: ef6-dbset-table
+    query: |
+      (class_declaration
+        (base_list (_) @base (#match? @base "DbContext"))
+        body: (declaration_list (property_declaration
+          type: (generic_name (identifier) @g (#match? @g "^I?DbSet$") (type_argument_list (identifier) @entity))
+          name: (identifier) @prop)))
+    emit:
+      - node: {type: table, name: "{entity}"}
+      - define: {key: "dbset:{prop}", value: "{node}"}
+
+  - id: ef6-read
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Find|FindAsync|Where|First|FirstOrDefault|Single|SingleOrDefault|Any|All|Count|ToList|ToListAsync|OrderBy|OrderByDescending|Include|AsNoTracking|Select|Max|Min|Sum|Average)$")))
+    emit:
+      - edge: {type: reads_from, from: "{method}", to: "{@dbset:{set}}"}
+
+  - id: ef6-write
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Add|AddRange|Remove|RemoveRange|Attach)$")))
+    emit:
+      - edge: {type: writes_to, from: "{method}", to: "{@dbset:{set}}"}
+
+  - id: ef6-tracked-write
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Find|FindAsync|First|FirstOrDefault|Single|SingleOrDefault|Where)$")))
+    where: {method: '\.SaveChanges(Async)?\s*\('}
+    emit:
+      - edge: {type: writes_to, from: "{method}", to: "{@dbset:{set}}"}
+
+  - id: mvc-route-defaults
+    query: |
+      (invocation_expression
+        function: (member_access_expression name: (identifier) @m (#eq? @m "MapRoute"))
+        arguments: (argument_list
+          (argument (identifier) @u (#eq? @u "url") (string_literal) @url (#eq? @url "\"{controller}/{action}/{id}\""))
+          (argument (identifier) @d (#eq? @d "defaults") (anonymous_object_creation_expression
+            (identifier) @kc (#eq? @kc "controller") . "=" . (string_literal) @controller
+            (identifier) @ka (#eq? @ka "action") . "=" . (string_literal) @action))))
+    emit:
+      - define: {key: "default-controller", value: "{controller|unquote}"}
+      - define: {key: "default-action", value: "{action|unquote}"}
+      - define: {key: "default-action-is:{action|unquote}", value: "yes"}
+
+  - id: mvc-custom-route
+    query: |
+      (invocation_expression
+        function: (member_access_expression name: (identifier) @m (#eq? @m "MapRoute"))
+        arguments: (argument_list (argument (identifier) @u (#eq? @u "url") (string_literal) @url))) @construct
+    where: {not_construct: '"\{controller\}/\{action\}/\{id\}"'}
+    ask:
+      question: >-
+        This ASP.NET MVC 5 route maps a URL pattern to a controller action. Which HTTP endpoint does it add (the route
+        with its parameters in braces, e.g. /soon/{days}), and which tables does the action it reaches read or write?
+
+  - id: mvc-action
+    query: |
+      (class_declaration
+        name: (identifier) @controller (#match? @controller "Controller$")
+        body: (declaration_list (method_declaration
+          (attribute_list (attribute name: (identifier) @verb (#match? @verb "^Http(Post|Put|Delete|Patch)$")))?
+          (modifier) @public (#eq? @public "public")
+          returns: (_) @ret (#match? @ret "Result$")
+          name: (identifier) @action
+          parameters: (parameter_list) @construct)))
+    where: {not_construct: '\bid\s*[,)]', not_method: 'ActionName\s*\('}
+    emit:
+      - node: {type: endpoint, name: "{verb|strip_prefix:Http|upper|default:GET} /{controller|strip_suffix:Controller}/{action}"}
+      - edge: {type: routes, from: "{node}", to: "{method}"}
+      - define: {key: "action:{controller|strip_suffix:Controller}/{action}/{verb|strip_prefix:Http|upper|default:GET}", value: "{method}"}
+      - node: {type: endpoint, name: "GET /{controller|strip_suffix:Controller}", if: "{@default-action-is:{action}}{verb|absent}"}
+      - edge: {type: routes, from: "{node}", to: "{method}", if: "{@default-action-is:{action}}{verb|absent}"}
+
+  - id: mvc-action-id
+    query: |
+      (class_declaration
+        name: (identifier) @controller (#match? @controller "Controller$")
+        body: (declaration_list (method_declaration
+          (attribute_list (attribute name: (identifier) @verb (#match? @verb "^Http(Post|Put|Delete|Patch)$")))?
+          (modifier) @public (#eq? @public "public")
+          returns: (_) @ret (#match? @ret "Result$")
+          name: (identifier) @action
+          parameters: (parameter_list) @construct)))
+    where: {construct: '\bid\s*[,)]', not_method: 'ActionName\s*\('}
+    emit:
+      - node: {type: endpoint, name: "{verb|strip_prefix:Http|upper|default:GET} /{controller|strip_suffix:Controller}/{action}/{=id}"}
+      - edge: {type: routes, from: "{node}", to: "{method}"}
+
+  - id: mvc-action-name
+    query: |
+      (class_declaration
+        name: (identifier) @controller (#match? @controller "Controller$")
+        body: (declaration_list (method_declaration
+          (attribute_list (attribute name: (identifier) @an (#eq? @an "ActionName")
+            (attribute_argument_list (attribute_argument (string_literal) @alias))))
+          (modifier) @public (#eq? @public "public")
+          returns: (_) @ret (#match? @ret "Result$")
+          name: (identifier) @action
+          parameters: (parameter_list) @construct)))
+    extract: {method: '\[[^\]]*\b(?P<verb>Http(?:Post|Put|Delete|Patch))\b'}
+    where: {not_construct: '\bid\s*[,)]'}
+    emit:
+      - node: {type: endpoint, name: "{verb|strip_prefix:Http|upper|default:GET} /{controller|strip_suffix:Controller}/{alias|unquote}"}
+      - edge: {type: routes, from: "{node}", to: "{method}"}
+
+  - id: mvc-action-name-id
+    query: |
+      (class_declaration
+        name: (identifier) @controller (#match? @controller "Controller$")
+        body: (declaration_list (method_declaration
+          (attribute_list (attribute name: (identifier) @an (#eq? @an "ActionName")
+            (attribute_argument_list (attribute_argument (string_literal) @alias))))
+          (modifier) @public (#eq? @public "public")
+          returns: (_) @ret (#match? @ret "Result$")
+          name: (identifier) @action
+          parameters: (parameter_list) @construct)))
+    extract: {method: '\[[^\]]*\b(?P<verb>Http(?:Post|Put|Delete|Patch))\b'}
+    where: {construct: '\bid\s*[,)]'}
+    emit:
+      - node: {type: endpoint, name: "{verb|strip_prefix:Http|upper|default:GET} /{controller|strip_suffix:Controller}/{alias|unquote}/{=id}"}
+      - edge: {type: routes, from: "{node}", to: "{method}"}
+
+  - id: mvc-view
+    query: |
+      (method_declaration
+        name: (identifier) @action
+        body: (block (return_statement (invocation_expression
+          function: (identifier) @fn (#eq? @fn "View")
+          arguments: (argument_list) @construct))))
+    where: {not_construct: '^\(\s*"'}
+    emit:
+      - node: {type: page, name: "Views/{class_name|strip_suffix:Controller}/{action}.cshtml", path: "{project_dir}/Views/{class_name|strip_suffix:Controller}/{action}.cshtml", require_file: true}
+      - edge: {type: routes, from: "{method}", to: "{node}"}
+
+  - id: mvc-named-view
+    query: |
+      (method_declaration
+        body: (block (return_statement (invocation_expression
+          function: (identifier) @fn (#eq? @fn "View")
+          arguments: (argument_list . (argument (string_literal) @view))))))
+    emit:
+      - node: {type: page, name: "Views/{class_name|strip_suffix:Controller}/{view|unquote}.cshtml", path: "{project_dir}/Views/{class_name|strip_suffix:Controller}/{view|unquote}.cshtml", require_file: true}
+      - edge: {type: routes, from: "{method}", to: "{node}"}
+
+  - id: mvc-root
+    query: |
+      (invocation_expression
+        function: (member_access_expression name: (identifier) @m (#eq? @m "MapRoute"))
+        arguments: (argument_list
+          (argument (identifier) @u (#eq? @u "url") (string_literal) @url (#eq? @url "\"{controller}/{action}/{id}\""))))
+    emit:
+      - node: {type: endpoint, name: "GET /", if: "{@action:{@default-controller}/{@default-action}/GET}"}
+      - edge: {type: routes, from: "{node}", to: "{@action:{@default-controller}/{@default-action}/GET}", if: "{@action:{@default-controller}/{@default-action}/GET}"}

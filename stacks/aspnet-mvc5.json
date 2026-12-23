@@ -1,0 +1,46 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "aspnet-mvc5",
+  "layer": "framework",
+  "notes": "Framework pack: ASP.NET MVC 5 with Entity Framework 6 on the source side (.NET Framework). Graph rules for DbContext tables, LINQ reads and writes, conventional-route actions (verbs, [ActionName], /{id}), views and the default route; custom MapRoute patterns go to recorded LLM resolutions (ADR-0102). Drafted through the onboarding flow from the M7 stand-in's gap report (ADR-0101).",
+  "matches": {
+    "source": [
+      "aspnet-mvc-5*",
+      "asp-net-mvc-5*"
+    ]
+  },
+  "covers": [
+    "ef-6*",
+    "entity-framework-6*",
+    "sql-server-localdb*",
+    "localdb*",
+    "razor*",
+    "jquery*",
+    "bootstrap*"
+  ],
+  "sources": {},
+  "skills": [],
+  "graph": {
+    "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it.",
+    "enrich": {
+      "source": [
+        "aspnet-mvc5"
+      ]
+    },
+    "require": {
+      "source": {
+        "nodes": [
+          "table",
+          "endpoint",
+          "page"
+        ],
+        "edges": [
+          "reads_from",
+          "writes_to",
+          "routes"
+        ]
+      }
+    }
+  }
+}
