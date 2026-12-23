@@ -1488,6 +1488,63 @@ class StackedCharacterizerTest(unittest.TestCase):
         self.assertTrue(problems, "another ticket's return alone doesn't prove #219")
 
 
+class SequentialSpecTest(unittest.TestCase):
+    """M7, the .NET stand-in: BCR-101's spec landed first (`passing: n/a: target not built`), and BCR-102, blocked
+    by it, passed it 7/7 in a later PR. Reconciliation knew only spec-only and same-commit stacked specs."""
+
+    SPEC = ("role: afs-characterizer\nticket: BCR-101\nissue: o/r#34\npr: '#37'\nhandoff: null\n"
+            "suite: {cases: 7, passing: 'n/a: target not built'}\nspec: {cases: 7}\n")
+    MIG = ("role: afs-migrator\nticket: BCR-102\nissue: o/r#35\npr: '#44'\nhandoff: null\n"
+           "gates: {build: 0, behavior: 0, idiom: 0, regression: 0, crap: 2.0, mutation_changed: 1.0, spec: %s}\n")
+
+    def evidence(self, spec_gate="0", order=("spec", "mig")):
+        import os as _os
+        import subprocess as _sp
+        import tempfile as _tf
+        import yaml as _yaml
+        d = pathlib.Path(_tf.mkdtemp())
+        g = lambda *a: _sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True,
+                               capture_output=True, text=True).stdout.strip()
+        g("init", "-q")
+        (d / ".migration/returns").mkdir(parents=True)
+        files = {"spec": ("BCR-101.afs-characterizer.yaml", self.SPEC, 37),
+                 "mig": ("BCR-102.afs-migrator.yaml", self.MIG % spec_gate, 44)}
+        landed = {}
+        for key in order:
+            name, text, pr = files[key]
+            (d / ".migration/returns" / name).write_text(text)
+            g("add", "-A")
+            g("commit", "-qm", f"{name} (#{pr})")
+            landed[pr] = g("rev-parse", "HEAD")
+
+        def gh(path, *a, **k):
+            last = path.rsplit("/", 1)[1]
+            return {"number": int(last), "state": "closed", "state_reason": "completed"} if last.isdigit() else []
+        cwd = _os.getcwd()
+        _os.chdir(d)
+        try:
+            with mock.patch.object(ticket_guard, "gh", side_effect=gh), \
+                    mock.patch.object(ticket_guard, "_landed_pull", side_effect=lambda repo, n: landed[n]), \
+                    mock.patch.object(ticket_guard, "_pull_closes_issue", return_value=True), \
+                    mock.patch.object(ticket_guard, "_valid_return", side_effect=lambda text, path: _yaml.safe_load(text)):
+                return ticket_guard.completed_evidence_problems(
+                    "o/r", 34, {"pull_requests": [37, 44],
+                                "returns": [".migration/returns/BCR-101.afs-characterizer.yaml",
+                                            ".migration/returns/BCR-102.afs-migrator.yaml"]}, notice=lambda m: None)
+        finally:
+            _os.chdir(cwd)
+
+    def test_a_spec_passed_later_by_the_migrator_it_blocks_is_complete(self):
+        self.assertEqual(self.evidence(), [])
+
+    def test_the_later_migrator_must_record_the_spec_passing(self):
+        problems = self.evidence(spec_gate="'n/a: not run'")
+        self.assertTrue(any("sequential spec" in p for p in problems), problems)
+
+    def test_a_migrator_return_that_landed_before_the_spec_is_not_proof(self):
+        self.assertTrue(self.evidence(order=("mig", "spec")))
+
+
 class SignoffLandingTest(unittest.TestCase):
     """LI-SIGNOFF: recording human_check: passed in LI-ACCEPT2's return made #256's landing proof fail."""
 
