@@ -194,9 +194,11 @@ def run_stryker(paths, env, extra=()):
 
 
 def stryker_available(env):
+    """Whether `dotnet stryker` runs. Probed with --help: in Stryker.NET 5, --version is the *project version*
+    option and takes a value, so `--version` alone exits 1 and looked like a missing tool (M7, stand-in BCR-102)."""
     if shutil.which("dotnet") is None:
         return False
-    return subprocess.run(["dotnet", "stryker", "--version"], env=env, capture_output=True, text=True).returncode == 0
+    return subprocess.run(["dotnet", "stryker", "--help"], env=env, capture_output=True, text=True).returncode == 0
 
 
 _IGNORE_ANYWHERE = shutil.ignore_patterns(".git", ".mutmut-cache", "__pycache__", ".pytest_cache", "node_modules",
