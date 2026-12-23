@@ -40,8 +40,16 @@ a human. Body:
 ### Remote workers without issue access
 If you cannot create issues from your session (e.g. a Copilot coding agent), write each ticket body
 (the template above, title as the first `# ` line) to `.migration/quirks/<short-id>.md` in your PR and
-list the paths under `quirk_tickets`. The orchestrator opens them on the decision map, deletes the files
-and adds the issue to `quirks` in each affected ledger entry (the file's *Impact* section lists them).
+list the paths under `quirk_tickets`. The orchestrator empties that outbox with one command, which opens
+each draft as an issue (reusing an open one with the same title), adds it to `quirks` in each ledger entry the
+*Impact* section's `Ledger capabilities:` line names, and deletes the file:
+
+```bash
+python3 .migration/harness/tools/afs-quirk-open     # every .migration/quirks/*.md; --dry-run to preview
+```
+
+Don't open a draft by hand: an issue opened while its draft stays behind fails the PR's quirk-draft check, and the
+ledger never points at the question.
 
 ## Then
 1. Add the ticket to `quirks` in every affected ledger entry (`afs-ledger`).

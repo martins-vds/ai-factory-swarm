@@ -46,7 +46,8 @@ def quirk_drafts():
     """Quirk drafts are an outbox: the orchestrator opens each as an issue and removes the file."""
     drafts = sorted(str(p) for p in pathlib.Path(".migration/quirks").glob("*.md"))
     for f in drafts:
-        error(f"Quirk draft not yet opened as an issue: {f}", f)
+        error(f"Quirk draft not yet opened as an issue: {f} (the orchestrator runs afs-quirk-open, which opens it, "
+              "links it in the ledger and removes the draft)", f)
     print(f"AFS-RESULT check=quirk-drafts drafts={len(drafts)}")
     return 1 if drafts else 0
 
