@@ -722,11 +722,7 @@
         "serve": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "start",
-            "ready"
-          ],
-          "description": "ADR-0105: how the http adapter starts the target. Overrides the target stack pack's `serve`.",
+          "description": "ADR-0105: how the http adapter starts the target, merged key by key over the target stack pack's `serve` (bootstrap's .migration/harness/serve.json). Give only what the pack can't know, such as `reset`; with no pack serve block, give at least `start` and `ready`.",
           "properties": {
             "start": {
               "type": "string",

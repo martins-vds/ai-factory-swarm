@@ -49,3 +49,10 @@ BCR-101 on the .NET stand-in couldn't hold both a seeded list and the empty acti
 adapter passes it to `reset` as `AFS_SPEC_STATE` and `{state}` (default `default`), so the reset command seeds that
 state. A state without a `reset` fails the case. The Django adapter refuses `given.state`, because its state comes
 from `fixtures`.
+
+## Amendment (2026-12-23): the profile's serve merges over the pack's
+BCR-102 couldn't wire its per-case `reset`. The profile's `spec.serve` replaced the pack's serve block outright,
+so adding `reset` meant copying the pack's proven start command into the profile. The profile is the operator's
+file, outside a Migrator's scope. Now the profile's `spec.serve` merges over the pack's `serve` key by key: the
+operator names the `reset` command (the contract the Migrator builds to), and the pack keeps its start command.
+`start` and `ready` are required in the merged result.

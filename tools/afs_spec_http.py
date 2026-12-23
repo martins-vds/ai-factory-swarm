@@ -2,8 +2,8 @@
 
 For a stack with no in-process test client (Azure Functions, ASP.NET Core, any app in another language), the spec
 runner starts the target the way its serve config says, and sends each case's requests to it over HTTP. The
-serve config is the profile's `spec.serve`, else `.migration/harness/serve.json`, which bootstrap resolves from
-the target stack pack's `serve`:
+serve config is `.migration/harness/serve.json`, which bootstrap resolves from the target stack pack's `serve`,
+with the profile's `spec.serve` merged over it key by key (so a profile can add just a `reset`):
 
   start          the long-running command that serves the target; `{port}` is the port
   port, ready, ready_timeout, shell, env    as afs-record's recorder (afs_serve.py)
@@ -52,19 +52,26 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def serve_config(root=".", profile=".migration/profile.yaml"):
+    """The serve config: the target pack's `serve` (bootstrap's .migration/harness/serve.json), with the profile's
+    spec.serve merged over it key by key. So a profile adds only what the pack can't know, such as the `reset` its
+    Migrator builds, and keeps the pack's proven start command (M7, BCR-102). `start` and `ready` are required in
+    the result."""
     root = pathlib.Path(root)
     try:
         doc = yaml.safe_load((root / profile).read_text(encoding="utf-8")) or {}
     except OSError:
         doc = {}
-    conf = (doc.get("spec") or {}).get("serve")
-    if conf:
-        return conf
+    conf = {}
     resolved = root / ".migration/harness/serve.json"
     if resolved.is_file():
-        return json.loads(resolved.read_text(encoding="utf-8"))
-    raise RuntimeError("afs-spec http adapter: no serve config: set the profile's spec.serve (start, port, ready), "
-                       "or use a target stack pack with a `serve` block (ADR-0105)")
+        conf.update(json.loads(resolved.read_text(encoding="utf-8")))
+    conf.update((doc.get("spec") or {}).get("serve") or {})
+    missing = [k for k in ("start", "ready") if not conf.get(k)]
+    if not conf or missing:
+        raise RuntimeError("afs-spec http adapter: no serve config with " + " and ".join(missing or ["start", "ready"])
+                           + ": use a target stack pack with a `serve` block, or set the profile's spec.serve "
+                           "(ADR-0105); the profile's keys go over the pack's")
+    return conf
 
 
 class HttpAdapter:
