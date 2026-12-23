@@ -236,6 +236,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `install-afs-worker.sh`: the one-line worker install (`curl -LsSf …/tools/install-afs-worker.sh | bash -s -- --tag … --dir …`): downloads a release, checks its SHA-256, installs it into the folder and puts it on the PATH in `~/.bashrc`; also attached to each release
 - `afs-flaky`: turns flaky runs (failed, then passed on the same code: `afs-run`'s records and CI re-runs) into one `afs-flaky` issue per test, from the AFS flaky tests workflow (ADR-0070)
 - `afs-spec`: the customer spec as data (`.migration/spec/`): check it, run it through the stack adapter (`afs_spec_django.py`), render a slice's living spec (ADR-0061); replay recorded legacy exchanges (ADR-0067); stub gateways with real local HTTP servers (`afs_spec_stub.py`) and check contracts at the boundary (ADR-0068)
+- `afs-record`: records the legacy app's HTTP exchanges from the Characterizer's request files on the runner the source pack names (Windows for ASP.NET MVC 5), appending new exchanges only and reporting drift; the AFS record workflow runs it and proposes the recordings (ADR-0104)
 - `crap.py`: CRAP from complexity and coverage
 - `check_layers.py`: imports follow the profile's layer contracts (`layering`); runs in the idiom gate
 - `check_ui.py`: changed templates render htmx error responses and use only utilities the built CSS holds (`ui_checks`); runs in the idiom gate
