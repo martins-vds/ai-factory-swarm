@@ -165,6 +165,12 @@ class Recorder(unittest.TestCase):
         self.assertIn("paths: [.migration/characterization/requests/**]", t)
         self.assertIn("afs-record --source", t)
         self.assertIn("gh pr create", t)
+        # M7: a PR opened with the workflow's own token starts no checks; the App's token does
+        for name in ("afs-record.yml", "afs-understand.yml"):
+            wf = (ROOT / "templates/target" / name).read_text()
+            self.assertIn("id: pr-app", wf)
+            self.assertIn("GH_TOKEN: ${{{{ steps.pr-app.outputs.token || github.token }}}}", wf)
+            self.assertIn("Checks won't start by themselves", wf)
 
 
 if __name__ == "__main__":
