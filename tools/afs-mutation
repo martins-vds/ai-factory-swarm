@@ -73,7 +73,12 @@ DEFAULT_EXCLUDE = ["*/migrations/*", "*/settings.py", "*/settings/*", "*/wsgi.py
                    "*/tests/*", "*/test_*.py", "*_test.py", "*/conftest.py",
                    # C#: build output, generated code, EF migrations, test projects (ADR-0100)
                    "*/bin/*", "*/obj/*", "*.Designer.cs", "*.g.cs", "*/Migrations/*", "*.Tests/*", "*Tests/*",
-                   "*Tests.cs", "*Test.cs"]
+                   "*Tests.cs", "*Test.cs",
+                   # C#'s composition root, like settings/wsgi/asgi above: ASP.NET Core's and the Functions worker's
+                   # Program.cs wire services and start the host. A Functions worker's runs only in the separate
+                   # `func` host process, where Stryker.NET can't observe its mutants (M7, BCR-102: 6 of 8
+                   # survivors); the spec and the host-level tests exercise it instead.
+                   "Program.cs", "*/Program.cs"]
 MUTABLE = (".py", ".cs")
 
 
