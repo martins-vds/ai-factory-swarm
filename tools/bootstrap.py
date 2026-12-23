@@ -58,7 +58,7 @@ HARNESS_TOOLS = ["afs-run", "stack_refresh.py", "close_gap_issues.py", "check_ve
                  "afs-services", "check_runtime.py", "check_graph_fresh.py", "check_recordings.py",
                  "enrich_graph.py", "graph_gate.py", "afs-cost-hook", "afs-costs",
                  "fog_rewalk.py", "check_slice_returns.py", "locks/graphify.lock",
-                 "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup", "afs_sockets.py", "afs-source-copy", "check_entry_points.py", "afs-understand", "afs-gates", "afs-preflight", "check_pr_hygiene.py", "afs-worker"]
+                 "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup", "afs_sockets.py", "afs-source-copy", "check_entry_points.py", "afs-understand", "afs-gates", "afs-preflight", "check_pr_hygiene.py", "afs-record", "afs-worker"]
 HARNESS_TOOLS += ["graph_rules.py", "stack_packs.py", "stack_gaps.py"] + sorted(f"rules/{p.name}" for p in (ROOT / "tools/rules").glob("*.yaml"))
 COPILOT_CLI_VERSION = "1.0.105"   # spike M1-1
 COPILOT_SDK_VERSION = "1.0.28"
@@ -572,6 +572,11 @@ def write_copilot_files(target, lock, version, commit, profile=None, packs=None)
                  "afs-map-fog.yml", "afs-ticket-guard.yml", "afs-signoff.yml", "afs-snapshot.yml", "afs-stack-refresh.yml",
                  "afs-flaky.yml", "afs-refactor.yml", "afs-self-hosted.yml"):
         write(target / ".github/workflows" / name, (tpl / name).read_text(encoding="utf-8").format(**fmt))
+    rec = stack_packs.recorder(packs, profile)
+    if rec:   # ADR-0104: the legacy app is recorded on the runner its source pack names
+        write(target / ".migration/harness/recorder.json", json.dumps(rec, indent=2) + "\n")
+        write(target / ".github/workflows/afs-record.yml", (tpl / "afs-record.yml").read_text(encoding="utf-8").format(
+            **fmt, recorder_runner=rec.get("runner") or "ubuntu-latest"))
     (target / ".github/hooks").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "templates/rtk/rtk-rewrite.json", target / ".github/hooks/rtk-rewrite.json")
     shutil.copyfile(ROOT / "templates/hooks/afs-cost.json", target / ".github/hooks/afs-cost.json")   # ADR-0021
@@ -713,6 +718,7 @@ def check_release(allow_unreleased):
                              f"branch must not reach a target), or pass --allow-unreleased for a throwaway target")
 
 
+import stack_packs  # noqa: E402
 from stack_packs import LAYERS, declared_stacks, pack_graph, profile_skill_names, select_packs  # noqa: E402,F401  (ADR-0100)
 
 

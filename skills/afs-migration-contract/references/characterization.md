@@ -22,6 +22,33 @@ is for when that attempt fails too, or there is no code at all. A tier-C `capabi
 `characterization.tier_b_attempt` (`ran: …` or `no code: …`); `validate.py` rejects one without it
 (ADR-0046; a retired Bootstrapper's return is checked the same way).
 
+## Tier A on another runner: request files (ADR-0104)
+When `.migration/harness/recorder.json` exists, the legacy app runs on the runner it names (for ASP.NET MVC 5,
+`windows-latest`), not in your session. You still characterize at tier A: write what to send, and the AFS record
+workflow sends it there and proposes the recordings as a PR.
+
+- One file per scenario: `.migration/characterization/requests/<name>.yaml`. Its recording is
+  `.migration/characterization/<name>.json`.
+- `exchanges:` are named and sent in order against a freshly seeded app, so the order is the scenario. List the
+  normal, empty, boundary and error cases as you would by hand, and read the source for every status each
+  endpoint can return.
+- Each exchange is a `request` (`method`, `path`, and `form`, `json` or `headers`). A POST to a form protected by
+  an anti-forgery token names `form_from: <the form's page>`: the recorder sends that page's hidden inputs and
+  cookies with your form.
+- Never edit a recording. A new exchange gets a new name; a drift warning on an old one is a finding for the
+  ledger or a quirk.
+- Until the recordings PR merges, the capability's spec ticket waits for it, citing the request file. Then write
+  replay cases against the recorded exchanges (ADR-0067).
+
+```yaml
+exchanges:
+  list-active:
+    request: {method: GET, path: /Books}
+  create-active:
+    request: {method: POST, path: /Books/Create, form: {Title: Dune, Author: Frank Herbert, IsActive: "true"}}
+    form_from: /Books/Create
+```
+
 ## Tier-B recipe (proven on the pilot, spike M1-5)
 - **Never modify the source.** The harness lives in the target repo (or a scratch folder) and reads the
   source checkout read-only.

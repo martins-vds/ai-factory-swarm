@@ -166,6 +166,7 @@ humans, and approved for cutover.
 | 101 | Bootstrap onboards a missing stack: a gap report from the source graph, an onboarding agent drafts the pack as a harness PR with golden fixtures from the source, proof the agent didn't write (recall, drills, fixtures), then review, release and pin | [0101](adr/0101-bootstrap-onboards-a-missing-stack.md) |
 | 102 | LLM-resolved graph links: a rule pack's `ask` rule sends one schema-bound question (web search allowed); the answer is recorded with its code hash and sources, replayed without a model, and provisional until a recording, a characterization test or the operator confirms it | [0102](adr/0102-llm-resolved-graph-links-are-recorded-and-confirmed.md) |
 | 103 | A graph is judged only with the enrichers it was built with: a graph missing some of the profile's `graph.enrich` warns on a PR (it rebuilds after merge) and fails at acceptance; `enrich_graph.run_enricher` runs a hand-written enricher or a rule pack by name for every tool | [0103](adr/0103-a-graph-is-judged-only-with-the-enrichers-it-was-built-with.md) |
+| 104 | The legacy app is recorded on the runner it needs: the source pack's `recorder` (profile overrides) says how to build and start it; the Characterizer writes request files; `afs-record` sends them on that runner (Windows for MVC 5) and appends new exchanges only, reporting drift; recordings come back as a PR | [0104](adr/0104-the-legacy-app-is-recorded-on-the-runner-it-needs.md) |
 
 ---
 

@@ -77,6 +77,17 @@ def select_packs(profile, stacks_dir=None, forced=()):
     return packs, unmatched
 
 
+def recorder(packs, profile):
+    """ADR-0104: how afs-record runs the legacy app: the source packs' `recorder` (in pack order), overridden key by
+    key by the profile's characterization.recorder. None when neither says."""
+    out = {}
+    for p in packs or []:
+        if "source" in (p.get("_sides") or []) and isinstance(p.get("recorder"), dict):
+            out.update({k: v for k, v in p["recorder"].items() if k != "notes"})
+    out.update(((profile or {}).get("characterization") or {}).get("recorder") or {})
+    return out or None
+
+
 def pack_graph(pack):
     """A pack's graph block, limited to the sides it was selected for (ADR-0100)."""
     want = pack.get("graph") or {}
