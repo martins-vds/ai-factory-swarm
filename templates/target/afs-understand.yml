@@ -11,7 +11,8 @@ name: AFS understand (code graphs)
 on:
   push:
     branches: [main]
-    paths: [.migration/source.lock]
+    # ADR-0103: the profile too, when a re-pin names enrichers the committed source graph wasn't built with
+    paths: [.migration/source.lock, .migration/profile.yaml]
   # ADR-0035: the AFS acceptance gates workflow calls this to build the target graph for the exact commit it
   # checks; with publish=false the graph is handed over as the artifact `afs-graph-target`, not proposed as a PR.
   # (Compared as text: on push and workflow_dispatch the input is null, and null == false is true in expressions.)
@@ -40,7 +41,41 @@ on:
         default: ""
 
 jobs:
+  # ADR-0103: a push builds the source graph when the pinned source moved, or when the profile names enrichers the
+  # committed graph wasn't built with (a re-pin added a stack pack). Any other profile change builds nothing.
+  # Dispatch and the acceptance run's call always build.
+  need:
+    runs-on: ubuntu-latest
+    permissions: {{ contents: read }}
+    outputs:
+      build: ${{{{ steps.need.outputs.build }}}}
+    steps:
+      - uses: actions/checkout@v5
+        with: {{ fetch-depth: 0 }}
+      - name: Does the source graph need building?
+        id: need
+        env:
+          BEFORE: ${{{{ github.event.before }}}}
+          SIDE_INPUT: ${{{{ inputs.side }}}}
+        run: |
+          # A call or a dispatch gives a side, and the caller's event can itself be a push: always build then.
+          if [ -n "$SIDE_INPUT" ] || [ "${{{{ github.event_name }}}}" != push ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{{commit}}" 2>/dev/null \
+             || git diff --name-only "$BEFORE" "${{{{ github.sha }}}}" | grep -qx .migration/source.lock; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          pip install -q pyyaml jsonschema
+          missing=$(python .migration/harness/tools/graph_gate.py --side source --built-without)
+          if [ -n "$missing" ]; then
+            echo "The source graph was built without: $missing (ADR-0103); building it."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The profile changed, but the source graph was built with all its enrichers: nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
   understand:
+    needs: need
+    if: needs.need.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
