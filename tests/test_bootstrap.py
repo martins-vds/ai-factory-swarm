@@ -834,8 +834,8 @@ class DotnetPackTest(unittest.TestCase):
                    "target": {"stacks": {"backend": ["dotnet-11", "azure-functions-4"]}}}
         packs, unmatched = bootstrap.select_packs(profile)
         self.assertEqual([(p["stack"], p["_sides"]) for p in packs],
-                         [("dotnet", ["source", "target"]), ("aspnet-mvc5", ["source"])])
-        self.assertEqual(unmatched, {"source": [], "target": ["azure-functions-4"]})
+                         [("dotnet", ["source", "target"]), ("aspnet-mvc5", ["source"]), ("azure-functions", ["target"])])
+        self.assertEqual(unmatched, {"source": [], "target": []})
         lock = json.loads((ROOT / "skills.lock.json").read_text())
         pins = json.loads(bootstrap.session_pins(lock, profile, packs))
         self.assertEqual([t["name"] for t in pins["dotnet_tools"]], ["crap4csharp", "dotnet-stryker"])
