@@ -986,3 +986,41 @@ class MethodBranchTest(unittest.TestCase):
         self.assertEqual(names("PATCH"), {"update", "ok"})
         self.assertEqual(names("DELETE"), {"remove", "ok"})
         self.assertEqual(names("GET"), {"show", "ok"})
+
+
+class RazorLinksTest(unittest.TestCase):
+    """M7: Razor views' forms and links reach their endpoints (BookCatalog's five views reached no data)."""
+
+    def test_forms_links_and_tag_helpers_resolve_to_existing_endpoints(self):
+        import tempfile
+        import enrich_graph as eg
+        with tempfile.TemporaryDirectory() as d:
+            views = pathlib.Path(d, "src/App/Views/Orders")
+            views.mkdir(parents=True)
+            (views / "Index.cshtml").write_text(
+                '@Html.ActionLink("View", "Details", new { id = o.Id })\n'
+                '<a href="@Url.Action("Create", "Orders")">new</a>\n'
+                '<a href="@Url.Action("Gone")">gone</a>\n'
+                '<a asp-controller="Shelves" asp-action="Index">shelves</a>\n')
+            (views / "Delete.cshtml").write_text('@using (Html.BeginForm("Delete", "Orders", FormMethod.Post)) { }\n')
+            (views / "Edit.cshtml").write_text('@using (Html.BeginForm()) { }\n<form asp-action="Search" method="get">\n')
+            ids = {}
+            nodes = []
+            for name in ("GET /Orders/Details/{id}", "GET /Orders/Create", "POST /Orders/Delete/{id}",
+                         "POST /Orders/Edit", "GET /Orders/Search", "GET /Shelves/Index"):
+                ids[name] = f"endpoint:x:{name}"
+                nodes.append({"id": ids[name], "type": "endpoint", "name": name})
+            for v in ("Index", "Delete", "Edit"):
+                nodes.append({"id": f"page:{v}", "type": "page", "name": v,
+                              "filePath": f"src/App/Views/Orders/{v}.cshtml"})
+            g = eg.Graph({"nodes": nodes, "edges": []})
+            eg.razor_links(g, d)
+        got = sorted((e["source"], g.nodes[e["target"]]["name"], e["description"].split(":")[1]) for e in g.doc["edges"])
+        self.assertEqual(got, [
+            ("page:Delete", "POST /Orders/Delete/{id}", "razor/form"),
+            ("page:Edit", "GET /Orders/Search", "razor/tag-helper"),
+            ("page:Edit", "POST /Orders/Edit", "razor/form"),
+            ("page:Index", "GET /Orders/Create", "razor/url-action"),
+            ("page:Index", "GET /Orders/Details/{id}", "razor/action-link"),
+            ("page:Index", "GET /Shelves/Index", "razor/tag-helper"),
+        ], "a link to an endpoint the graph doesn't have (Gone) is left out")
