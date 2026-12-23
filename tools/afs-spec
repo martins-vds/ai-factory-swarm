@@ -35,7 +35,8 @@ of the code, so a refactor that keeps the behaviour can't break one.
   case's id, so every run tries the same inputs; `--samples` sets how many), and on a failure searches toward
   the start of each range for the smallest input that still fails, which is the one it reports. `then.number`
   checks a number taken from the response against bounds, which is how a property states an invariant.
-* `rulings` (a CI gate, with `issues: read`; a session without issue access leaves it to CI): every `ruling:` a case cites is a decided quirk: its issue is closed as completed
+* `rulings` (a CI gate, with `issues: read` and `--required`; a session without issue access leaves the rulings it
+  can't read to CI, M7): every `ruling:` a case cites is a decided quirk: its issue is closed as completed
   and carries the operator's `**Ruling ...` comment (ADR-0074). `check` already refuses a ruling that isn't
   `owner/repo#N` listed in the capability's ledger `quirks`.
 * A replay compares the recorded media type (`content_type`, charset ignored) as well as the status and body,
@@ -288,7 +289,11 @@ def outcome_problems(path, cap, entry, doc, root):
             for status, where in sorted(recorded.items()) if status not in proved]
 
 
-RULED = re.compile(r"\*\*Ruling\b")
+RULED = re.compile(r"\*\*(?:Ruling|Resolution)\b")    # the gate's word, and the wayfinder skill's ("resolution comment")
+# What a session without issue access gets from `gh api` (the Copilot cloud agent's sandbox answered 403, M7): not
+# a verdict on the ruling, so the session leaves it to the CI gate, which runs with `issues: read` and --required.
+NO_ACCESS = re.compile(r"HTTP 40[13]|Resource not accessible|rate limit|Could not resolve|connection|proxy|"
+                       r"not logged in|authentication|command not found|No such file or directory", re.I)
 
 
 def spec_rulings(spec_dir):
@@ -305,9 +310,10 @@ def spec_rulings(spec_dir):
     return out
 
 
-def ruling_problems(rulings, fetch):
+def ruling_problems(rulings, fetch, required=True, unchecked=None):
     """ADR-0074: a ruling a case cites is a decided quirk: its issue is closed as completed and carries the
-    ruling comment (`**Ruling ...`). `fetch(ref)` returns (issue, comments) from GitHub, or raises."""
+    ruling comment (`**Ruling ...` or `**Resolution ...`). `fetch(ref)` returns (issue, comments) from GitHub, or
+    raises. Without `required`, a ruling this session has no access to read is listed in `unchecked`, not failed."""
     problems = []
     for ref, where in sorted(rulings.items()):
         if not RULING.match(ref):
@@ -315,6 +321,10 @@ def ruling_problems(rulings, fetch):
         try:
             issue, comments = fetch(ref)
         except Exception as e:  # noqa: BLE001 (an unreadable ruling is not a decided one)
+            if not required and NO_ACCESS.search(str(e)):
+                if unchecked is not None:
+                    unchecked.append(f"{ref} ({e})")
+                continue
             problems.append(f"{where[0]}: ruling {ref} can't be read from GitHub ({e}); a ruling must be a real issue")
             continue
         if issue.get("pull_request") is not None:
@@ -324,8 +334,8 @@ def ruling_problems(rulings, fetch):
                             f"{issue.get('state')}{'/' + issue['state_reason'] if issue.get('state_reason') else ''}): "
                             "keep the legacy behaviour with its `oracle` until the operator rules")
         elif not any(RULED.search(c.get("body") or "") for c in comments):
-            problems.append(f"{where[0]}: ruling {ref} is closed but carries no ruling comment (`**Ruling ...`): "
-                            "the operator's decision must be on the issue")
+            problems.append(f"{where[0]}: ruling {ref} is closed but carries no ruling comment (`**Ruling ...` or "
+                            "`**Resolution ...`): the operator's decision must be on the issue")
     return problems
 
 
@@ -1016,6 +1026,10 @@ def main(argv=None):
             p.add_argument("--all", action="store_true", help="also run capabilities that aren't built yet")
             p.add_argument("--samples", type=int, default=25, help="inputs each property case tries (default 25)")
             p.add_argument("--results", default=".migration/runs/spec-results.json")
+        if name == "rulings":
+            p.add_argument("--required", action="store_true",
+                           help="fail a ruling that can't be read (the CI gate, with issues: read); without it, a "
+                                "session with no issue access leaves those to CI")
         if name == "render":
             p.add_argument("slice")
             p.add_argument("--results", default=".migration/runs/spec-results.json")
@@ -1023,10 +1037,14 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "rulings":
         rulings = spec_rulings(a.spec)
-        problems = ruling_problems(rulings, github_fetch)
+        unchecked = []
+        problems = ruling_problems(rulings, github_fetch, required=a.required, unchecked=unchecked)
         for p in problems:
             print(p)
-        print(f"AFS-RESULT gate=spec-rulings rulings={len(rulings)} problems={len(problems)}")
+        if unchecked:
+            print(f"afs-spec rulings: this session can't read {len(unchecked)} ruling(s) from GitHub, so the CI gate "
+                  f"checks them: {'; '.join(unchecked)}")
+        print(f"AFS-RESULT gate=spec-rulings rulings={len(rulings)} problems={len(problems)} unchecked={len(unchecked)}")
         return 1 if problems else 0
     if a.cmd == "check":
         problems = check(a.spec, a.ledger, a.require)

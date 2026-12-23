@@ -51,7 +51,7 @@ jobs:
         if: "!cancelled()"   # every check reports, not only the first that fails
         env:
           GH_TOKEN: ${{{{ github.token }}}}
-        run: python .migration/harness/tools/afs-spec rulings
+        run: python .migration/harness/tools/afs-spec rulings --required
       # ADR-0096: these checks are tools, so a session runs them too (afs-preflight)
       - name: Session records are append-only
         if: "!cancelled() && github.event_name == 'pull_request'"

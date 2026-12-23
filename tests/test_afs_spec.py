@@ -622,6 +622,29 @@ class SpecStrengthTest(unittest.TestCase):
         ruled = lambda ref: ({"state": "closed", "state_reason": "completed"},
                              [{"body": "**Ruling (operator, 2026-11-23): fix** — three holds at most."}])
         self.assertEqual(sp.ruling_problems(cites, ruled), [])
+        resolved = lambda ref: ({"state": "closed", "state_reason": "completed"}, [{"body": "**Resolution:** fix."}])
+        self.assertEqual(sp.ruling_problems(cites, resolved), [])     # the wayfinder skill's word (M7)
+
+    def test_a_session_without_issue_access_leaves_rulings_to_the_ci_gate(self):
+        """M7: in the Copilot cloud agent `gh api` answered 403, so preflight failed every ticket citing a ruling."""
+        cites = {"o/t#7": [".migration/spec/x.yaml: case 1"]}
+
+        def forbidden(ref):
+            raise RuntimeError("gh: Resource not accessible by integration (HTTP 403)")
+
+        unchecked = []
+        self.assertEqual(sp.ruling_problems(cites, forbidden, required=False, unchecked=unchecked), [])
+        self.assertEqual(len(unchecked), 1)
+        self.assertIn("can't be read from GitHub", "\n".join(sp.ruling_problems(cites, forbidden, required=True)))
+
+        def missing(ref):
+            raise RuntimeError("gh: Not Found (HTTP 404)")
+        # a ruling that doesn't exist is wrong wherever it's checked
+        self.assertIn("can't be read from GitHub", "\n".join(sp.ruling_problems(cites, missing, required=False)))
+
+    def test_the_ci_gate_requires_every_ruling_to_be_read(self):
+        wf = (ROOT / "templates/target/afs-harness-check.yml").read_text()
+        self.assertIn("afs-spec rulings --required", wf)
 
     def test_spec_rulings_lists_each_cited_ruling(self):
         self.write([dict(self.replay("POST /holds"), ruling="o/t#7")])
