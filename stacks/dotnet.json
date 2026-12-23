@@ -134,5 +134,13 @@
       ],
       "profile": "target.upgrade"
     }
-  ]
+  ],
+  "graph": {
+    "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it. csharp-di turns constructor and primary-constructor injection into method `calls` edges, so an endpoint reaches the data its injected services touch (M7, BCR-102). Target only for now: a legacy .NET Framework source that wires services through a DI container can add it to its source side.",
+    "enrich": {
+      "target": [
+        "csharp-di"
+      ]
+    }
+  }
 }

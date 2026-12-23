@@ -1201,7 +1201,13 @@ def razor_links(g, root):
                     g.edge(page["id"], target, "routes", f"razor/{rule}")
 
 
-ENRICHERS = {"java-ee": enrich_java_ee, "django": enrich_django}
+def enrich_csharp_di(g, root):
+    """C# constructor and primary-constructor injection → method `calls` edges (csharp_di.py, M7)."""
+    import csharp_di
+    csharp_di.enrich(g, root)
+
+
+ENRICHERS = {"java-ee": enrich_java_ee, "django": enrich_django, "csharp-di": enrich_csharp_di}
 RULES_DIR = pathlib.Path(__file__).resolve().parent / "rules"   # rule packs (ADR-0101): data, not code
 
 MANAGE_CMD = re.compile(r"\bmanage\.py\s+([A-Za-z_][\w-]*)")
