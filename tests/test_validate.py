@@ -341,6 +341,34 @@ class VerifierRulesTest(unittest.TestCase):
                            findings=[{"severity": "major", "evidence": self.TEST}])
         self.assertTrue(any("move the rule into the use case" in e for e in errs), errs)
 
+    def test_csharp_and_java_test_methods_are_found(self):
+        """M7: BCR-102's xUnit tests were 'not in the repository': only Python's `def` was recognized."""
+        cs = self.repo / "tests/BookCatalog.Functions.Tests/BookQueriesTests.cs"
+        cs.parent.mkdir(parents=True)
+        cs.write_text("public class BookQueriesTests\n{\n    [Fact]\n"
+                      "    public async Task ListAsync_returns_active_books_by_title()\n    {\n    }\n}\n")
+        java = self.repo / "src/test/java/RoutingTest.java"
+        java.parent.mkdir(parents=True)
+        java.write_text("class RoutingTest {\n  @Test\n  void assignRejectsOutOfSpec() {}\n}\n")
+        ok = self.validate.test_exists
+        self.assertTrue(ok(self.repo, f"{cs.relative_to(self.repo)}::ListAsync_returns_active_books_by_title"))
+        self.assertTrue(ok(self.repo, f"{cs.relative_to(self.repo)}::BookQueriesTests.ListAsync_returns_active_books_by_title"))
+        self.assertTrue(ok(self.repo, f"{java.relative_to(self.repo)}::assignRejectsOutOfSpec"))
+        self.assertFalse(ok(self.repo, f"{cs.relative_to(self.repo)}::Nope"))
+        self.assertFalse(ok(self.repo, f"{cs.relative_to(self.repo)}::ListAsync"))    # a prefix isn't the method
+
+    def test_a_rule_the_ticket_doesnt_build_is_deferred_with_the_decision_that_scoped_it_out(self):
+        """M7: a read-only slice's Migrator had to mark an entity's write rules enforced, or fail validation."""
+        deferred = {"capability": "booking.screen-route", "ledger_rule": "title-required",
+                    "deferred": "a write rule; this slice is read-only", "approval": "o/t#15"}
+        self.assertEqual(self.errors(role="afs-migrator", rules=[self.rule(), deferred]), [])
+        bad = dict(deferred, approval="the operator said so")
+        self.assertTrue(any("is deferred: it needs" in e for e in self.errors(role="afs-migrator",
+                                                                            rules=[self.rule(), bad])))
+        claimed = dict(deferred, enforced=True)
+        self.assertTrue(any("deferred and `enforced: true`" in e
+                            for e in self.errors(role="afs-migrator", rules=[self.rule(), claimed])))
+
     def test_blocked_handoff_and_unplanned_tickets_are_not_checked(self):
         self.assertEqual(self.errors(verdict="blocked"), [])
         self.assertEqual(self.errors(handoff=".migration/handoffs/BK-05F.md"), [])

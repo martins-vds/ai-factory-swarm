@@ -244,14 +244,30 @@ def ticket_capabilities(folder, ticket):
     return None
 
 
+ISSUE_REF = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")     # owner/repo#N
+
+# How each language declares a test method, `{name}` being the method's name (M7: a C# test id was "not in the
+# repository" because only Python's `def` was recognized).
+TEST_DECLARATION = {
+    ".py": r"^\s*(async\s+)?def\s+{name}\s*\(",
+    ".cs": r"^[ \t]*(?:(?:public|internal|protected|private|static|async|virtual|override)\s+)+[\w<>\[\],.?]+\s+{name}\s*\(",
+    ".java": r"^[ \t]*(?:(?:public|protected|private|static|final)\s+)*[\w<>\[\],.?]+\s+{name}\s*\(",
+    ".kt": r"^\s*(?:(?:public|internal|private|suspend)\s+)*fun\s+`?{name}`?\s*\(",
+}
+
+
 def test_exists(repo, test_id):
-    """`path::name` (parameters and classes allowed) names a test function in a file of the repository."""
+    """`path::name` names a test method in a file of the repository. A class may come before the name
+    (`path::Class::name` or `path::Class.name`), and parameters after it (`name[case]`)."""
     file, _, rest = str(test_id).partition("::")
-    name = rest.split("::")[-1].split("[")[0]
+    name = rest.split("::")[-1].split("[")[0].split("(")[0]
     path = repo / file
-    if not file or not name or not path.is_file():
+    pattern = TEST_DECLARATION.get(path.suffix)
+    if pattern and path.suffix != ".py" and "." in name:
+        name = name.rsplit(".", 1)[1]                   # Class.Method, the form .NET and JUnit print
+    if not file or not name or not path.is_file() or not pattern:
         return False
-    return re.search(rf"^\s*(async\s+)?def\s+{re.escape(name)}\s*\(", path.read_text(encoding="utf-8"),
+    return re.search(pattern.replace("{name}", re.escape(name)), path.read_text(encoding="utf-8"),
                      re.M) is not None
 
 
@@ -265,7 +281,9 @@ def check_verifier_rules(folder, path, doc, errors):
       request, using input the rule must refuse) and `enforced` (true when the use case refuses it).
     - A capability with no business rule (a static page) goes in `no_rules: {<capability>: <why>}`.
     - `enforced: false` is a defect in the rule's layer: a blocker or major finding cites that test as evidence.
-    - Each test must exist in the repository."""
+    - Each test must exist in the repository (a Python `def`, or a C#, Java or Kotlin test method).
+    - A rule the ticket doesn't build (a write rule in a read-only slice, M7) is listed with `deferred: <why>` and
+      `approval: owner/repo#N`, the operator decision that scoped it out; it needs no test and isn't enforced."""
     if doc.get("role") not in ("afs-verifier", "afs-migrator") or doc.get("handoff") not in (None, "", "none") \
             or doc.get("verdict") == "blocked":
         return
@@ -285,6 +303,19 @@ def check_verifier_rules(folder, path, doc, errors):
     serious_evidence = {str(f.get("evidence") or "").strip() for f in doc.get("findings") or []
                         if isinstance(f, dict) and f.get("severity") in ("blocker", "major")}
     for i, r in enumerate(rules):
+        if isinstance(r, dict) and r.get("deferred"):
+            # M7: a rule the ticket doesn't build (a write rule in a read-only slice) is accounted for, not
+            # claimed: it names why and the operator decision that scoped it out, like a deferred ledger entry
+            if not (r.get("capability") and r.get("ledger_rule") and ISSUE_REF.match(str(r.get("approval") or ""))):
+                errors.append(f"{path}: rules[{i}] is deferred: it needs `capability`, `ledger_rule`, `deferred` (why "
+                              "this ticket doesn't build it) and `approval` (owner/repo#N, the operator decision that "
+                              "scoped it out)")
+            elif r.get("enforced") is True:
+                errors.append(f"{path}: rules[{i}] is deferred and `enforced: true`: a rule this ticket doesn't build "
+                              "isn't enforced by it")
+            else:
+                covered.add(r["capability"])       # accounted for: every rule of a write-only entity can be deferred
+            continue
         if not isinstance(r, dict) or not all(r.get(k) for k in ("capability", "rule", "use_case", "test")) \
                 or not isinstance(r.get("enforced"), bool):
             errors.append(f"{path}: rules[{i}] needs `capability`, `rule`, `use_case`, `test` and `enforced` "

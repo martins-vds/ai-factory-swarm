@@ -14,7 +14,10 @@ The Verifier's agent file lists the steps; this is what each one means. The fini
   For each, write a test that calls the use case directly, with no view and no request, using input the rule
   must refuse. `enforced: true` when the use case refuses it; `enforced: false` when it accepts it (the rule
   sits in the wrong layer, often the view), and that failing test is a major finding's evidence. A capability
-  with no business rule goes under `no_rules`, with the reason.
+  with no business rule goes under `no_rules`, with the reason. A ledger rule this ticket doesn't build (a write
+  rule when the slice is read-only) is listed with `ledger_rule`, `deferred: <why>` and `approval: owner/repo#N`,
+  the operator decision that scoped it out; it needs no test, and it's never `enforced: true`. Test ids are
+  `path::name`: a Python `def`, or a C#, Java or Kotlin test method (`path::Class.Method` works too).
 - **Every error path renders.** For every request the ticket's pages send, list the non-2xx responses its
   view can return (validation 4xx, not found, a failed downstream call 5xx), and check each shows the user
   what the plan says. htmx 2 swaps no 4xx or 5xx response unless the page configures it
