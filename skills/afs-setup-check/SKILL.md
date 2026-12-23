@@ -39,8 +39,9 @@ TICKET
 .migration/harness/tools/afs-run --ticket <your ticket> --name setup-probe -- true   # your own journal, never a shared one
 rtk --version
 
-# 6. Test services up and healthy (profile `services`; setup steps started them from the compose file)
-python .migration/harness/tools/afs-services check
+# 6. Test services up and healthy (profile `services`; setup steps started them from the compose file).
+#    Pass your agent's name: a role that runs no tests locally gets a notice, not a failure.
+python .migration/harness/tools/afs-services check --role <your agent, e.g. afs-migrator>
 
 # 7. Runtimes are the versions the profile declares (e.g. python-3.13 in target.stacks)
 python .migration/harness/tools/check_runtime.py
@@ -49,7 +50,8 @@ python .migration/harness/tools/check_runtime.py
 only checks 1–2 apply; checks 3–7 need `.migration/harness/`, which bootstrap installs. Their absence is not
 a failure then. Roles that do not read the source (e.g. Program Orchestrator, Planner) skip check 1. A failed check 7
 means the session runs a different runtime than CI and the profile: stop, never run the gates on it. Roles that do not
-run tests (Program Orchestrator, Planner, Analyst) skip check 6. If check 6 fails, try
+run tests (Program Orchestrator, Planner, Analyst, Auditor) pass check 6 with a notice when the services are down:
+`--role` tells the tool which you are, so don't start services you won't use. If check 6 fails, try
 `python .migration/harness/tools/afs-services up` once (it prints the services' logs on failure) —
 starting the compose services is the setup step, not a workaround. Never start a database or other
 service by hand, and never point tests at an in-memory or mocked stand-in instead. **In a local worker

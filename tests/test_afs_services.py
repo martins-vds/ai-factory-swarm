@@ -135,6 +135,29 @@ class PlatformTest(unittest.TestCase):
         self.assertIn("has no linux/arm64 build", written)
 
 
+class RoleTest(unittest.TestCase):
+    """M7: the Program Orchestrator stopped acceptance because SQL Server (amd64-only) couldn't start on an ARM
+    operator machine, though acceptance runs no tests locally."""
+
+    def run_cli(self, *args):
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "profile.yaml").write_text("services:\n  compose: compose.yaml\n  test: [db]\n")
+            out = json.dumps({"Service": "db", "State": "exited", "Health": ""})
+            with mock.patch.object(svc.subprocess, "run",
+                                   return_value=subprocess.CompletedProcess([], 0, stdout=out, stderr="")), \
+                    mock.patch("sys.stdout") as so, mock.patch("sys.stderr"):
+                rc = svc.main(["check", "--profile", str(pathlib.Path(d, "profile.yaml")), "--root", d, *args])
+            return rc, "".join(c.args[0] for c in so.write.call_args_list)
+
+    def test_a_role_that_runs_no_tests_gets_a_notice_and_one_that_does_still_fails(self):
+        for role in ("afs-program-orchestrator", "afs-planner", "afs-analyst", "afs-auditor"):
+            rc, out = self.run_cli("--role", role)
+            self.assertEqual(rc, 0, role)
+            self.assertIn("runs no tests in this session", out)
+        for args in (("--role", "afs-migrator"), ("--role", "afs-characterizer"), ()):
+            self.assertEqual(self.run_cli(*args)[0], 1, args)
+
+
 class EnvAndCliTest(unittest.TestCase):
     def test_env_goes_to_github_env(self):
         with tempfile.NamedTemporaryFile("r+", delete=False) as f:
