@@ -1,0 +1,44 @@
+# ADR-0105: Specs replay against the target as a running HTTP app
+
+- Status: Proposed (merging the harness PR that adds it accepts it)
+- Date: 2026-12-22
+- Source: M7 (#329); builds on ADR-0061 (customer spec), ADR-0067 (replay), ADR-0078 (setup requests),
+  ADR-0104 (recording on another runner)
+
+## Context
+`afs-spec` runs a slice's cases through a stack adapter. The only adapter was Django's: an in-process test client,
+a transaction rolled back per case, and a clock it can freeze.
+
+The M7 target is Azure Functions on .NET 11, and it has no in-process client that Python can drive. Its recorded
+oracle also sits on other routes: the legacy `GET /Books/Details/1` becomes a Function on `/api/...`. A replay
+sent the recorded path unchanged, so it could never reach the migrated endpoint.
+
+## Decision
+1. **An `http` adapter** (`afs_spec_http.py`; `spec.adapter: http`) starts the target and sends each case's
+   requests to it over HTTP. Its serve config is the profile's `spec.serve`, else what bootstrap resolves from
+   the target stack pack's `serve` (`.migration/harness/serve.json`). The config gives:
+   - `start` (with `{port}`), `port`, `ready`, `ready_timeout`, `shell`, `env`, `cwd`;
+   - `build`, run once;
+   - `reset`, run before each case.
+
+   The app is started and stopped the same way as `afs-record`, through `afs_serve.py`.
+2. **What the adapter can't honour fails the case, with the reason.** It never skips:
+   - `given.fixtures` and `given.commands`: there's no side channel into another process;
+   - `given.clock`: a running app's clock can't be fixed per case;
+   - `given.gateways`: its gateway addresses are fixed at start;
+   - `when.command`.
+
+   State is set up through `given.requests`, as ADR-0078 already prefers, and isolated by `reset`. Without
+   `reset`, the runner says once that cases share state.
+3. **`when.replay.as` sends a recorded request to the target's own route.** It takes `method`, `path` (with
+   `{column}`) and `form_as_json`.
+   - The recorded response stays the oracle: the status, media type and body are compared as before.
+   - The mapping lives in the spec, which only a Characterizer ticket may change (ADR-0062). So the route the
+     legacy behaviour is checked on can't be bent by the code being checked.
+
+## Consequences
+- Any stack that serves HTTP can be held to recorded legacy behaviour, without writing an adapter.
+- Replays against a target that answers in another format (JSON for a legacy HTML page) compare `ignore` or
+  `text` bodies, or state the values with `then.json`. That's the slice's design choice, made in its spec.
+- No target pack has a `serve` block yet. The `azure-functions` pack gets one once the stand-in's first Function
+  is served and replayed in a session, so its start command is proven rather than guessed.

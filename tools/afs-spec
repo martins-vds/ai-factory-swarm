@@ -3,7 +3,7 @@
 
 Usage:
   afs-spec check  [--spec .migration/spec] [--ledger .migration/ledger] [--require]
-  afs-spec run    [--spec .migration/spec] [--slice S] [--adapter django] [--results FILE]
+  afs-spec run    [--spec .migration/spec] [--slice S] [--adapter django|http] [--results FILE]
   afs-spec render SLICE [--spec ...] [--ledger ...] [--results FILE] [--out FILE]
 
 Spec files live under `.migration/spec/<slice>/*.yaml` (schemas/spec.schema.json). Each names a ledger
@@ -14,14 +14,16 @@ of the code, so a refactor that keeps the behaviour can't break one.
 * `check`: every file is valid, every case has an assertion (the schema refuses an empty `then`), and every
   `rule:` exists in its capability's ledger entry. With --require, every rule of every capability that has a
   spec file must be proved by at least one case.
-* `run`: the cases run through the stack's adapter (`afs_spec_django.py` for Django). A failure prints the
+* `run`: the cases run through the stack's adapter (`afs_spec_django.py` for Django; `afs_spec_http.py`, the target
+  as a running HTTP app started from its serve config, for any other stack, ADR-0105). A failure prints the
   expected and actual response as text, so it reads as a diff. Results go to --results (default
   `.migration/runs/spec-results.json`) for `render`. A capability whose ledger status isn't `in-progress` or
   `migrated` isn't built yet: its cases are reported as pending, not run, so the Characterizer can write
   the spec before the Migrator builds the code (ADR-0062). `--all` runs them anyway.
 * A **replay** case (ADR-0067) names a recorded legacy exchange (`when.replay: {recording, exchange}`): the
   runner sends its request and compares the response with the recorded one (`then.replay: {body, mask}`), so
-  the recording itself is the oracle and no value is copied by hand. With --require, every tier-A capability
+  the recording itself is the oracle and no value is copied by hand. `when.replay.as` sends it to the
+  target's own route (`method`, `path`, `form_as_json`), when the migration changes the route (ADR-0105). With --require, every tier-A capability
   with a spec replays at least one exchange, or its ledger entry says why not (`no_replay: <why>`).
 * **Contracts at a boundary** (ADR-0068): `then.schema` (a JSON Schema, inline or a file from the repo root)
   checks the shape of a JSON response, for an API whose values can't be fixed; `given.gateways` puts a real
@@ -525,10 +527,18 @@ def resolve_replay(case, root):
     for key in ("form", "json", "headers"):
         if req.get(key) is not None:
             http[key] = req[key]
+    target = replay.get("as") or {}       # ADR-0105: the target's route for the recorded request; the spec owns it
+    if target.get("method"):
+        http["method"] = str(target["method"]).upper()
+    if target.get("path"):
+        http["path"] = target["path"]
+    if target.get("form_as_json") and "form" in http:
+        http["json"] = http.pop("form")
     then = dict(case["then"])
     then.setdefault("status", resp.get("status"))
     then["replay"] = dict(then["replay"], expected=resp.get("body", ""),
-                          source=f"{replay['recording']}#{replay['exchange']}")
+                          source=f"{replay['recording']}#{replay['exchange']}"
+                          + (f" as {http['method']} {http['path']}" if target else ""))
     recorded_type = resp.get("content_type") or {k.lower(): v for k, v in (resp.get("headers") or {}).items()}.get(
         "content-type")
     if recorded_type:
@@ -826,6 +836,10 @@ def adapter_for(name, gateways=None):
         sys.path.insert(0, str(HERE))
         import afs_spec_django
         return afs_spec_django.DjangoAdapter(gateways=gateways)
+    if name == "http":            # ADR-0105: the target as a running HTTP app (Azure Functions, ASP.NET Core, ...)
+        sys.path.insert(0, str(HERE))
+        import afs_spec_http
+        return afs_spec_http.HttpAdapter(gateways=gateways)
     raise SpecError(f"no spec adapter {name!r} (the stack pack's profile names one under spec.adapter)")
 
 

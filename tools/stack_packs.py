@@ -88,6 +88,16 @@ def recorder(packs, profile):
     return out or None
 
 
+def serve(packs, profile):
+    """ADR-0105: how the HTTP spec adapter starts the target: the target packs' `serve` (in pack order). The
+    profile's spec.serve, when set, is read by the adapter itself and wins. None when no pack says."""
+    out = {}
+    for p in packs or []:
+        if "target" in (p.get("_sides") or []) and isinstance(p.get("serve"), dict):
+            out.update({k: v for k, v in p["serve"].items() if k != "notes"})
+    return out or None
+
+
 def pack_graph(pack):
     """A pack's graph block, limited to the sides it was selected for (ADR-0100)."""
     want = pack.get("graph") or {}

@@ -1,0 +1,139 @@
+"""The HTTP adapter for afs-spec (ADR-0105): run spec cases against the target as a running HTTP app.
+
+For a stack with no in-process test client (Azure Functions, ASP.NET Core, any app in another language), the spec
+runner starts the target the way its serve config says, and sends each case's requests to it over HTTP. The
+serve config is the profile's `spec.serve`, else `.migration/harness/serve.json`, which bootstrap resolves from
+the target stack pack's `serve`:
+
+  start          the long-running command that serves the target; `{port}` is the port
+  port, ready, ready_timeout, shell, env    as afs-record's recorder (afs_serve.py)
+  build          commands run once before it starts
+  reset          a command run before each case, so cases don't share state (e.g. recreate the test database)
+  cwd            the folder the commands run in, from the repo root (default: the repo root)
+
+What this adapter can't do, it refuses with the reason, so a case never passes by skipping its setup:
+- `given.fixtures` and `given.commands`: no side channel into another process; set state up with
+  `given.requests` (ADR-0078), or the serve config's `reset`.
+- `given.clock`: another process's clock can't be fixed per case.
+- `given.gateways`: the target's gateway addresses are fixed when it starts.
+- `when.command`: there is no management command to run.
+
+Without `reset`, cases share the app's state in the order they run; the runner says so once.
+"""
+import contextlib
+import http.cookiejar
+import json
+import pathlib
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import yaml
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import afs_serve  # noqa: E402
+from afs_spec_django import send_setup_requests  # noqa: E402  (ADR-0078: the same rule for setup requests)
+
+UNSUPPORTED_GIVEN = {
+    "fixtures": "the HTTP adapter has no side channel into the target: set the state up with given.requests, or "
+                "the serve config's reset",
+    "commands": "the HTTP adapter can't run the target's commands: set the state up with given.requests",
+    "clock": "the HTTP adapter can't fix a running app's clock per case",
+    "gateways": "the HTTP adapter can't repoint a running app's gateways per case",
+}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def serve_config(root=".", profile=".migration/profile.yaml"):
+    root = pathlib.Path(root)
+    try:
+        doc = yaml.safe_load((root / profile).read_text(encoding="utf-8")) or {}
+    except OSError:
+        doc = {}
+    conf = (doc.get("spec") or {}).get("serve")
+    if conf:
+        return conf
+    resolved = root / ".migration/harness/serve.json"
+    if resolved.is_file():
+        return json.loads(resolved.read_text(encoding="utf-8"))
+    raise RuntimeError("afs-spec http adapter: no serve config: set the profile's spec.serve (start, port, ready), "
+                       "or use a target stack pack with a `serve` block (ADR-0105)")
+
+
+class HttpAdapter:
+    def __init__(self, root=".", gateways=None, conf=None):
+        self.root = pathlib.Path(root).resolve()
+        self.conf = conf
+        self.proc = None
+        self.client = None
+
+    def setup(self):
+        self.conf = self.conf or serve_config(self.root)
+        cwd = self.root / (self.conf.get("cwd") or ".")
+        for cmd in self.conf.get("build") or []:
+            afs_serve.run(self.conf, cmd, cwd, "afs-spec http: build")
+        self.proc = afs_serve.start(self.conf, cwd, "afs-spec http: start", quiet=True)
+        afs_serve.wait_ready(self.conf, self.proc, "afs-spec http: ready")
+        if not self.conf.get("reset"):
+            print("afs-spec http: no reset in the serve config; cases share the app's state in the order they run",
+                  flush=True)
+
+    def teardown(self):
+        afs_serve.stop(self.proc)
+
+    @contextlib.contextmanager
+    def case(self, given):
+        for key, why in UNSUPPORTED_GIVEN.items():
+            if given.get(key):
+                raise RuntimeError(f"given.{key}: {why}")
+        if self.conf.get("reset"):
+            afs_serve.run(self.conf, self.conf["reset"], self.root / (self.conf.get("cwd") or "."),
+                          "afs-spec http: reset")
+        jar = http.cookiejar.CookieJar()     # each case starts as a new browser would
+        self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
+        send_setup_requests(given, self._http)
+        yield
+
+    def act(self, when):
+        if "http" not in when:
+            raise RuntimeError("when.command: the HTTP adapter can only send HTTP requests")
+        result = self._http(when["http"])
+        result["sent"] = []
+        return result
+
+    def _http(self, h):
+        headers = dict(h.get("headers") or {})
+        if h.get("htmx"):
+            headers["HX-Request"] = "true"
+        path, data = h["path"], None
+        method = h["method"].upper()
+        if "json" in h:
+            data = json.dumps(h["json"]).encode()
+            headers.setdefault("Content-Type", "application/json")
+        elif h.get("form"):
+            encoded = urllib.parse.urlencode(h["form"], doseq=True)
+            if method in ("GET", "HEAD"):
+                path += ("&" if "?" in path else "?") + encoded
+            else:
+                data = encoded.encode()
+                headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        req = urllib.request.Request(afs_serve.base_url(self.conf) + path, data=data, method=method, headers=headers)
+        try:
+            resp = self.client.open(req, timeout=60)
+        except urllib.error.HTTPError as e:
+            resp = e
+        raw = resp.read()
+        text = raw.decode(resp.headers.get_content_charset() or "utf-8", errors="replace")
+        heads = {k.lower(): v for k, v in resp.headers.items()}
+        body = None
+        if "json" in heads.get("content-type", ""):
+            try:
+                body = json.loads(text)
+            except ValueError:
+                body = None
+        return {"status": getattr(resp, "status", None) or resp.code, "text": text, "json": body, "headers": heads}

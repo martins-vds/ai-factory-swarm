@@ -149,7 +149,7 @@ missing one as a capability `gap`, and a gap stops the migration until it's met 
 | Runtimes ([`check_runtime.py`](tools/check_runtime.py), [`afs-session-setup`](tools/afs-session-setup)) | Python, Node, Java | `dotnet-8` and so on: check the SDK, and select it in sessions |
 | Layering ([`check_layers.py`](tools/check_layers.py)) | Python imports | C# `using` directives and project references |
 | UI checks ([`check_ui.py`](tools/check_ui.py)) | Django templates with htmx | Razor views; optional |
-| Customer spec adapter ([`afs-spec`](tools/afs-spec)) | Django (`afs_spec_django.py`) | An ASP.NET Core adapter; optional |
+| Customer spec adapter ([`afs-spec`](tools/afs-spec)) | Django (`afs_spec_django.py`); any HTTP app (`afs_spec_http.py`, ADR-0105) | — |
 | Data snapshots ([`data_snapshot.py`](tools/data_snapshot.py)) | JDBC | Already generic over JDBC: add the SQL Server driver |
 | Build, tests, lint, coverage, CRAP | profile `gates` commands | Commands only: `dotnet build`, `dotnet test`, `dotnet format --verify-no-changes`, coverlet to lcov, then `lizard` (it reads C#) and [`crap.py`](tools/crap.py) |
 
@@ -237,6 +237,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `afs-flaky`: turns flaky runs (failed, then passed on the same code: `afs-run`'s records and CI re-runs) into one `afs-flaky` issue per test, from the AFS flaky tests workflow (ADR-0070)
 - `afs-spec`: the customer spec as data (`.migration/spec/`): check it, run it through the stack adapter (`afs_spec_django.py`), render a slice's living spec (ADR-0061); replay recorded legacy exchanges (ADR-0067); stub gateways with real local HTTP servers (`afs_spec_stub.py`) and check contracts at the boundary (ADR-0068)
 - `afs-record`: records the legacy app's HTTP exchanges from the Characterizer's request files on the runner the source pack names (Windows for ASP.NET MVC 5), appending new exchanges only and reporting drift; the AFS record workflow runs it and proposes the recordings (ADR-0104)
+- `afs_spec_http.py`: afs-spec's HTTP adapter: runs spec cases against the target as a running app started from `spec.serve` or its stack pack's `serve`, with a reset per case; `when.replay.as` replays a recorded exchange on the target's own route (ADR-0105). `afs_serve.py` starts, waits for and stops an app for it and for afs-record
 - `crap.py`: CRAP from complexity and coverage
 - `check_layers.py`: imports follow the profile's layer contracts (`layering`); runs in the idiom gate
 - `check_ui.py`: changed templates render htmx error responses and use only utilities the built CSS holds (`ui_checks`); runs in the idiom gate
