@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""afs-quirk-open — empty the quirk outbox: open each draft as an issue, link it in the ledger, delete the draft.
+
+  afs-quirk-open [--repo OWNER/REPO] [--label wayfinder:grilling] [--dry-run] [DRAFT...]
+
+A session that can't open issues writes each quirk ticket to `.migration/quirks/<short-id>.md` (afs-quirk-ticket).
+The orchestrator then has three steps per draft: open the issue, add it to `quirks` in every ledger entry the
+draft's *Impact* section lists, and delete the file. In M7 it did the first and stopped, so the PR's quirk-draft
+check failed and the ledger never pointed at the questions. This does all three, so the outbox can't be left
+half-emptied.
+
+* The issue's title is the draft's first `# ` line and its body the rest. When an open issue already has exactly
+  that title, it's reused, not duplicated: a rerun after a partial run finishes the job.
+* Ledger entries come from the *Impact* section's `Ledger capabilities:` line (backticked ids). Each must exist in
+  `.migration/ledger/`; the issue is added to its `quirks` as `owner/repo#N` once.
+* The draft is deleted only after its issue exists and every listed entry links it.
+* Without DRAFT arguments, every `.migration/quirks/*.md` is opened. It runs under the operator's `gh` sign-in.
+"""
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+import yaml
+
+QUIRKS = pathlib.Path(".migration/quirks")
+LEDGER = pathlib.Path(".migration/ledger")
+
+
+class QuirkError(Exception):
+    pass
+
+
+def gh(*args):
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if r.returncode:
+        raise QuirkError(f"gh {' '.join(args[:2])} failed: {r.stderr.strip() or r.stdout.strip()}")
+    return r.stdout
+
+
+def parse_draft(path):
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    lines = text.splitlines()
+    title_at = next((i for i, l in enumerate(lines) if l.startswith("# ")), None)
+    if title_at is None:
+        raise QuirkError(f"{path}: no `# ` title line")
+    title = lines[title_at][2:].strip()
+    body = "\n".join(lines[title_at + 1:]).strip() + "\n"
+    impact = re.search(r"^## Impact\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    caps = []
+    if impact:
+        line = re.search(r"Ledger capabilities:(.*)", impact.group(1))
+        if line:
+            caps = re.findall(r"`([^`]+)`", line.group(1))
+    if not caps:
+        raise QuirkError(f"{path}: the Impact section names no `Ledger capabilities:`; the issue would link nothing")
+    return title, body, caps
+
+
+def ledger_file(cap):
+    for f in sorted(LEDGER.rglob("*.yaml")):
+        try:
+            doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError:
+            continue
+        if isinstance(doc, dict) and doc.get("id") == cap:
+            return f
+    raise QuirkError(f"no ledger entry with id `{cap}` in {LEDGER}")
+
+
+def add_quirk(path, ref):
+    """Add `ref` to the entry's quirks, editing the text so the rest of the file keeps its layout."""
+    text = path.read_text(encoding="utf-8")
+    doc = yaml.safe_load(text) or {}
+    if ref in (doc.get("quirks") or []):
+        return False
+    flow = re.search(r"^quirks:[ \t]*\[(.*?)\][ \t]*$", text, re.M)
+    block = re.search(r"^quirks:[ \t]*\n((?:[ \t]+-[^\n]*\n?)+)", text, re.M)
+    if flow:
+        items = [i.strip() for i in flow.group(1).split(",") if i.strip()]
+        text = text[:flow.start()] + "quirks:\n" + "".join(f"  - {i}\n" for i in [*items, ref]).rstrip("\n") \
+            + text[flow.end():]
+    elif block:
+        indent = re.match(r"[ \t]+", block.group(1)).group(0)
+        items = block.group(1) if block.group(1).endswith("\n") else block.group(1) + "\n"
+        text = text[:block.start(1)] + items + f"{indent}- {ref}\n" + text[block.end(1):]
+    elif re.search(r"^quirks:", text, re.M):
+        raise QuirkError(f"{path}: can't read its `quirks:`; add {ref} by hand")
+    else:
+        text = text.rstrip("\n") + f"\nquirks:\n  - {ref}\n"
+    if ref not in (yaml.safe_load(text).get("quirks") or []):
+        raise QuirkError(f"{path}: adding {ref} to quirks didn't take; add it by hand")
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
+def open_issue(repo, title, body, label, dry):
+    found = json.loads(gh("issue", "list", "--repo", repo, "--state", "open", "--search", f"{title} in:title",
+                          "--json", "number,title", "--limit", "50") or "[]")
+    for issue in found:
+        if issue["title"] == title:
+            return issue["number"], False
+    if dry:
+        return None, True
+    url = gh("issue", "create", "--repo", repo, "--title", title, "--body", body, "--label", label).strip()
+    m = re.search(r"/issues/(\d+)", url)
+    if not m:
+        raise QuirkError(f"gh issue create gave no issue URL: {url}")
+    return int(m.group(1)), True
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("drafts", nargs="*")
+    ap.add_argument("--repo", help="owner/repo (default: this clone's GitHub repository)")
+    ap.add_argument("--label", default="wayfinder:grilling")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    drafts = [pathlib.Path(d) for d in a.drafts] or sorted(QUIRKS.glob("*.md"))
+    if not drafts:
+        print("afs-quirk-open: the outbox is empty")
+        print("AFS-RESULT tool=quirk-open drafts=0")
+        return 0
+    try:
+        repo = a.repo or gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        done = 0
+        for d in drafts:
+            title, body, caps = parse_draft(d)
+            files = [ledger_file(c) for c in caps]        # every entry must exist before anything is opened
+            number, created = open_issue(repo, title, body, a.label, a.dry_run)
+            if a.dry_run:
+                print(f"afs-quirk-open: {d}: would {'open' if created else f'reuse #{number} for'} "
+                      f"{title!r} and link {', '.join(caps)}")
+                continue
+            ref = f"{repo}#{number}"
+            linked = [c for c, f in zip(caps, files) if add_quirk(f, ref)]
+            d.unlink()
+            done += 1
+            print(f"afs-quirk-open: {d}: {'opened' if created else 'reused'} #{number}; linked "
+                  f"{', '.join(linked) or 'nothing new'}; draft removed")
+    except QuirkError as e:
+        print(f"afs-quirk-open: error: {e}", file=sys.stderr)
+        print("AFS-RESULT tool=quirk-open verdict=fail")
+        return 1
+    print(f"AFS-RESULT tool=quirk-open drafts={len(drafts)} opened={done}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import afs_trace
+    afs_trace.run(main)
