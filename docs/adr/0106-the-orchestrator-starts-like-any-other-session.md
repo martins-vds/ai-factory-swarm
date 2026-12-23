@@ -17,13 +17,16 @@ run under `python3` with pyyaml.
 - The machine also had `python3` but no `python`, which harness agents call.
 - With RTK and Python in place, the second run's setup check stopped on the profile's .NET 11: the machine had
   SDKs 8, 9 and 10.
+- With setup passing, the Analyst it dispatched as a sub-agent stopped at once: there was no `.source`. A plain
+  clone has none, and the Analyst may not clone the source itself.
 
 ADR-0054 already rejected making RTK's hook pass when RTK is missing. The harness check wants the hook exactly as
 `rtk init --copilot` writes it, and a silent pass hides a session running without RTK.
 
 ## Decision
 The orchestrator starts through **`afs-orchestrate`**, installed with the harness:
-- It runs `afs-session-setup rtk python runtimes` into `.afs-local` in the clone. `runtimes` uses the PATH's
+- It runs `afs-session-setup source rtk python runtimes`. `source` checks out the pinned source read-only into
+  `.source`, git-excluded, where the sub-agents it dispatches read it. The tools go into `.afs-local` in the clone. `runtimes` uses the PATH's
   SDK or JDK when it matches the profile, and otherwise installs it there. That directory is git-excluded, and
   nothing goes in the operator's home.
 - It then starts `copilot --agent=afs-program-orchestrator` with RTK and the pinned Python venv first on the

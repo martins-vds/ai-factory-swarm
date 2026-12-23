@@ -52,7 +52,7 @@ class Orchestrate(unittest.TestCase):
         d, bin_ = self.target()
         r = self.run_it(d, bin_)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((d / "setup.log").read_text().split(), ["rtk", "python", "runtimes"])
+        self.assertEqual((d / "setup.log").read_text().split(), ["source", "rtk", "python", "runtimes"])
         self.assertIn(f"copilot --agent=afs-program-orchestrator rtk={d.resolve()}/.afs-local/bin/rtk "
                       "session=orchestrator", r.stdout)
         self.assertIn(".afs-local/", (d / ".git/info/exclude").read_text())
