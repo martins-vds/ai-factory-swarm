@@ -1,0 +1,171 @@
+"""afs-spec's HTTP adapter and replay.as (ADR-0105): the target as a running app, replayed on its own routes."""
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SPEC = ROOT / "tools" / "afs-spec"
+
+# A migrated target in miniature: the legacy /Books/Details/{id} page is now GET /api/books/{id}, the legacy
+# create form is POST /api/books, and /reset empties the store, as a serve config's reset would.
+TARGET = r'''
+import http.server, json, sys, urllib.parse
+BOOKS = {"1": "Clean Code"}
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, status, body, ctype="text/html; charset=utf-8", extra=()):
+        b = body.encode(); self.send_response(status); self.send_header("Content-Type", ctype)
+        for k, v in extra: self.send_header(k, v)
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        if self.path == "/health": return self.reply(200, "ok")
+        if self.path.startswith("/api/books/"):
+            title = BOOKS.get(self.path.rsplit("/", 1)[1])
+            return self.reply(200, f"<h2>{title}</h2>") if title else self.reply(404, "<p>Not found</p>")
+        if self.path == "/api/books":
+            return self.reply(200, json.dumps(sorted(BOOKS.values())), "application/json")
+        self.reply(404, "")
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0); raw = self.rfile.read(n).decode()
+        if self.path == "/api/books":
+            data = json.loads(raw) if "json" in (self.headers.get("Content-Type") or "") else \
+                {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
+            if not data.get("Title"): return self.reply(400, "<p>Title is required</p>")
+            BOOKS[str(len(BOOKS) + 1)] = data["Title"]
+            return self.reply(302, "", extra=[("Location", "/")])
+        if self.path == "/reset":
+            BOOKS.clear(); BOOKS["1"] = "Clean Code"; return self.reply(204, "")
+        self.reply(404, "")
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+'''
+
+RECORDING = {
+    "details-1": {"request": {"method": "GET", "path": "/Books/Details/1"},
+                  "response": {"status": 200, "content_type": "text/html; charset=utf-8",
+                               "body": "<html><body><h2>Clean Code</h2></body></html>"}},
+    "details-missing": {"request": {"method": "GET", "path": "/Books/Details/9999"},
+                        "response": {"status": 404, "content_type": "text/html; charset=utf-8",
+                                     "body": "<p>Not found</p>"}},
+    "create-active": {"request": {"method": "POST", "path": "/Books/Create", "form": {"Title": "Dune"}},
+                      "response": {"status": 302, "content_type": "text/html; charset=utf-8", "body": "",
+                                   "headers": {"location": "/"}}},
+}
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class HttpAdapter(unittest.TestCase):
+    def repo(self, cases, serve_extra=None, reset=True):
+        d = pathlib.Path(tempfile.mkdtemp())
+        port = free_port()
+        (d / "app.py").write_text(TARGET)
+        serve = {"start": f"exec {sys.executable} app.py {{port}}", "port": port, "ready": "/health",
+                 "ready_timeout": 20, **(serve_extra or {})}
+        if reset:
+            serve["reset"] = f"{sys.executable} -c \"import urllib.request as u; u.urlopen(u.Request('http://localhost:{port}/reset', method='POST'))\""
+        mig = d / ".migration"
+        (mig / "ledger").mkdir(parents=True)
+        (mig / "profile.yaml").write_text(yaml.safe_dump({"spec": {"adapter": "http", "serve": serve}}))
+        (mig / "ledger/books.catalog.yaml").write_text(yaml.safe_dump({
+            "id": "books.catalog", "status": "migrated", "characterization_tier": "A",
+            "rules": [{"id": "details", "rule": "a book's page"}, {"id": "create", "rule": "adds a book"}]}))
+        (mig / "characterization").mkdir()
+        (mig / "characterization/books.json").write_text(json.dumps(RECORDING))
+        (mig / "spec/books").mkdir(parents=True)
+        (mig / "spec/books/catalog.yaml").write_text(yaml.safe_dump({"capability": "books.catalog", "cases": cases}))
+        return d
+
+    def run_spec(self, d):
+        env = dict(os.environ)
+        env.pop("GITHUB_ACTIONS", None)
+        r = subprocess.run([sys.executable, str(SPEC), "run"], cwd=d, capture_output=True, text=True, env=env,
+                           timeout=120)
+        results = d / ".migration/runs/spec-results.json"
+        return r, (json.loads(results.read_text()) if results.is_file() else None)
+
+    DETAILS = {"title": "A book's page answers as the legacy page did", "rule": ["details"],
+               "examples": {"columns": ["name", "id"], "rows": [["details-1", "1"], ["details-missing", "9999"]]},
+               "when": {"replay": {"recording": ".migration/characterization/books.json", "exchange": "{name}",
+                                   "as": {"path": "/api/books/{id}"}}},
+               "then": {"replay": {"body": "text"}}}
+    CREATE = {"title": "Creating a book redirects as the legacy form did", "rule": ["create"],
+              "when": {"replay": {"recording": ".migration/characterization/books.json", "exchange": "create-active",
+                                  "as": {"path": "/api/books", "form_as_json": True}}},
+              "then": {"replay": {"body": "ignore"}, "headers": {"location": "/"}}}
+
+    def test_recorded_exchanges_replay_against_the_running_target_on_its_own_routes(self):
+        d = self.repo([self.DETAILS, self.CREATE])
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("gate=spec", r.stdout)
+        cases = res["results"]
+        self.assertEqual(len(cases), 3, res)
+        self.assertTrue(all(c["passed"] for c in cases), res)
+
+    def test_a_wrong_answer_fails_with_the_recorded_and_actual_bodies(self):
+        d = self.repo([self.DETAILS])
+        (d / "app.py").write_text(TARGET.replace('BOOKS = {"1": "Clean Code"}', 'BOOKS = {"1": "Dirty Code"}')
+                                  .replace('BOOKS["1"] = "Clean Code"', 'BOOKS["1"] = "Dirty Code"'))
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Dirty Code", r.stdout + r.stderr)
+
+    def test_reset_runs_before_each_case_so_state_doesnt_leak(self):
+        count = {"title": "The list has one book", "rule": ["details"],
+                 "when": {"http": {"method": "GET", "path": "/api/books"}},
+                 "then": {"status": 200, "json": ["Clean Code"]}}
+        d = self.repo([self.CREATE, count])
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = self.repo([self.CREATE, count], reset=False)
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 1, "without reset, the create leaks into the next case")
+        self.assertIn("cases share the app's state", r.stdout)
+
+    def test_setup_it_cannot_honour_fails_the_case_instead_of_being_skipped(self):
+        case = dict(self.DETAILS, given={"clock": "2026-01-01"})
+        d = self.repo([case])
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("can't fix a running app's clock", r.stdout + r.stderr)
+
+    def test_without_a_serve_config_it_says_where_one_comes_from(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import afs_spec_http
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(RuntimeError, "spec.serve"):
+                afs_spec_http.serve_config(d)
+
+
+class ReplayAs(unittest.TestCase):
+    def test_as_changes_the_route_and_keeps_the_recorded_answer_as_the_oracle(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("afs_spec_mod", str(SPEC))
+        sp = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_spec_mod", loader))
+        loader.exec_module(sp)
+        with tempfile.TemporaryDirectory() as d:
+            rec = pathlib.Path(d) / "r.json"
+            rec.write_text(json.dumps(RECORDING))
+            case = {"when": {"replay": {"recording": "r.json", "exchange": "create-active",
+                                        "as": {"path": "/api/books", "form_as_json": True}}},
+                    "then": {"replay": {"body": "ignore"}}, "given": {}}
+            out = sp.resolve_replay(case, d)
+        self.assertEqual(out["when"]["http"], {"method": "POST", "path": "/api/books", "json": {"Title": "Dune"}})
+        self.assertEqual(out["then"]["status"], 302)
+        self.assertIn("as POST /api/books", out["then"]["replay"]["source"])
+
+
+if __name__ == "__main__":
+    unittest.main()

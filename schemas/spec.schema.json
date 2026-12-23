@@ -264,6 +264,34 @@
               "type": "string",
               "minLength": 1,
               "description": "The key the exchanges sit under, when the recording nests them (e.g. `responses`)."
+            },
+            "as": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "description": "ADR-0105: send the recorded request to the target's own route, when the migration changes it (an MVC action becomes an Azure Function). The recorded body and form are kept; the response is still compared with the recorded one.",
+              "properties": {
+                "method": {
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "HEAD",
+                    "OPTIONS"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^(/|\\{)",
+                  "description": "The target's path; may use {column} from the examples."
+                },
+                "form_as_json": {
+                  "const": true,
+                  "description": "Send the recorded form fields as a JSON object."
+                }
+              }
             }
           }
         }

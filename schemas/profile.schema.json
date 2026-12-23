@@ -692,9 +692,10 @@
       "properties": {
         "adapter": {
           "enum": [
-            "django"
+            "django",
+            "http"
           ],
-          "description": "The stack adapter afs-spec runs cases through."
+          "description": "The stack adapter afs-spec runs cases through: django (in-process test client), or http (the target as a running app, started from spec.serve or its stack pack's serve; ADR-0105)."
         },
         "required": {
           "type": "boolean",
@@ -713,6 +714,62 @@
                 "type": "string"
               },
               "setting": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "serve": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "start",
+            "ready"
+          ],
+          "description": "ADR-0105: how the http adapter starts the target. Overrides the target stack pack's `serve`.",
+          "properties": {
+            "start": {
+              "type": "string",
+              "minLength": 1
+            },
+            "build": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "reset": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Run before each case, so cases don't share state."
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "shell": {
+              "enum": [
+                "bash",
+                "sh",
+                "pwsh"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "ready": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "ready_timeout": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
                 "type": "string"
               }
             }

@@ -167,6 +167,7 @@ humans, and approved for cutover.
 | 102 | LLM-resolved graph links: a rule pack's `ask` rule sends one schema-bound question (web search allowed); the answer is recorded with its code hash and sources, replayed without a model, and provisional until a recording, a characterization test or the operator confirms it | [0102](adr/0102-llm-resolved-graph-links-are-recorded-and-confirmed.md) |
 | 103 | A graph is judged only with the enrichers it was built with: a graph missing some of the profile's `graph.enrich` warns on a PR (it rebuilds after merge) and fails at acceptance; `enrich_graph.run_enricher` runs a hand-written enricher or a rule pack by name for every tool | [0103](adr/0103-a-graph-is-judged-only-with-the-enrichers-it-was-built-with.md) |
 | 104 | The legacy app is recorded on the runner it needs: the source pack's `recorder` (profile overrides) says how to build and start it; the Characterizer writes request files; `afs-record` sends them on that runner (Windows for MVC 5) and appends new exchanges only, reporting drift; recordings come back as a PR | [0104](adr/0104-the-legacy-app-is-recorded-on-the-runner-it-needs.md) |
+| 105 | Specs replay against the target as a running HTTP app: `spec.adapter: http` starts it from `spec.serve` (or its stack pack's `serve`), resets state per case, and refuses setup it can't honour; `when.replay.as` sends a recorded request to the target's own route, the recording still the oracle | [0105](adr/0105-specs-replay-against-the-target-as-a-running-http-app.md) |
 
 ---
 

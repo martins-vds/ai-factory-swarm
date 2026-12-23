@@ -29,15 +29,15 @@ import http.cookiejar
 import json
 import os
 import pathlib
-import signal
-import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import yaml
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import afs_serve  # noqa: E402
 
 KEPT_HEADERS = ("content-type", "location")
 
@@ -110,62 +110,6 @@ def load_recorder(path):
         if not rec.get(key):
             raise RecordError(f"{path}: recorder.{key} is required")
     return rec
-
-
-def shell_argv(shell, command):
-    if shell == "pwsh":
-        return ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; " + command]
-    return [shell or "bash", "-c", command]
-
-
-def run_build(rec, cwd):
-    for cmd in rec.get("build") or []:
-        cmd = cmd.replace("{port}", str(rec.get("port", 8080)))
-        print(f"afs-record: build: {cmd}", flush=True)
-        r = subprocess.run(shell_argv(rec.get("shell"), cmd), cwd=cwd)
-        if r.returncode:
-            raise RecordError(f"build command failed (exit {r.returncode}): {cmd}")
-
-
-def start(rec, cwd):
-    cmd = rec["start"].replace("{port}", str(rec.get("port", 8080)))
-    print(f"afs-record: start: {cmd}", flush=True)
-    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    return subprocess.Popen(shell_argv(rec.get("shell"), cmd), cwd=cwd, **kw)
-
-
-def stop(proc):
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":       # the shell's children (iisexpress) go with it
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    try:
-        proc.wait(timeout=20)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-
-
-def wait_ready(client, rec, proc):
-    deadline = time.monotonic() + float(rec.get("ready_timeout", 180))
-    last = "no answer"
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise RecordError(f"the app's start command exited ({proc.returncode}) before {rec['ready']} answered")
-        try:
-            got = client.send("GET", rec["ready"], timeout=30)
-            if got["status"] < 500:
-                print(f"afs-record: ready: GET {rec['ready']} -> {got['status']}", flush=True)
-                return
-            last = f"status {got['status']}"
-        except (urllib.error.URLError, OSError) as e:
-            last = str(e)
-        time.sleep(2)
-    raise RecordError(f"the app didn't answer GET {rec['ready']} within {rec.get('ready_timeout', 180)}s ({last})")
 
 
 def load_requests(path):
@@ -245,10 +189,11 @@ def main(argv=None):
         else:
             rec = load_recorder(a.recorder)
             if not a.no_build:
-                run_build(rec, a.source)
-            client = Client(f"http://localhost:{rec.get('port', 8080)}")
-            proc = start(rec, a.source)
-            wait_ready(client, rec, proc)
+                for cmd in rec.get("build") or []:
+                    afs_serve.run(rec, cmd, a.source, "afs-record: build")
+            client = Client(afs_serve.base_url(rec))
+            proc = afs_serve.start(rec, a.source, "afs-record: start")
+            afs_serve.wait_ready(rec, proc, "afs-record: ready")
         total_added, total_drift = 0, 0
         for f in files:
             out, added, drift = record_file(client, f, repo, stamp)
@@ -260,13 +205,12 @@ def main(argv=None):
                 msg = (f"{out.relative_to(repo).as_posix()}#{name}: the legacy app's answer differs from the recorded one; the "
                        "recording is kept (ADR-0077). Record changed behaviour under a new name, or raise a quirk.")
                 print(f"::warning::{msg}" if ci else f"warning: {msg}")
-    except RecordError as e:
+    except (RecordError, afs_serve.ServeError) as e:
         print(f"::error::afs-record: {e}" if ci else f"afs-record: error: {e}", file=sys.stderr)
         print("AFS-RESULT gate=record verdict=fail")
         return 1
     finally:
-        if proc is not None:
-            stop(proc)
+        afs_serve.stop(proc)
     print(f"AFS-RESULT gate=record files={len(files)} added={total_added} drift={total_drift}")
     return 0
 
