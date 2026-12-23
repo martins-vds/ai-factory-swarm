@@ -255,9 +255,9 @@ def main(argv=None):
             total_added += len(added)
             total_drift += len(drift)
             if added:
-                print(f"afs-record: {out.relative_to(repo)}: recorded {', '.join(added)}")
+                print(f"afs-record: {out.relative_to(repo).as_posix()}: recorded {', '.join(added)}")
             for name in drift:
-                msg = (f"{out.relative_to(repo)}#{name}: the legacy app's answer differs from the recorded one; the "
+                msg = (f"{out.relative_to(repo).as_posix()}#{name}: the legacy app's answer differs from the recorded one; the "
                        "recording is kept (ADR-0077). Record changed behaviour under a new name, or raise a quirk.")
                 print(f"::warning::{msg}" if ci else f"warning: {msg}")
     except RecordError as e:
