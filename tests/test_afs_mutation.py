@@ -487,8 +487,10 @@ class StrykerReportTest(unittest.TestCase):
 
         def run(cmd, **kw):
             calls.append(cmd)
-            if cmd[:3] == ["dotnet", "stryker", "--version"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout="4.0.0", stderr="")
+            if cmd[:3] == ["dotnet", "stryker", "--help"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="Stryker.NET usage", stderr="")
+            if cmd[:3] == ["dotnet", "stryker", "--version"]:    # as Stryker.NET 5 answers: a value is required
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Missing value for option 'version'")
             if cmd[:2] == ["dotnet", "stryker"]:
                 out = pathlib.Path(cmd[cmd.index("--output") + 1]) / "reports"
                 out.mkdir(parents=True)
