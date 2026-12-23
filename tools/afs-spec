@@ -418,7 +418,14 @@ def check(spec_dir, ledger_dir, require=False):
             elif "replay" in case.get("then", {}):
                 problems.append(f"{path}: case {i + 1} has `then.replay` but no `when.replay` to compare with")
             oracle = case.get("oracle")
-            if oracle and not (root / oracle).exists():
+            if oracle and pathlib.PurePosixPath(str(oracle).replace("\\", "/")).parts[:1] == (".source",):
+                # M7: the source checkout exists in a session but never in CI, so this passed locally and failed in
+                # the PR; and code isn't an independent oracle anyway (ADR-0061, ADR-0062)
+                problems.append(f"{path}: case {i + 1} ({case.get('title')!r}) names oracle {oracle!r} in the source "
+                                "checkout: source code isn't an oracle. Record the behaviour (afs-record request "
+                                "file, ADR-0104) and name the recording, or name the quirk that decided the value in "
+                                "`ruling`")
+            elif oracle and not (root / oracle).exists():
                 problems.append(f"{path}: case {i + 1} ({case.get('title')!r}) names oracle {oracle!r}, which "
                                 "doesn't exist: point it at the recorded legacy output the values come from")
             ruling = case.get("ruling")
