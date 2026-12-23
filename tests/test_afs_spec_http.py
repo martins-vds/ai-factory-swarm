@@ -179,6 +179,26 @@ class HttpAdapter(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "spec.serve"):
                 afs_spec_http.serve_config(d)
 
+    def test_the_profile_adds_a_reset_to_the_packs_serve_block(self):
+        """M7: BCR-102 couldn't wire its reset: the profile's spec.serve replaced the pack's block outright."""
+        sys.path.insert(0, str(ROOT / "tools"))
+        import afs_spec_http
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / ".migration/harness").mkdir(parents=True)
+            (d / ".migration/harness/serve.json").write_text(json.dumps(
+                {"start": "func start --port {port}", "port": 7071, "ready": "/", "ready_timeout": 300}))
+            (d / ".migration/profile.yaml").write_text(yaml.safe_dump(
+                {"spec": {"adapter": "http", "serve": {"reset": "dotnet run --project tests/Reset -- {state}"}}}))
+            conf = afs_spec_http.serve_config(d)
+            self.assertEqual(conf["start"], "func start --port {port}")
+            self.assertEqual(conf["reset"], "dotnet run --project tests/Reset -- {state}")
+            (d / ".migration/profile.yaml").write_text(yaml.safe_dump({"spec": {"serve": {"port": 7072}}}))
+            self.assertEqual(afs_spec_http.serve_config(d)["port"], 7072)        # the profile's key wins
+            (d / ".migration/harness/serve.json").unlink()
+            with self.assertRaisesRegex(RuntimeError, "start and ready"):
+                afs_spec_http.serve_config(d)                                   # a reset alone can't serve
+
 
 class ReplayAs(unittest.TestCase):
     def test_as_changes_the_route_and_keeps_the_recorded_answer_as_the_oracle(self):
