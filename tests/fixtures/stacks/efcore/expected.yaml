@@ -1,0 +1,30 @@
+pack: efcore
+nodes:
+- type: table
+  name: AuditEntry
+- type: table
+  name: Customer
+- type: table
+  name: Order
+edges:
+- type: reads_from
+  from: method:OrderService.ByName
+  to: table:Customer
+- type: reads_from
+  from: method:OrderService.OpenOrders
+  to: table:Order
+- type: reads_from
+  from: method:OrderService.Purge
+  to: table:AuditEntry
+- type: reads_from
+  from: method:OrderService.Rename
+  to: table:Customer
+- type: writes_to
+  from: method:OrderService.Place
+  to: table:Order
+- type: writes_to
+  from: method:OrderService.Purge
+  to: table:AuditEntry
+- type: writes_to
+  from: method:OrderService.Rename
+  to: table:Customer

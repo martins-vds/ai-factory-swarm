@@ -1,0 +1,55 @@
+# Graph rule pack for Azure Functions, .NET isolated worker model (ADR-0101).
+# Format and templates: tools/graph_rules.py. Try it: graph_rules.py <this file> --root <source>.
+# Conventions, from the Azure Functions documentation (isolated worker, HTTP trigger):
+#   - a method with [Function("Name")] whose parameter has [HttpTrigger(level, "verb", ..., Route = "...")] answers
+#     each listed verb at /api/<Route>; without a Route, at /api/<Name>. Route constraints and optional markers
+#     (`{id:int}`, `{id?}`, `{*rest}`) are dropped from the endpoint name (`{id}`);
+#   - /api is the default route prefix (host.json extensions.http.routePrefix). A host.json that changes it isn't
+#     read here: the endpoints then carry the wrong prefix, and the recorded-exchange recall check shows it;
+#   - an HttpTrigger with no verb listed accepts every verb: that becomes a bare `/api/<route>` endpoint.
+# Data access is the EF Core pack's (stacks/efcore.json), not this one's.
+enricher: azure-functions
+language: c_sharp
+files: ["**/*.cs"]
+rules:
+  - id: http-trigger-route
+    query: |
+      (method_declaration
+        (attribute_list (attribute name: (identifier) @fa (#eq? @fa "Function")))
+        name: (identifier) @fn
+        parameters: (parameter_list (parameter (attribute_list (attribute name: (identifier) @ta (#eq? @ta "HttpTrigger")
+          (attribute_argument_list (attribute_argument . (string_literal) @verb .)) @construct)))))
+    where: {construct: '\bRoute\s*='}
+    extract: {construct: '\bRoute\s*=\s*"(?P<route>[^"]*)"'}
+    emit:
+      - node: {type: endpoint, name: "{verb|unquote|upper} /api/{route|route_params}"}
+      - edge: {type: routes, from: "{node}", to: "{method}"}
+
+  - id: http-trigger-name
+    query: |
+      (method_declaration
+        (attribute_list (attribute name: (identifier) @fa (#eq? @fa "Function")
+          (attribute_argument_list (attribute_argument (string_literal) @fname))))
+        name: (identifier) @fn
+        parameters: (parameter_list (parameter (attribute_list (attribute name: (identifier) @ta (#eq? @ta "HttpTrigger")
+          (attribute_argument_list (attribute_argument . (string_literal) @verb .)) @construct)))))
+    where: {not_construct: '\bRoute\s*='}
+    emit:
+      - node: {type: endpoint, name: "{verb|unquote|upper} /api/{fname|unquote}"}
+      - edge: {type: routes, from: "{node}", to: "{method}"}
+
+  - id: http-trigger-any-verb
+    query: |
+      (method_declaration
+        (attribute_list (attribute name: (identifier) @fa (#eq? @fa "Function")
+          (attribute_argument_list (attribute_argument (string_literal) @fname))))
+        name: (identifier) @fn
+        parameters: (parameter_list (parameter (attribute_list (attribute name: (identifier) @ta (#eq? @ta "HttpTrigger")
+          (attribute_argument_list) @construct)))))
+    where: {not_construct: '"(get|post|put|patch|delete|head|options)"'}
+    extract: {construct: '\bRoute\s*=\s*"(?P<route>[^"]*)"'}
+    emit:
+      - node: {type: endpoint, name: "/api/{route|route_params|default:}", if: "{route}"}
+      - edge: {type: routes, from: "{node}", to: "{method}", if: "{route}"}
+      - node: {type: endpoint, name: "/api/{fname|unquote}", if: "{route|absent}"}
+      - edge: {type: routes, from: "{node}", to: "{method}", if: "{route|absent}"}

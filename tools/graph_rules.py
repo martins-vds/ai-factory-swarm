@@ -34,7 +34,7 @@ as the verb of `[HttpPost, ActionName("Delete")]`, which shares one attribute li
 
 Templates: `{capture}` is the captured text (the first capture of that name), `{@key}` looks up a defined name
 (itself a template), and filters follow a bar: `{controller|strip_suffix:Controller}`, `|lower`, `|upper`,
-`|unquote`, `|default:GET`, and `|absent` (fills with nothing when the capture is missing, and fails when it
+`|unquote`, `|route_params` (route constraints dropped: `{id:int}` -> `{id}`), `|default:GET`, and `|absent` (fills with nothing when the capture is missing, and fails when it
 is there: for an `if:` that says "no [HttpPost]"). `{=id}` is a literal `{id}` (a route parameter). Built in: `{file}` (the file, relative to the analysed folder), `{line}`, `{node}`
 (the last node this match added), `{class}` / `{class_name}` and `{method}` / `{method_name}` (the enclosing
 type and method: the graph's own node when Graphify made one, else a new one), `{project_dir}` (the nearest
@@ -97,6 +97,9 @@ RESOLUTION_SCHEMA = {
 }
 
 
+BUILT_INS = {"file", "line", "node", "class", "class_name", "method", "method_name", "project_dir"}
+
+
 class RulePackError(Exception):
     pass
 
@@ -111,6 +114,11 @@ def load(path):
         if not doc.get(key):
             raise RulePackError(f"{path}: a rule pack needs `{key}`")
     for i, r in enumerate(doc["rules"]):
+        if isinstance(r, dict) and isinstance(r.get("query"), str):
+            shadow = sorted(set(re.findall(r"@(\w+)", r["query"])) & BUILT_INS)
+            if shadow:      # azure-functions draft: a capture named @method hid {method}, linking a bare name
+                raise RulePackError(f"{path}: rule {r.get('id')}: capture(s) {shadow} shadow built-in template values; "
+                                    "rename them")
         if not isinstance(r, dict) or not r.get("id") or not r.get("query") or bool(r.get("emit")) == bool(r.get("ask")):
             raise RulePackError(f"{path}: rules[{i}] needs `id`, `query` and either `emit` or `ask`")
         bad = (set(r.get("where") or {}) - {"construct", "not_construct", "method", "not_method"}) | \
@@ -283,6 +291,8 @@ class Match:
                     text = text.lower()
                 elif op == "upper":
                     text = text.upper()
+                elif op == "route_params":           # `{id:int}`, `{id?}`, `{*rest}` -> `{id}`, `{id}`, `{rest}`
+                    text = re.sub(r"\{\*?(\w+)(?::[^}]*)?\??\}", r"{\1}", text)
                 elif op == "unquote":
                     text = text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'" else text
                 else:

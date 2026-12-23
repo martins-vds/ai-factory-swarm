@@ -1,0 +1,67 @@
+# Graph rule pack for Entity Framework Core (ADR-0101), either side: ASP.NET Core, Azure Functions, workers.
+# Format and templates: tools/graph_rules.py. Try it: graph_rules.py <this file> --root <source>.
+# Conventions, from the EF Core documentation:
+#   - a DbContext subclass's DbSet<T> properties are its tables, and `Set<T>()` reaches the same table;
+#   - LINQ on a set reads it (async operators too); Add/AddAsync/AddRange/AddRangeAsync/Update/UpdateRange/Remove/
+#     RemoveRange/Attach and ExecuteUpdate(Async)/ExecuteDelete(Async) write it; a read in a method that calls
+#     SaveChanges(Async) writes it too (change tracking). That last rule is conservative: it can mark a set written
+#     that the method only read before saving something else;
+#   - raw SQL (FromSql, ExecuteSql) names its table only in a string: not read here.
+enricher: efcore
+language: c_sharp
+files: ["**/*.cs"]
+rules:
+  - id: dbset-table
+    query: |
+      (class_declaration
+        (base_list (_) @base (#match? @base "DbContext"))
+        body: (declaration_list (property_declaration
+          type: (generic_name (identifier) @g (#eq? @g "DbSet") (type_argument_list (identifier) @entity))
+          name: (identifier) @prop)))
+    emit:
+      - node: {type: table, name: "{entity}"}
+      - define: {key: "dbset:{prop}", value: "{node}"}
+      - define: {key: "entity:{entity}", value: "{node}"}
+
+  - id: read
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Find|FindAsync|Where|First|FirstAsync|FirstOrDefault|FirstOrDefaultAsync|Single|SingleAsync|SingleOrDefault|SingleOrDefaultAsync|Any|AnyAsync|All|AllAsync|Count|CountAsync|ToList|ToListAsync|ToArrayAsync|OrderBy|OrderByDescending|Include|AsNoTracking|Select|Max|MaxAsync|Min|MinAsync|Sum|SumAsync|Average|AverageAsync)$")))
+    emit:
+      - edge: {type: reads_from, from: "{method}", to: "{@dbset:{set}}"}
+
+  - id: write
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Add|AddAsync|AddRange|AddRangeAsync|Update|UpdateRange|Remove|RemoveRange|Attach|ExecuteUpdate|ExecuteUpdateAsync|ExecuteDelete|ExecuteDeleteAsync)$")))
+    emit:
+      - edge: {type: writes_to, from: "{method}", to: "{@dbset:{set}}"}
+
+  - id: bulk-write
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (invocation_expression function: (member_access_expression
+          expression: (member_access_expression name: (identifier) @set)))
+        name: (identifier) @op (#match? @op "^(ExecuteUpdate|ExecuteUpdateAsync|ExecuteDelete|ExecuteDeleteAsync)$")))
+    emit:
+      - edge: {type: writes_to, from: "{method}", to: "{@dbset:{set}}"}
+
+  - id: tracked-write
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (member_access_expression name: (identifier) @set)
+        name: (identifier) @op (#match? @op "^(Find|FindAsync|First|FirstAsync|FirstOrDefault|FirstOrDefaultAsync|Single|SingleAsync|SingleOrDefault|SingleOrDefaultAsync|Where)$")))
+    where: {method: '\.SaveChanges(Async)?\s*\('}
+    emit:
+      - edge: {type: writes_to, from: "{method}", to: "{@dbset:{set}}"}
+
+  - id: set-of-t
+    query: |
+      (invocation_expression function: (member_access_expression
+        expression: (invocation_expression function: (member_access_expression
+          name: (generic_name (identifier) @s (#eq? @s "Set") (type_argument_list (identifier) @entity))))
+        name: (identifier) @op (#match? @op "^(Find|FindAsync|Where|First|FirstOrDefault|FirstOrDefaultAsync|Single|SingleOrDefault|SingleOrDefaultAsync|Any|AnyAsync|Count|CountAsync|ToList|ToListAsync)$")))
+    emit:
+      - edge: {type: reads_from, from: "{method}", to: "{@entity:{entity}}"}

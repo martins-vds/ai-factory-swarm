@@ -1,0 +1,33 @@
+pack: azure-functions
+nodes:
+- type: endpoint
+  name: /api/Ping
+- type: endpoint
+  name: /api/proxy/{rest}
+- type: endpoint
+  name: GET /api/vehicles
+- type: endpoint
+  name: GET /api/vehicles/{id}
+- type: endpoint
+  name: HEAD /api/vehicles/{id}
+- type: endpoint
+  name: POST /api/AddVehicle
+edges:
+- type: routes
+  from: endpoint:/api/Ping
+  to: method:VehicleFunctions.Ping
+- type: routes
+  from: endpoint:/api/proxy/{rest}
+  to: method:VehicleFunctions.Proxy
+- type: routes
+  from: endpoint:GET /api/vehicles
+  to: method:VehicleFunctions.List
+- type: routes
+  from: endpoint:GET /api/vehicles/{id}
+  to: method:VehicleFunctions.Get
+- type: routes
+  from: endpoint:HEAD /api/vehicles/{id}
+  to: method:VehicleFunctions.Get
+- type: routes
+  from: endpoint:POST /api/AddVehicle
+  to: method:VehicleFunctions.Add

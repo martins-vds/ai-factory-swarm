@@ -1,0 +1,112 @@
+{
+  "lockVersion": 1,
+  "pinnedOn": "2026-12-22",
+  "stack": "efcore",
+  "layer": "framework",
+  "notes": "Framework pack: Entity Framework Core, either side. Graph rules for DbContext tables, LINQ reads, writes, bulk ExecuteUpdate/ExecuteDelete, tracked writes and Set<T>(); and SQL skills. Drafted through the onboarding flow for the M7 stand-in (ADR-0101).",
+  "matches": {
+    "source": [
+      "ef-core-*",
+      "entity-framework-core-*"
+    ],
+    "target": [
+      "ef-core-*",
+      "entity-framework-core-*"
+    ]
+  },
+  "covers": [
+    "sql-server*",
+    "azure-sql*",
+    "sqlite*"
+  ],
+  "sources": {
+    "awesome-copilot": {
+      "repo": "github/awesome-copilot",
+      "commit": "5269f7ea2d6c3a9bfda5ed878b6726cf509121fd",
+      "license": "MIT",
+      "licenseEvidence": "LICENSE"
+    }
+  },
+  "skills": [
+    {
+      "name": "ef-core",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/ef-core",
+      "install": "upstream",
+      "roles": [
+        "migrator",
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "target.data_access"
+    },
+    {
+      "name": "sql-code-review",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/sql-code-review",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    },
+    {
+      "name": "sql-optimization",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/sql-optimization",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    },
+    {
+      "name": "sql-server-table-reconciliation",
+      "category": "stack",
+      "source": "awesome-copilot",
+      "path": "skills/sql-server-table-reconciliation",
+      "install": "upstream",
+      "roles": [
+        "specialist-migrator",
+        "verifier"
+      ],
+      "profile": "specialists.data"
+    }
+  ],
+  "graph": {
+    "notes": "ADR-0020: copy into profile.graph (enrich, require) for each side this pack serves; bootstrap checks it.",
+    "enrich": {
+      "source": [
+        "efcore"
+      ],
+      "target": [
+        "efcore"
+      ]
+    },
+    "require": {
+      "source": {
+        "nodes": [
+          "table"
+        ],
+        "edges": [
+          "reads_from",
+          "writes_to"
+        ]
+      },
+      "target": {
+        "nodes": [
+          "table"
+        ],
+        "edges": [
+          "reads_from",
+          "writes_to"
+        ]
+      }
+    }
+  }
+}
