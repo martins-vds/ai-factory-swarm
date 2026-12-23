@@ -1208,6 +1208,20 @@ MANAGE_CMD = re.compile(r"\bmanage\.py\s+([A-Za-z_][\w-]*)")
 MAPPING_ARG = re.compile(r"--mapping[=\s]+(\S+)")
 
 
+def run_enricher(g, root, name, resolutions=None):
+    """Run one profile enricher by name: hand-written, or a rule pack in rules/<name>.yaml (ADR-0101). Returns
+    (unresolved steps, pending questions); a hand-written enricher has neither. Other tools that build a graph
+    from `graph.enrich` call this, so a rule pack works wherever a hand-written enricher does."""
+    if name in ENRICHERS:
+        ENRICHERS[name](g, pathlib.Path(root))
+        return 0, []
+    pack = RULES_DIR / f"{name}.yaml"
+    if not pack.is_file():
+        raise KeyError(f"{name}: no hand-written enricher ({', '.join(sorted(ENRICHERS))}) or rule pack {pack}")
+    import graph_rules
+    return graph_rules.enrich(g, pathlib.Path(root), pack, resolutions)
+
+
 def enrich_data_mapping(g, profile_path):
     """ADR-0032: the load and export commands move every table the committed data mapping names.
 

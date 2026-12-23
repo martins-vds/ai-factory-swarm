@@ -123,6 +123,46 @@ class EntryPoints(unittest.TestCase):
         self.assertEqual(len(git(d, "worktree", "list").splitlines()), 1)
 
 
+class RulePackEnrichers(unittest.TestCase):
+    """M7: the profile named the azure-functions rule pack, and this check crashed (KeyError), knowing only the
+    hand-written enrichers."""
+
+    FN = ("using Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.Mvc;\nusing Microsoft.Azure.Functions.Worker;\n\n"
+          "namespace Garage.Functions;\n\npublic class VehicleFunctions\n{\n"
+          "    [Function(\"ListVehicles\")]\n"
+          "    public IActionResult List([HttpTrigger(AuthorizationLevel.Anonymous, \"get\", Route = \"vehicles\")] "
+          "HttpRequest req) => new OkResult();\n%s}\n")
+    MORE = ("    [Function(\"AddVehicle\")]\n"
+            "    public IActionResult Add([HttpTrigger(AuthorizationLevel.Function, \"post\", Route = \"vehicles\")] "
+            "HttpRequest req) => new OkResult();\n")
+
+    def test_a_function_a_pr_adds_is_found_by_the_rule_pack(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        git(d, "init", "-q", "-b", "main")
+        git(d, "config", "user.email", "t@example.com")
+        git(d, "config", "user.name", "t")
+        files = {".migration/profile.yaml": "graph:\n  enrich:\n    target: [azure-functions]\n",
+                 ".migration/slices/fleet.yaml": "epic: 1\ndata_paths: {source: [], target: []}\nentry_points:\n"
+                                                 "  target:\n    - endpoint=GET /api/vehicles\n",
+                 "src/Garage.Functions/Garage.Functions.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+                 "src/Garage.Functions/VehicleFunctions.cs": self.FN % ""}
+        for path, text in files.items():
+            (d / path).parent.mkdir(parents=True, exist_ok=True)
+            (d / path).write_text(text)
+        git(d, "add", "-A")
+        git(d, "commit", "-qm", "base")
+        git(d, "checkout", "-qb", "work")
+        (d / "src/Garage.Functions/VehicleFunctions.cs").write_text(self.FN % self.MORE)
+        git(d, "commit", "-qam", "add")
+        env = dict(os.environ)
+        env.pop("GITHUB_ACTIONS", None)
+        r = subprocess.run([sys.executable, str(TOOL), "--base", "main", "--root", str(d)],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("POST /api/vehicles is new in this PR", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+
+
 class Wiring(unittest.TestCase):
     def test_the_gates_job_runs_it_against_the_prs_base(self):
         text = (ROOT / "templates/target/afs-harness-check.yml").read_text()
