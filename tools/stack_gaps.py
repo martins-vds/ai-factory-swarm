@@ -12,6 +12,8 @@ what is missing:
 - **languages:** for each language the graph's files are in (by extension), whether the harness can enrich it
   (a pack's graph rules or enricher on this side), check its layering (check_layers.py), mutate it
   (afs-mutation; target only) and check its runtime (check_runtime.py; target only);
+- **no entry points at all:** code but no page, endpoint or command is a missing rule pack, not an app
+  without front doors (the M7 stand-in's first source graph: 75 nodes, zero endpoints, zero tables);
 - **entry points that reach no data:** endpoints, pages and commands with no path to a table, queue or file;
   each one is either a missing rule or an entry point that really touches no data (ADR-0020);
 - **provisional links:** edges an unconfirmed LLM resolution added (ADR-0102), which the graph gate ignores;
@@ -91,9 +93,12 @@ def report(side, profile, graph_dir, stacks_dir=None, recordings_dir=None):
         if found.startswith(("no ", "**NO PATH**")):
             findings["entry_points_without_data"].append({"id": n["id"], "name": n["name"], "type": n["type"],
                                                          "file": n.get("filePath")})
+    entries = [n for n in nodes if n.get("type") in ENTRY_TYPES]
+    findings["entry_points"] = len(entries)
+    findings["no_entry_points"] = not entries and sum(counts.values()) > 0
     findings["recall"] = recall(recordings_dir, nodes, usable, by_id) if recordings_dir else None
     findings["gaps"] = (len(findings["unmatched_stacks"]) + sum(len(r["gaps"]) for r in findings["languages"])
-                        + len(findings["entry_points_without_data"])
+                        + len(findings["entry_points_without_data"]) + int(findings["no_entry_points"])
                         + len((findings["recall"] or {}).get("misses") or []))
     return findings
 
@@ -154,7 +159,10 @@ def markdown(f):
                        + " |")
         out.append("")
     eps = f["entry_points_without_data"]
-    out.append(f"## Entry points that reach no data: {len(eps)}")
+    if f.get("no_entry_points"):
+        out += ["## No entry points", "", "The graph has code but no page, endpoint or command: nothing shows the "
+                "app's front doors. That is a missing graph rule pack, not an app without entry points.", ""]
+    out.append(f"## Entry points that reach no data: {len(eps)} of {f.get('entry_points', 0)}")
     out += [f"- {e['type']} `{e['name']}` ({e['file']})" for e in eps[:50]] + ([f"- … and {len(eps) - 50} more"]
                                                                               if len(eps) > 50 else [])
     out += ["", "Each one is a missing graph rule (the onboarding flow drafts it, ADR-0101) or an entry point that "

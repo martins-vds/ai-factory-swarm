@@ -94,3 +94,47 @@ class RecallTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoEntryPointsTest(unittest.TestCase):
+    """M7: BookCatalog's first source graph had 75 nodes, zero endpoints and zero tables, and nothing said so."""
+
+    def test_code_without_entry_points_is_a_gap(self):
+        bare = {"nodes": [n for n in GRAPH["nodes"] if n["type"] in ("file", "method")], "edges": []}
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "full").mkdir()
+            pathlib.Path(d, "full/knowledge-graph.json").write_text(json.dumps(bare))
+            f = stack_gaps.report("source", PROFILE, pathlib.Path(d, "full"))
+        self.assertTrue(f["no_entry_points"])
+        self.assertIn("## No entry points", stack_gaps.markdown(f))
+
+
+class GraphGateRequiresSomethingTest(unittest.TestCase):
+    def run_gate(self, require, *args):
+        import contextlib
+        import io
+        import os
+        import graph_gate
+        with tempfile.TemporaryDirectory() as d:
+            full = pathlib.Path(d, ".migration/graphs/source/full")
+            full.mkdir(parents=True)
+            full.joinpath("knowledge-graph.json").write_text(json.dumps(
+                {"nodes": [{"id": "file:a.cs", "type": "file", "filePath": "a.cs"}], "edges": []}))
+            pathlib.Path(d, ".migration/profile.yaml").write_text(yaml.safe_dump({"graph": {"require": require}}))
+            cwd = os.getcwd()
+            os.chdir(d)
+            err, out = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                    code = graph_gate.main(["--side", "source", *args])
+            finally:
+                os.chdir(cwd)
+        return code, err.getvalue()
+
+    def test_a_side_that_requires_nothing_warns_and_fails_before_planning(self):
+        code, err = self.run_gate({})
+        self.assertEqual(code, 0)
+        self.assertIn("requires nothing of the source graph", err)
+        self.assertIn("has code but no page or endpoint", err)
+        code, err = self.run_gate({}, "--require-graph")
+        self.assertEqual(code, 1, "the Planner's gate: planning on a graph with no rules is the wrong thing")
