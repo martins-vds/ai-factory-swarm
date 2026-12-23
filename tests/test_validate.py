@@ -619,3 +619,17 @@ class LedgerRulesAsCommittedTest(unittest.TestCase):
             self.assertEqual(ids(), ["limit"])                      # as HM-03's return was committed
             ret.write_text("role: afs-migrator\nticket: HM-03\n")  # a changed return answers to today's ledger
             self.assertEqual(ids(), ["limit", "first-refusal-wins"])
+
+
+class EnricherNamesTest(unittest.TestCase):
+    """M7: the profile schema took only java-ee and django, so no profile could name a rule pack."""
+
+    def test_rule_packs_and_hand_written_enrichers_pass_and_a_misspelling_fails(self):
+        import validate
+        errors = []
+        validate.check_enrichers("p.yaml", {"graph": {"enrich": {"source": ["aspnet-mvc5", "java-ee"],
+                                                                  "target": ["efcore"]}}}, errors)
+        self.assertEqual(errors, [])
+        validate.check_enrichers("p.yaml", {"graph": {"enrich": {"target": ["azure-function"]}}}, errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("azure-function", errors[0])

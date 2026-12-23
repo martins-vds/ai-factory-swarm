@@ -47,6 +47,23 @@ ACCEPTANCE_BLOCK_RULE_V1 = "ACCEPTANCE_BLOCK_RULE_V1"  # ADR-0059: earlier orche
 PLAN_ANCHORS_RULE_V1 = "PLAN_ANCHORS_RULE_V1"  # ADR-0048 (builds: for target anchors): earlier plans are exempt.  # ADR-0045: earlier Migrator returns are exempt.
 
 
+def check_enrichers(path, profile, errors):
+    """ADR-0101: each graph.enrich name is a hand-written enricher or a rule pack (tools/rules/<name>.yaml) in this
+    harness. The schema takes any name, since rule packs are data; a misspelt one would only fail the graph build."""
+    here = pathlib.Path(__file__).resolve().parent
+    try:
+        sys.path.insert(0, str(here))
+        import enrich_graph
+        hand = set(enrich_graph.ENRICHERS)
+    except Exception:                       # noqa: BLE001 (a harness without enrich_graph: nothing to check)
+        return
+    for side, names in (((profile.get("graph") or {}).get("enrich")) or {}).items():
+        for n in names or []:
+            if n not in hand and not (here / "rules" / f"{n}.yaml").is_file():
+                errors.append(f"{path}: graph.enrich.{side} names `{n}`, which is no hand-written enricher "
+                              f"({', '.join(sorted(hand))}) and no rule pack in tools/rules/ (ADR-0101)")
+
+
 def load_schema(schemas, name):
     schema = json.loads((schemas / name).read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
@@ -797,6 +814,7 @@ def main():
                 if not a.sample:
                     check_layering_declared(folder / name, load_yaml(folder / name) or {}, folder.resolve().parent, errors)
                 check_mutation_base(folder / name, load_yaml(folder / name) or {}, errors)
+                check_enrichers(folder / name, load_yaml(folder / name) or {}, errors)
                 check_source_lock(folder, load_yaml(folder / name) or {}, errors)
             else:
                 check_tier_attempt(folder / name, load_yaml(folder / name) or {}, errors)
