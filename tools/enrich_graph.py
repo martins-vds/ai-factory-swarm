@@ -31,6 +31,8 @@ a pack file directly.
             {% include/extends %} → contains
   data      --profile: the profile's data.load / data.export commands → writes_to / reads_from every
             target table of the mapping they pass (ADR-0032; a mapping-driven loader picks models at run time)
+  razor     (any stack) Razor views' Html.BeginForm / Html.ActionLink / Url.Action and asp-action tag helpers →
+            routes to the endpoint they reach, by the conventional /Controller/Action[/{id}] name
   both      page/template scripts and htmx: fetch(url), new WebSocket(…"/path"), hx-get/post/…="url" or
             "{% url 'ns:name' %}" → routes to the matching endpoint (path suffix at a segment boundary,
             same verb; `/` only exactly)
@@ -1144,6 +1146,61 @@ def dispatch_methods(g):
                        description="method of an implemented type")
 
 
+# ------------------------------------------------------------------------------------- Razor page -> endpoint
+
+RAZOR_HELPERS = [
+    # (rule, verb, regex): the action, an optional controller, and the rest of the call
+    ("form", "POST", re.compile(r'Html\.BeginForm\(\s*(?:"(?P<action>\w+)"(?:\s*,\s*"(?P<controller>\w+)")?)?(?P<rest>[^)]*)\)')),
+    ("action-link", "GET", re.compile(r'Html\.ActionLink\(\s*(?:"[^"]*"|[^,]+),\s*"(?P<action>\w+)"(?:\s*,\s*"(?P<controller>\w+)")?(?P<rest>[^)]*)\)')),
+    ("url-action", "GET", re.compile(r'Url\.Action\(\s*"(?P<action>\w+)"(?:\s*,\s*"(?P<controller>\w+)")?(?P<rest>[^)]*)\)')),
+    ("tag-helper", None, re.compile(r'<(?P<tag>a|form)\b(?P<rest>[^>]*\basp-action\s*=\s*"(?P<action>\w+)"[^>]*)>', re.I)),
+]
+
+
+def razor_links(g, root):
+    """Razor views' forms and links -> the endpoints they reach (M7: BookCatalog's five views reached no data).
+
+    In a page node's .cshtml: `Html.BeginForm("A", "C", …)` (POST unless FormMethod.Get; with no action, the view's
+    own action), `Html.ActionLink(text, "A"[, "C"], …)` and `Url.Action("A"[, "C"], …)` (GET), and the tag helpers
+    `<a asp-action>` (GET) and `<form asp-action>` (POST unless method="get"), with `asp-controller`. The controller
+    defaults to the view's folder (Views/C/…). Each resolves to an endpoint the graph already has: `<VERB> /C/A`, or
+    `<VERB> /C/A/{id}` when the call passes an id (a form also keeps the request's own id, as MVC does); a link to
+    an endpoint the graph doesn't have is left out, never invented."""
+    eps = {n["name"]: nid for nid, n in g.nodes.items() if n.get("type") == "endpoint"}
+    pages = [n for n in list(g.nodes.values()) if n.get("type") == "page" and str(n.get("filePath", "")).endswith(".cshtml")]
+    for page in pages:
+        path = pathlib.Path(root) / page["filePath"]
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        parts = pathlib.PurePosixPath(page["filePath"]).parts
+        folder = parts[parts.index("Views") + 1] if "Views" in parts and parts.index("Views") + 2 < len(parts) else None
+        own = pathlib.PurePosixPath(page["filePath"]).stem
+        for rule, verb, rx in RAZOR_HELPERS:
+            for m in rx.finditer(text):
+                rest = m.group("rest") or ""
+                if rule == "tag-helper":
+                    ctl = re.search(r'asp-controller\s*=\s*"(\w+)"', rest)
+                    controller = ctl.group(1) if ctl else folder
+                    is_form = m.group("tag").lower() == "form"
+                    verb = "GET" if not is_form or re.search(r'method\s*=\s*"get"', rest, re.I) else "POST"
+                    has_id = "asp-route-id" in rest
+                else:
+                    controller = m.group("controller") or folder
+                    if rule == "form" and "FormMethod.Get" in rest:
+                        verb = "GET"
+                    has_id = bool(re.search(r"\bid\s*=", rest))
+                    is_form = rule == "form"
+                action = m.group("action") or (own if rule == "form" else None)
+                if not action or not controller:
+                    continue
+                base = f"{verb} /{controller}/{action}"
+                order = [base + "/{id}", base] if has_id else ([base, base + "/{id}"] if is_form else [base])
+                target = next((eps[name] for name in order if name in eps), None)
+                if target:
+                    g.edge(page["id"], target, "routes", f"razor/{rule}")
+
+
 ENRICHERS = {"java-ee": enrich_java_ee, "django": enrich_django}
 RULES_DIR = pathlib.Path(__file__).resolve().parent / "rules"   # rule packs (ADR-0101): data, not code
 
@@ -1249,6 +1306,9 @@ def main(argv=None):
         for p in pending:
             print(f"::notice::graph rule pack {name}: {p['key']} has no current resolution (ADR-0102); "
                   "graph_rules.py --ask records one")
+    before = sum(g.added.values())
+    razor_links(g, root)
+    print(f"razor-links: +{sum(g.added.values()) - before}")
     before = sum(g.added.values())
     dispatch_methods(g)
     print(f"method-dispatch: +{sum(g.added.values()) - before}")
