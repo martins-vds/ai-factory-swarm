@@ -6,7 +6,8 @@ broker, external-system stand-ins). Copilot setup steps and the CI gates both st
 sessions and CI run against the same real services; the human runs the same file locally.
 
   afs-services up      start profile services.test with `docker compose up -d --wait`
-  afs-services check   every services.test service is running and healthy (afs-setup-check)
+  afs-services check   every services.test service is running and healthy (afs-setup-check); with
+                      --role, a role that runs no tests locally gets a notice instead of a failure
   afs-services lint    the compose file exists and every services.test service is defined with a healthcheck
   afs-services platforms  every services.test image has a build for the architecture this machine's Docker runs
 
@@ -236,12 +237,20 @@ def check(services, root):
     return 0
 
 
+# Roles that run no tests in their own session: their work is files, and what they judge ran in CI (the Auditor
+# audits the acceptance run). For them `check --role` reports services that are down without failing, so an
+# operator machine that can't run an image (amd64-only SQL Server on ARM, M7) can still plan, analyse and accept.
+NO_LOCAL_TESTS = {"afs-program-orchestrator", "afs-planner", "afs-analyst", "afs-auditor"}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("action", choices=["up", "check", "lint", "platforms"])
     ap.add_argument("--profile", default=".migration/profile.yaml")
     ap.add_argument("--root", default=".", help="repo root the compose path is relative to")
     ap.add_argument("--timeout", type=int, default=180, help="seconds `up --wait` waits for health")
+    ap.add_argument("--role", help="with check: the agent asking; a role that runs no tests locally "
+                    f"({', '.join(sorted(NO_LOCAL_TESTS))}) gets a notice, not a failure")
     a = ap.parse_args(argv)
     services = load_services(a.profile)
     if not services:
@@ -254,7 +263,14 @@ def main(argv=None):
         return 1 if errors else 0
     if a.action == "platforms":
         return platforms(services, root)
-    return up(services, root, a.timeout) if a.action == "up" else check(services, root)
+    if a.action == "up":
+        return up(services, root, a.timeout)
+    rc = check(services, root)
+    if rc and a.role in NO_LOCAL_TESTS:
+        print(f"::notice::afs-services: {a.role} runs no tests in this session, so the services being down here "
+              "doesn't stop it; the tickets that run tests need them, on a machine that can run them.")
+        return 0
+    return rc
 
 
 if __name__ == "__main__":
