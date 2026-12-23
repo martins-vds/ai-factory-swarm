@@ -104,6 +104,9 @@ class DjangoAdapter:
 
     @contextlib.contextmanager
     def case(self, given):
+        if given.get("state"):     # never silently ignored: a case would pass from the wrong starting data
+            raise RuntimeError("given.state is the HTTP adapter's (ADR-0105); with Django, load the state with "
+                               "given.fixtures")
         from django.core.management import call_command
         from django.db import transaction
         with contextlib.ExitStack() as stack:

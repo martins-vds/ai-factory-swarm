@@ -140,6 +140,38 @@ class HttpAdapter(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("can't fix a running app's clock", r.stdout + r.stderr)
 
+    def test_given_state_reaches_the_reset_so_a_case_can_start_from_an_empty_catalog(self):
+        """M7: BCR-101 couldn't hold both a seeded list and the empty active set: every case got the same reset."""
+        empty = {"title": "No active books gives an empty list", "rule": ["details"], "given": {"state": "empty"},
+                 "when": {"http": {"method": "GET", "path": "/api/books"}}, "then": {"status": 200, "json": []}}
+        seeded = {"title": "The seeded list", "rule": ["details"],
+                  "when": {"http": {"method": "GET", "path": "/api/books"}},
+                  "then": {"status": 200, "json": ["Clean Code"]}}
+        d = self.repo([empty, seeded], reset=False)
+        prof = yaml.safe_load((d / ".migration/profile.yaml").read_text())
+        port = prof["spec"]["serve"]["port"]
+        (d / "reset.py").write_text(
+            "import os, sys, urllib.request as u\n"
+            "path = '/empty' if os.environ['AFS_SPEC_STATE'] == sys.argv[1] == 'empty' else '/reset'\n"
+            f"u.urlopen(u.Request('http://localhost:{port}' + path, method='POST'))\n")
+        prof["spec"]["serve"]["reset"] = f"{sys.executable} reset.py {{state}}"
+        (d / ".migration/profile.yaml").write_text(yaml.safe_dump(prof))
+        app = TARGET.replace('        if self.path == "/reset":',
+                             '        if self.path == "/empty":\n'
+                             '            BOOKS.clear(); return self.reply(204, "")\n'
+                             '        if self.path == "/reset":')
+        (d / "app.py").write_text(app)
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["passed"] for c in res["results"]], [True, True])
+
+    def test_a_state_without_a_reset_fails_the_case(self):
+        case = dict(self.DETAILS, given={"state": "empty"})
+        d = self.repo([case], reset=False)
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("has no `reset` to seed it with", r.stdout + r.stderr)
+
     def test_without_a_serve_config_it_says_where_one_comes_from(self):
         sys.path.insert(0, str(ROOT / "tools"))
         import afs_spec_http

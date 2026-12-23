@@ -8,7 +8,9 @@ the target stack pack's `serve`:
   start          the long-running command that serves the target; `{port}` is the port
   port, ready, ready_timeout, shell, env    as afs-record's recorder (afs_serve.py)
   build          commands run once before it starts
-  reset          a command run before each case, so cases don't share state (e.g. recreate the test database)
+  reset          a command run before each case, so cases don't share state (e.g. recreate the test database);
+                 a case's `given.state` reaches it as AFS_SPEC_STATE and `{state}` (default `default`), so the
+                 command can seed a different named state per case (an empty catalog) without a write endpoint
   cwd            the folder the commands run in, from the repo root (default: the repo root)
 
 What this adapter can't do, it refuses with the reason, so a case never passes by skipping its setup:
@@ -91,9 +93,13 @@ class HttpAdapter:
         for key, why in UNSUPPORTED_GIVEN.items():
             if given.get(key):
                 raise RuntimeError(f"given.{key}: {why}")
+        state = given.get("state") or "default"
+        if given.get("state") and not self.conf.get("reset"):
+            raise RuntimeError(f"given.state {state!r}: the serve config has no `reset` to seed it with")
         if self.conf.get("reset"):
-            afs_serve.run(self.conf, self.conf["reset"], self.root / (self.conf.get("cwd") or "."),
-                          "afs-spec http: reset")
+            conf = dict(self.conf, env={**(self.conf.get("env") or {}), "AFS_SPEC_STATE": state})
+            afs_serve.run(conf, self.conf["reset"].replace("{state}", state),
+                          self.root / (self.conf.get("cwd") or "."), f"afs-spec http: reset ({state})")
         jar = http.cookiejar.CookieJar()     # each case starts as a new browser would
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
         send_setup_requests(given, self._http)

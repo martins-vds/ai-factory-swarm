@@ -42,3 +42,10 @@ sent the recorded path unchanged, so it could never reach the migrated endpoint.
   `text` bodies, or state the values with `then.json`. That's the slice's design choice, made in its spec.
 - No target pack has a `serve` block yet. The `azure-functions` pack gets one once the stand-in's first Function
   is served and replayed in a session, so its start command is proven rather than guessed.
+
+## Amendment (2026-12-23): a named state per case
+BCR-101 on the .NET stand-in couldn't hold both a seeded list and the empty active set. Every case got the same
+`reset`, the slice had no write endpoint, and fixtures are refused. A case can now name **`given.state`**. The HTTP
+adapter passes it to `reset` as `AFS_SPEC_STATE` and `{state}` (default `default`), so the reset command seeds that
+state. A state without a `reset` fails the case. The Django adapter refuses `given.state`, because its state comes
+from `fixtures`.
