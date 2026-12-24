@@ -68,6 +68,32 @@ def origin_repo():
     return url.split("github.com/")[-1].split("github.com:")[-1] if "github.com" in url else ""
 
 
+def empty_quirk_outbox(env):
+    """In a local session started by afs-orchestrate, empty the quirk outbox before the checks (M7).
+
+    A session that can't open issues drafts quirk tickets in .migration/quirks/; the orchestrator opens them with
+    afs-quirk-open. Locally the draft never reaches it: this preflight refuses the push while a draft exists, so
+    the sub-agent stops with its commit unpushed (on both of the .NET stand-in's slices). A local session runs under
+    the operator's own `gh`, the same sign-in the orchestrator would use, so it opens them here, then commits
+    exactly what afs-quirk-open changed (the drafts it deleted, the ledger entries it linked)."""
+    if env.get("AFS_ORCHESTRATED") != "1" or not any(pathlib.Path(".migration/quirks").glob("*.md")):
+        return
+    def changed():
+        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", ".migration/quirks",
+                              ".migration/ledger"], capture_output=True, text=True).stdout
+        return {line[3:].strip() for line in out.splitlines() if line.strip()}
+    before = changed()
+    print("--- quirk-outbox: afs-quirk-open (a local orchestrated session opens its own quirk drafts)", flush=True)
+    r = subprocess.run([sys.executable, str(HERE / "afs-quirk-open")], env=env)
+    touched = sorted(changed() - before)
+    if r.returncode or not touched:
+        print("preflight: afs-quirk-open didn't finish; the quirk-drafts check below says what's left", flush=True)
+        return
+    git("add", "-A", "--", *touched)
+    git("commit", "-q", "-m", "Open quirk drafts as issues (afs-quirk-open, from afs-preflight)", "--", *touched)
+    print(f"preflight: committed what afs-quirk-open changed: {', '.join(touched)}", flush=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", help="the ref your PR targets, e.g. origin/main or origin/local/LI-01")
@@ -88,6 +114,8 @@ def main(argv=None):
     env = dict(os.environ)
     if not env.get("GITHUB_REPOSITORY") and origin_repo():
         env["GITHUB_REPOSITORY"] = origin_repo()      # the return contract reads a sub-issue's parent ticket
+    if not ((skip and "quirk-drafts" in skip) or (only and "quirk-drafts" not in only)):
+        empty_quirk_outbox(env)
     failed = []
     for name, cmd in CHECKS:
         if name in skip or (only and name not in only):

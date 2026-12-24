@@ -41,3 +41,16 @@ README step 6 uses it. RTK's hook stays as RTK writes it.
   check passes without the operator installing the profile's SDK.
 - Every kind of session now starts the same way: cloud, local worker, self-hosted runner, and the operator's
   orchestrator.
+
+## Amendment (M7, write slice): help probes and the quirk outbox
+- **`--help` exits 0 for every tool.** An Analyst probed `afs-run --help`, got exit 2 (it printed a usage line),
+  took it for a harness failure and stopped. `afs-run` and `align_domain.py` now answer `-h` and `--help` with
+  exit 0. `tests/test_tools_help.py` runs `--help` on every Python tool in `tools/` (`afs-gh` is `gh`, so it's
+  excluded).
+- **A local session empties its own quirk outbox.** `afs-orchestrate` sets `AFS_ORCHESTRATED=1`. In such a
+  session, `afs-preflight` runs `afs-quirk-open` before its checks whenever `.migration/quirks/*.md` exist. It
+  then commits exactly the files that command changed. Without this, preflight refused the sub-agent's push
+  while the draft existed, so the draft never reached the orchestrator that should open it. That happened on
+  both of the stand-in's slices: by hand on #22, and stopped on #71. A local session signs in as the operator, so
+  it's the same act the orchestrator would take. Cloud sessions still leave drafts in the PR for the
+  orchestrator.

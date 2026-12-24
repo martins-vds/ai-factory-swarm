@@ -219,6 +219,10 @@ def services_bridge():
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (["-h"], ["--help"]):   # a help probe is not a failure (M7: an Analyst stopped on exit 2)
+        print("usage: afs-run [options] -- <command> [args...]\n")
+        print(__doc__ or "")
+        return 0
     if "--" not in argv:
         print("usage: afs-run [options] -- <command> [args...]", file=sys.stderr)
         return 2
