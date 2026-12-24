@@ -8,11 +8,12 @@ pinned Python. A cloud session gets those tools from copilot-setup-steps, and a 
 (ADR-0085). The Program Orchestrator runs from a plain clone under the operator's own sign-in, so it got neither:
 in M7 every one of its tool calls was denied ("hook errored"), and it stopped before planning anything; once
 RTK was there, its setup check stopped on the profile's .NET 11 SDK, which the machine didn't have; and the Analyst
-it dispatched stopped on the missing `.source`. RTK's hook
+it dispatched stopped on the missing `.source`; and the Auditor it dispatched had no Graphify. RTK's hook
 stays as RTK writes it (ADR-0054); the orchestrator starts like any other session instead.
 
-This runs `afs-session-setup source rtk python runtimes` (the pinned source read-only in `.source`, where the
-Analyst and Characterizer it dispatches read it; then the tools into `--home`) (default `.afs-local` in the clone, git-excluded, nothing in
+This runs `afs-session-setup source rtk python runtimes tools graphify` (the pinned source read-only in
+`.source`, where the Analyst and Characterizer it dispatches read it; then the tools into `--home`: the cloud
+session's setup but services, which the orchestrator's roles don't run tests against) (default `.afs-local` in the clone, git-excluded, nothing in
 the operator's home), then starts `copilot --agent=afs-program-orchestrator` with RTK and the venv first on the
 PATH. Arguments after `--` go to copilot in place of the default `--agent=afs-program-orchestrator`, e.g.
 `-- --agent=afs-program-orchestrator -p "Start the migration: plan the first slice."`.
@@ -75,7 +76,7 @@ def main(argv=None):
         env_file, path_file = pathlib.Path(d) / "session.env", pathlib.Path(d) / "session.path"
         env_file.write_text("", encoding="utf-8")
         path_file.write_text("", encoding="utf-8")
-        steps = [] if a.skip_setup else ["source", "rtk", "python", "runtimes"]
+        steps = [] if a.skip_setup else ["source", "rtk", "python", "runtimes", "tools", "graphify"]
         if steps:
             r = subprocess.run([sys.executable, str(SETUP), *steps, "--root", str(root), "--home", str(home),
                                 "--env-file", str(env_file), "--path-file", str(path_file)])
