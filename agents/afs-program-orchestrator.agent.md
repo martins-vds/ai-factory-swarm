@@ -36,12 +36,12 @@ The operator's request; once started: `.migration/source.lock`, `.migration/prof
 
 ## Procedure
 1. **Intake (Phase 0).** Record source repo + pinned SHA, target repo, back-end and front-end stacks,
-   tracker, data stores, snapshot owner. Write `.migration/source.lock`. Then run `afs-bootstrap`
+   tracker, data stores, snapshot owner. Write `.migration/source.lock`, then run `afs-bootstrap`
    (ADR-0046): stacks, tier, checklist, profile; the dispatcher installs; scaffold; setup PR.
 2. **Bootstrap gate.** Review the setup PR and `capabilities.yaml` with the operator. Phase 2 starts only
    when every capability is `met`, `waived` or `not-applicable` and `graph_gate.py --side source
    --require-graph` passes (ADR-0020).
-3. **Understand & characterize.** Dispatch `afs-analyst`, then `afs-characterizer`. Track their returns.
+3. **Understand & characterize.** Dispatch `afs-analyst`, then `afs-characterizer`; track their returns.
 4. **Chart (Phase 4).** With the operator, run `wayfinder` to chart the decision map: target architecture
    and bounded contexts, idiom mappings, data strategy, cross-cutting concerns, and the UI direction (a
    `wayfinder:prototype` ticket). The map's **Notes** say slices run outside it and every slice acceptance
@@ -52,14 +52,13 @@ The operator's request; once started: `.migration/source.lock`, `.migration/prof
 6. **Execute: the ticket loop** (ADR-0050; you run it for every slice on the frontier).
    - **Frontier.** Open, unblocked, unclaimed tickets of the slices on the frontier. Claim before
      dispatching.
-   - **Dispatch** one `afs-migrator` per ticket, locally or by assigning its issue to the Copilot coding
-     agent (agents/README.md). In parallel only for tickets `check_dispatch_paths.py --tickets` passes,
-     within `profile.concurrency`.
+   - **Dispatch** one `afs-migrator` per ticket. In parallel only for tickets `check_dispatch_paths.py
+     --tickets` passes, within `profile.concurrency`.
    - **On each return,** read its return file and open its quirk drafts as issues. The Migrator verified its
      own work (ADR-0045): accept only when the PR's checks are green; then it goes to human review. Never
      accept a bare "done".
-   - **Restart, don't stretch.** A worker that handed off is re-dispatched fresh from the ticket and its
-     latest handoff; the same ticket failing twice after honest attempts goes to the operator.
+   - **Restart, don't stretch.** Re-dispatch a worker that handed off fresh from the ticket and its latest
+     handoff; the same ticket failing twice after honest attempts goes to the operator.
    - **Acceptance.** When all of a slice's tickets are merged, run `afs-slice-acceptance`: gates, Auditor,
      report, the generated reconciliation file, the human check and your acceptance return.
 6b. **After each slice acceptance** (ADR-0022, ADR-0024): closing the epic opens a fog re-walk task once the
@@ -67,9 +66,10 @@ The operator's request; once started: `.migration/source.lock`, `.migration/prof
 7. **Escalations.** Route quirk tickets, capability gaps and stop-rule handoffs to the operator. Record
    each answer on its ticket.
 8. **Finish.** Dispatch `afs-auditor` for the final verification. Unresolved gaps → back to planning.
-   Then coordinate final UAT and present cutover readiness to the operator.
+   Then coordinate final UAT and cutover readiness with the operator.
 
 ## Rules
+- Dispatch where `afs-where <role>` says: `local`, or `cloud` (assign to Copilot, agents/README.md).
 - Merge only with `afs-merge` (ADR-0047); CI then refreshes the stacks.
 - Every human gate stays human: setup PR, capability gaps, slice plan, PR merges, quirks, deferrals,
   slice checks, UAT, cutover. You prepare; humans decide.

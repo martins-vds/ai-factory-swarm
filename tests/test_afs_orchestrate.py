@@ -58,11 +58,34 @@ class Orchestrate(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # M7: the test services too, as the session's own compose project, stopped when the session ends
         self.assertEqual((d / "setup.log").read_text().splitlines(),
-                         ["source rtk python runtimes tools services graphify", "down"])
-        self.assertEqual((d / "setup.log.isolate").read_text().split(), ["orchestrator", "orchestrator"])
+                         ["source rtk python runtimes tools", "services", "graphify", "down"])
+        self.assertEqual(set((d / "setup.log.isolate").read_text().split()), {"orchestrator"})
         self.assertIn(f"copilot --agent=afs-program-orchestrator rtk={d.resolve()}/.afs-local/bin/rtk "
                       "session=orchestrator", r.stdout)
         self.assertIn(".afs-local/", (d / ".git/info/exclude").read_text())
+
+    def test_services_that_cant_run_here_are_skipped_and_the_session_is_told(self):
+        # ADR-0110 (M7): amd64-only SQL Server on an ARM machine; route the roles that need it to the cloud agent
+        d, bin_ = self.target()
+        (d / ".migration/profile.yaml").write_text("services: {compose: compose.yaml, test: [db]}\n")
+        (bin_ / "docker").write_text("#!/bin/sh\nexit 0\n")
+        (bin_ / "docker").chmod(0o755)
+        (bin_ / "copilot").write_text('#!/bin/sh\necho "copilot services=$AFS_LOCAL_SERVICES why=$AFS_LOCAL_SERVICES_REASON"\n')
+        tools = d / ".migration/harness/tools"
+        (tools / "afs-services").write_text("import sys\nprint('services UNSUPPORTED here: db: image mssql has no "
+                                           "linux/arm64 build', file=sys.stderr)\nsys.exit(1)\n")
+        r = self.run_it(d, bin_)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((d / "setup.log").read_text().splitlines(),
+                         ["source rtk python runtimes tools", "graphify"])        # no services, no down
+        self.assertIn("copilot services=unavailable why=services UNSUPPORTED here: db: image mssql has no "
+                      "linux/arm64 build", r.stdout)
+        (tools / "afs-services").write_text("print('services platforms OK: db')\n")
+        (d / "setup.log").unlink()
+        r = self.run_it(d, bin_)
+        self.assertEqual((d / "setup.log").read_text().splitlines(),
+                         ["source rtk python runtimes tools", "services", "graphify", "down"])
+        self.assertIn("copilot services=ok", r.stdout)
 
     def test_arguments_after_the_separator_go_to_copilot(self):
         d, bin_ = self.target()
