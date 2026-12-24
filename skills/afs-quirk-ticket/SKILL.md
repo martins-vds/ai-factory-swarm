@@ -48,6 +48,9 @@ each draft as an issue (reusing an open one with the same title), adds it to `qu
 python3 .migration/harness/tools/afs-quirk-open     # every .migration/quirks/*.md; --dry-run to preview
 ```
 
+In a local session started by `afs-orchestrate`, `afs-preflight` runs that command for you before your push and
+commits what it changed, since the session signs in as the operator.
+
 Don't open a draft by hand: an issue opened while its draft stays behind fails the PR's quirk-draft check, and the
 ledger never points at the question.
 

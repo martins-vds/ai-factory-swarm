@@ -129,6 +129,7 @@ def main(argv=None):
         print(f"afs-orchestrate: no rtk on the session's PATH after setup ({home}/bin); the target's RTK hook would "
               "deny every tool call", file=sys.stderr)
         return 1
+    env["AFS_ORCHESTRATED"] = "1"   # afs-preflight opens quirk drafts itself in such a session (ADR-0106)
     install_gh_shim(home, env)
     copilot = shutil.which("copilot", path=env["PATH"])
     if not copilot:
