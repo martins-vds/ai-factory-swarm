@@ -356,7 +356,11 @@ class Setup:
 
     def step_tools(self):
         """ADR-0100: the .NET tools the stack packs pin (session_pins.json `dotnet_tools`), and their release-download
-        CLIs (`host_tools`)."""
+        CLIs (`host_tools`). First the harness's own tools go on the PATH, so `afs-where`, `afs-read` and the rest
+        run by name as the skills write them (M7: `afs-where: command not found` in the orchestrator's shell)."""
+        harness_tools = self.root / HARNESS / "tools"
+        if harness_tools.is_dir():
+            self.add_path(harness_tools)
         self.host_tools()
         tools = (self.pins or {}).get("dotnet_tools") or []
         if not tools:
