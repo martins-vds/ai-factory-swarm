@@ -296,6 +296,8 @@ def build(a):
     if resolutions.is_file():                 # ADR-0102: recorded LLM answers, replayed; no model call here
         cmd += ["--resolutions", resolutions.resolve()]
     run(cmd)
+    if (out / "domain-graph.json").is_file():   # the LLM's route labels → the rule packs' endpoint names (M7)
+        run([sys.executable, HERE / "align_domain.py", out / "knowledge-graph.json", out / "domain-graph.json"])
     ident = identity(a)
     stamp(out, ident)
     if a.domain_entry_point and not a.deterministic:
