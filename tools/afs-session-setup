@@ -443,7 +443,13 @@ class Setup:
         if self.isolate:
             self.write_overlay(services, self.published(services, env) if self.reach == "ports" else None)
         # afs-services exports services.env itself ($GITHUB_ENV in a cloud job); --isolate rewrites it below
-        run([self.python(), tools / "afs-services", "up"], cwd=self.root, env=env)
+        try:
+            run([self.python(), tools / "afs-services", "up"], cwd=self.root, env=env)
+        except SetupError:
+            # a failed `up` leaves its project behind (an exited container, a network): the session never starts,
+            # so nothing else would take it down (M7: afs-orchestrator-db-1 exited 255 and stayed)
+            self.step_down()
+            raise
         if self.isolate and self.reach == "ports":
             self.export(**self.port_env(services, env), COMPOSE_PROJECT_NAME=env["COMPOSE_PROJECT_NAME"],
                         AFS_COMPOSE_OVERLAY=env["AFS_COMPOSE_OVERLAY"])

@@ -49,6 +49,8 @@ elif a[:1] == ["inspect"]:
     print("172.18.0.5 ")
 elif "port" in a:
     print("127.0.0.1:49153")
+if "up" in a and os.environ.get("FAKE_UP_FAILS"):
+    sys.exit(1)
 """
 
 
@@ -106,6 +108,17 @@ class ServicesTest(Base):
         overlay = pathlib.Path(up["overlay"])
         self.assertEqual(up["argv"][:6], ["compose", "-f", "compose.yaml", "-f", str(overlay), "up"])
         self.assertIn("ports: !reset []", overlay.read_text(), "nothing listens on the machine's interfaces")
+
+    def test_a_failed_up_takes_its_own_project_down(self):
+        # M7: on an ARM machine the amd64 db exited 255; the exited container and network stayed behind
+        os.environ["FAKE_UP_FAILS"] = "1"
+        failed = self.setup(isolate="orchestrator").run_steps(["services"])
+        self.assertEqual(failed, ["services"])
+        argvs = [c["argv"] for c in self.calls()]
+        up = next(i for i, a in enumerate(argvs) if "up" in a)
+        down = [a for a in argvs[up + 1:] if "down" in a]
+        self.assertTrue(down, argvs)
+        self.assertEqual(self.calls()[argvs.index(down[0])]["project"], "afs-orchestrator")
 
     def test_the_session_reaches_each_service_through_a_socket_file(self):
         setup = self.setup(isolate="s1")

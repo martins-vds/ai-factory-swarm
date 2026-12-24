@@ -85,13 +85,15 @@ class PlatformTest(unittest.TestCase):
     MSSQL = {"manifests": [{"platform": {"architecture": "amd64", "os": "linux"}},
                            {"platform": {"architecture": "unknown", "os": "unknown"}}]}
 
-    def docker(self, arch="arm64", manifest=None, service=None, ps=None, manifest_rc=0):
+    def docker(self, arch="arm64", manifest=None, service=None, ps=None, manifest_rc=0, verbose=None):
         service = service or {"image": "mcr.microsoft.com/mssql/server:2022-latest"}
 
         def run(cmd, *a, **k):
             joined = " ".join(cmd)
             if cmd[:2] == ["docker", "version"]:
                 out, rc = arch, 0
+            elif "manifest inspect -v" in joined and verbose is not None:
+                out, rc = json.dumps(verbose), 0
             elif "manifest inspect" in joined:
                 out, rc = json.dumps(manifest or self.MSSQL), manifest_rc
             elif " config " in f" {joined} ":
@@ -110,6 +112,19 @@ class PlatformTest(unittest.TestCase):
         self.assertIn("db: image mcr.microsoft.com/mssql/server:2022-latest has no linux/arm64 build "
                       "(it has linux/amd64)", problems[0])
         self.assertIn("the Copilot cloud agent", problems[0])
+
+    def test_a_single_arch_image_without_a_manifest_list_is_caught(self):
+        # M7 write slice: 2022-CU16-ubuntu-22.04 is one manifest, no list; the check said "OK" and `up` failed late
+        single = {"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                  "config": {"digest": "sha256:x"}, "layers": []}
+        verbose = {"Ref": "mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04",
+                   "Descriptor": {"platform": {"architecture": "amd64", "os": "linux"}}}
+        with self.docker(manifest=single, verbose=verbose):
+            problems = svc.platform_problems(self.services, pathlib.Path("."))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("has no linux/arm64 build (it has linux/amd64)", problems[0])
+        with self.docker(arch="x86_64", manifest=single, verbose=verbose):
+            self.assertEqual(svc.platform_problems(self.services, pathlib.Path(".")), [])
 
     def test_a_matching_image_a_chosen_platform_a_build_or_an_unreadable_manifest_makes_no_claim(self):
         with self.docker(arch="x86_64"):

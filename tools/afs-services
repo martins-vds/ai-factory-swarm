@@ -107,19 +107,37 @@ def docker_arch():
     return ARCH.get(arch, arch) or None
 
 
-def image_platforms(image):
-    """The linux architectures an image's manifest list offers, read from the registry without pulling; None when
-    unknown (no manifest list, or it can't be read)."""
-    r = subprocess.run(["docker", "manifest", "inspect", image], capture_output=True, text=True)
+def _json(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         return None
     try:
-        doc = json.loads(r.stdout)
+        return json.loads(r.stdout)
     except ValueError:
         return None
-    archs = {m.get("platform", {}).get("architecture") for m in doc.get("manifests") or []
-             if (m.get("platform") or {}).get("os", "linux") == "linux"}
+
+
+def image_platforms(image):
+    """The linux architectures an image offers, read from the registry without pulling; None when unknown.
+
+    A multi-arch tag has a manifest list (`manifests`, one platform each). A single-arch tag has one manifest and
+    no list: its platform is in `docker manifest inspect -v`'s Descriptor (M7: SQL Server 2022's tag is
+    amd64-only; reading lists only, the check passed it on an ARM machine and `up` failed late with
+    `exec format error`). A pulled image's own Architecture is the last resort."""
+    doc = _json(["docker", "manifest", "inspect", image])
+    if isinstance(doc, dict) and doc.get("manifests"):
+        archs = {m.get("platform", {}).get("architecture") for m in doc["manifests"]
+                 if (m.get("platform") or {}).get("os", "linux") == "linux"}
+    else:
+        verbose = _json(["docker", "manifest", "inspect", "-v", image])
+        entries = verbose if isinstance(verbose, list) else [verbose] if isinstance(verbose, dict) else []
+        archs = {((e.get("Descriptor") or {}).get("platform") or {}).get("architecture") for e in entries}
+        if not archs - {None}:
+            local = subprocess.run(["docker", "image", "inspect", "--format", "{{.Architecture}}", image],
+                                   capture_output=True, text=True)
+            archs = {local.stdout.strip()} if local.returncode == 0 else set()
     archs.discard(None)
+    archs.discard("")
     archs.discard("unknown")              # attestation manifests
     return archs or None
 
