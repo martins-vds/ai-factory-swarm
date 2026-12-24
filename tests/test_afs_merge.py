@@ -16,6 +16,7 @@ REPO = "o/t"
 class FakeGitHub:
     def __init__(self, pr, open_prs=(), checks=(("Gates", "success"), (am.VERIFIED, "success")), runs=()):
         self.pr, self.open, self.checks, self.runs, self.merged = pr, list(open_prs), checks, list(runs), []
+        self.parents = {}
 
     def api(self, path, method="GET", fields=None):
         if method == "PUT":
@@ -25,6 +26,8 @@ class FakeGitHub:
             return {"default_branch": "main"}
         if path.startswith(f"repos/{REPO}/pulls/"):
             return self.pr
+        if path.startswith(f"repos/{REPO}/issues/"):
+            return {"parent_issue_url": f"https://api.github.com/repos/{REPO}/issues/{self.parents.get(int(path.rsplit('/', 1)[1]), '')}"}
         if "/check-runs" in path:
             return {"check_runs": [{"name": n, "status": "completed" if c else "in_progress", "conclusion": c}
                                    for n, c in self.checks]}
@@ -36,15 +39,17 @@ class FakeGitHub:
         return self.open
 
 
-def pr(n=5, base="main", head="w", draft=False, state="open"):
-    return {"number": n, "state": state, "draft": draft, "base": {"ref": base}, "head": {"ref": head, "sha": "abc"}}
+def pr(n=5, base="main", head="w", draft=False, state="open", body=""):
+    return {"number": n, "state": state, "draft": draft, "base": {"ref": base}, "head": {"ref": head, "sha": "abc"},
+            "body": body}
 
 
 class AfsMergeTest(unittest.TestCase):
     def run_merge(self, fake, kind="work"):
         am.api, am.paged = fake.api, fake.paged
         try:
-            merge = {"work": am.merge_work, "verifier": am.merge_verifier, "recordings": am.merge_recordings}[kind]
+            merge = {"work": am.merge_work, "verifier": am.merge_verifier, "recordings": am.merge_recordings,
+                     "continuation": am.merge_continuation}[kind]
             return merge(REPO, 5, dry_run=True) if kind != "work" else merge(REPO, 5), None
         except am.Refused as e:
             return None, str(e)
@@ -102,6 +107,26 @@ class RecordingsMergeTest(AfsMergeTest):
     def test_work_mode_points_a_stacked_recordings_pr_at_the_recordings_mode(self):
         err = self.run_merge(FakeGitHub(pr(base="copilot/characterize", head="afs/recordings-1")))[1]
         self.assertIn("afs-merge recordings", err)
+
+
+class ContinuationMergeTest(AfsMergeTest):
+    """M7: the Characterizer's continuation (#87, Fixes #86, a sub-issue of #82) sat on #83 (Fixes #82)."""
+
+    def fake(self, body, parents):
+        f = FakeGitHub(pr(base="copilot/characterize", head="copilot/finish", body=body),
+                       open_prs=[pr(n=83, head="copilot/characterize", body="Fixes #82")])
+        f.parents = parents
+        return f
+
+    def test_a_sub_issues_pr_merges_into_the_work_branch(self):
+        out, err = self.run_merge(self.fake("Fixes #86", {86: 82}), "continuation")
+        self.assertIsNone(err)
+        self.assertIn("would merge into `copilot/characterize` (work PR #83)", out)
+
+    def test_it_refuses_the_ticket_itself_an_unrelated_issue_or_none(self):
+        self.assertIn("the work ticket itself", self.run_merge(self.fake("Fixes #82", {}), "continuation")[1])
+        self.assertIn("isn't a sub-issue", self.run_merge(self.fake("Fixes #90", {90: 70}), "continuation")[1])
+        self.assertIn("closes no issue", self.run_merge(self.fake("", {}), "continuation")[1])
 
 
 if __name__ == "__main__":
