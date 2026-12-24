@@ -33,6 +33,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+try:  # re-run under the pinned venv if this Python lacks this tool's modules (afs_python.py, beside it)
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+    import afs_python
+    afs_python.ensure("yaml", "jsonschema")
+except ImportError:
+    pass
 
 HERE = pathlib.Path(__file__).resolve().parent
 LOCAL_OUT = ".afs-graphs"
@@ -167,7 +173,7 @@ def understand(a, analyze, out, events):
 
 
 def graphify(a, analyze, work):
-    exe = a.graphify or os.environ.get("AFS_GRAPHIFY") or shutil.which("graphify")
+    exe = a.graphify or os.environ.get("AFS_GRAPHIFY") or installed_graphify() or shutil.which("graphify")
     if not exe:
         raise BuildError("Graphify isn't installed (AFS_GRAPHIFY; afs-session-setup's `graphify` step installs the "
                          "pinned one)")
@@ -310,6 +316,17 @@ def build(a):
     say(f"done: {out} ({'deterministic' if a.deterministic else 'full'}, {ident[:12]})")
     print(f"AFS_GRAPH_ID={ident}")
     return out
+
+
+def installed_graphify():
+    """Where afs-session-setup's `graphify` step installs it, found on disk: a dispatched sub-agent doesn't inherit
+    the session's AFS_GRAPHIFY (M7), and must not build its own."""
+    here = pathlib.Path.cwd().resolve()
+    for d in (*[p / ".afs-local" for p in (here, *here.parents)], pathlib.Path.home() / ".afs"):
+        exe = d / "graphify-venv/bin/graphify"
+        if exe.is_file():
+            return str(exe)
+    return None
 
 
 def main(argv=None):

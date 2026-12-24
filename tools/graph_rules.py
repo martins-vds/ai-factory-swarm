@@ -72,6 +72,12 @@ import json
 import pathlib
 import re
 
+try:  # re-run under the pinned venv if this Python lacks this tool's modules (afs_python.py, beside it)
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+    import afs_python
+    afs_python.ensure("yaml", "jsonschema")
+except ImportError:
+    pass
 import yaml
 
 SKIP_DIRS = {".git", "bin", "obj", "node_modules", ".venv", "venv", "__pycache__", ".migration"}

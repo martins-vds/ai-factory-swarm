@@ -67,6 +67,12 @@ import sys
 import concurrent.futures
 import tempfile
 import xml.etree.ElementTree as ET
+try:  # re-run under the pinned venv if this Python lacks this tool's modules (afs_python.py, beside it)
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+    import afs_python
+    afs_python.ensure("yaml")
+except ImportError:
+    pass
 
 SPEC_TOOL = pathlib.Path(__file__).resolve().parent / "afs-spec"   # installed next to this tool
 DEFAULT_EXCLUDE = ["*/migrations/*", "*/settings.py", "*/settings/*", "*/wsgi.py", "*/asgi.py",
