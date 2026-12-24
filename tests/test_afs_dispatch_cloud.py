@@ -1,0 +1,74 @@
+"""afs-dispatch-cloud: a cloud dispatch is an issue assigned to Copilot with the role as its custom agent
+(ADR-0110; M7: the orchestrator improvised `gh agent-task create`, so the Characterizer's PR had no issue)."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+FAKE_GH = r'''#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+data = sys.stdin.read() if "--input" in a else ""
+open(os.environ["GH_LOG"], "a").write(json.dumps({"argv": a, "data": json.loads(data) if data else None}) + "\n")
+path = a[1] if a[0] == "api" else ""
+if a[:2] == ["repo", "view"]:
+    print("o/r")
+elif path == "repos/o/r":
+    print(json.dumps({"default_branch": "main"}))
+elif path == "repos/o/r/issues" and "POST" in a:
+    print(json.dumps({"number": 81, "id": 9081}))
+elif path.startswith("repos/o/r/issues/") and path.count("/") == 4:
+    print(json.dumps({"number": int(path.rsplit("/", 1)[1])}))
+else:
+    print("{}")
+'''
+
+
+class DispatchCloud(unittest.TestCase):
+    def setUp(self):
+        self.d = pathlib.Path(tempfile.mkdtemp())
+        (self.d / "gh").write_text(FAKE_GH)
+        (self.d / "gh").chmod(0o755)
+        self.log = self.d / "gh.log"
+
+    def run_d(self, *args):
+        env = dict(os.environ, PATH=f"{self.d}:{os.environ['PATH']}", GH_LOG=str(self.log))
+        r = subprocess.run([sys.executable, str(ROOT / "tools/afs-dispatch-cloud"), *args], capture_output=True,
+                           text=True, env=env, cwd=self.d)
+        calls = [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
+        return r, calls
+
+    def test_an_existing_issue_is_assigned_with_the_role_as_custom_agent(self):
+        r, calls = self.run_d("characterizer", "--issue", "70")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        assign = next(c for c in calls if c["argv"][1].endswith("/assignees"))
+        self.assertEqual(assign["argv"][1], "repos/o/r/issues/70/assignees")
+        self.assertEqual(assign["data"]["assignees"], ["copilot-swe-agent[bot]"])
+        self.assertEqual(assign["data"]["agent_assignment"]["custom_agent"], "afs-characterizer")
+        self.assertEqual(assign["data"]["agent_assignment"]["base_branch"], "main")
+        self.assertIn("AFS-RESULT tool=dispatch-cloud role=afs-characterizer issue=70 base=main", r.stdout)
+
+    def test_with_a_parent_the_ticket_is_opened_and_linked_first(self):
+        body = self.d / "body.md"
+        body.write_text("Characterize the write flows.\n\nAFS-SCOPE: .migration/characterization/\n")
+        r, calls = self.run_d("afs-characterizer", "--parent", "70", "--title", "Characterize writes",
+                              "--body-file", str(body), "--base", "feature")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        paths = [c["argv"][1] for c in calls if c["argv"][0] == "api"]
+        self.assertLess(paths.index("repos/o/r/issues"), paths.index("repos/o/r/issues/70/sub_issues"))
+        link = next(c for c in calls if c["argv"][1] == "repos/o/r/issues/70/sub_issues")
+        self.assertEqual(link["data"], {"sub_issue_id": 9081})
+        assign = next(c for c in calls if c["argv"][1] == "repos/o/r/issues/81/assignees")
+        self.assertEqual(assign["data"]["agent_assignment"]["base_branch"], "feature")
+
+    def test_exactly_one_of_issue_or_parent(self):
+        r, _ = self.run_d("afs-characterizer")
+        self.assertNotEqual(r.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

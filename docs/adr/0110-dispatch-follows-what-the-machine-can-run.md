@@ -39,3 +39,13 @@ Until now, choosing local or cloud for each agent was the orchestrator's judgmen
 - A misrouted local agent can't merge untested work: the gates it skipped run in CI.
 - An alternative for arm64 is to point Docker at a remote amd64 host (`DOCKER_HOST` or a Docker context). Then
   the services run and nothing is routed. That's operator infrastructure, and this design works alongside it.
+
+## Amendment: the cloud dispatch is a tool
+On its first cloud dispatch, the orchestrator was pointed to `agents/README.md`, which isn't installed in
+targets. It improvised `gh agent-task create`. The Characterizer ran, but its PR (stand-in #80) was tied to no
+issue and authored by the operator.
+
+`afs-dispatch-cloud ROLE --issue N` now does the documented assignment: the issue is assigned to
+`copilot-swe-agent[bot]` with `agent_assignment.custom_agent` set to the role, `base_branch`, and optionally
+`model`. With `--parent N --title T --body-file F`, it first opens the ticket and links it as a sub-issue.
+`afs-where`'s cloud answer names the command, and the orchestrator's rule says to use it.

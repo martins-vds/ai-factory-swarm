@@ -69,7 +69,7 @@ The operator's request; once started: `.migration/source.lock`, `.migration/prof
    Then coordinate final UAT and cutover readiness with the operator.
 
 ## Rules
-- Dispatch where `afs-where <role>` says: `local`, or `cloud` (assign to Copilot, agents/README.md).
+- Dispatch where `afs-where <role>` says: `local`, or `cloud` with `afs-dispatch-cloud`.
 - Merge only with `afs-merge` (ADR-0047); CI then refreshes the stacks.
 - Every human gate stays human: setup PR, capability gaps, slice plan, PR merges, quirks, deferrals,
   slice checks, UAT, cutover. You prepare; humans decide.

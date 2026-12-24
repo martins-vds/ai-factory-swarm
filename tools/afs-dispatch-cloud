@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""afs-dispatch-cloud — dispatch an agent to the Copilot coding agent the documented way: on its own issue (ADR-0110).
+
+  afs-dispatch-cloud ROLE --issue N [--base BRANCH] [--model M] [--instructions TEXT]
+  afs-dispatch-cloud ROLE --parent N --title TITLE --body-file FILE [--base ...]   open the ticket first
+
+A cloud dispatch is an issue assigned to `copilot-swe-agent[bot]` with `agent_assignment.custom_agent` set to the
+role (agents/README.md, "Where each role can run"). The PR Copilot opens is connected to that issue, so the ticket
+guard, the return contract and the reconciliation can follow it. In M7 the orchestrator had only a pointer to
+agents/README.md, which isn't installed in targets; it improvised `gh agent-task create`, so the Characterizer's
+PR was tied to no issue and authored by the operator. This does the assignment, and nothing else.
+
+* With --parent, it first opens the ticket (TITLE, the body from FILE, which should carry the `AFS-SCOPE:` lines
+  the role needs) and links it as a sub-issue of N. With --issue, the issue must already exist.
+* It never re-assigns a work ticket to a Verifier (agents/README.md): for an audit, open a "Verify <ticket>
+  (PR #N)" issue with --parent and set --base to the work PR's head branch.
+* It runs under the operator's `gh` sign-in, which the assignment needs (a person's token), and prints the issue.
+"""
+import argparse
+import json
+import pathlib
+import subprocess
+import sys
+
+COPILOT = "copilot-swe-agent[bot]"
+
+
+def gh(path, method="GET", data=None):
+    cmd = ["gh", "api", path, "-X", method]
+    if data is not None:
+        cmd += ["--input", "-"]
+    r = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"afs-dispatch-cloud: gh api {method} {path} failed: {(r.stderr or r.stdout).strip()[:300]}")
+    return json.loads(r.stdout) if r.stdout.strip() else {}
+
+
+def repo_of():
+    r = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+                       capture_output=True, text=True)
+    if r.returncode or not r.stdout.strip():
+        raise SystemExit("afs-dispatch-cloud: can't tell the repository; pass --repo OWNER/REPO")
+    return r.stdout.strip()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("role", help="the custom agent, e.g. afs-characterizer")
+    ap.add_argument("--issue", type=int, help="the existing issue to assign")
+    ap.add_argument("--parent", type=int, help="open a new ticket as a sub-issue of this one")
+    ap.add_argument("--title")
+    ap.add_argument("--body-file")
+    ap.add_argument("--base", help="the branch Copilot works from (default: the repository's default branch)")
+    ap.add_argument("--model", help="pin the model (ADR-0060)")
+    ap.add_argument("--instructions", default="Follow the issue body and your agent's procedure.")
+    ap.add_argument("--repo")
+    a = ap.parse_args(argv)
+    role = a.role if a.role.startswith("afs-") else f"afs-{a.role}"
+    if bool(a.issue) == bool(a.parent):
+        ap.error("give exactly one of --issue N or --parent N (with --title and --body-file)")
+    repo = a.repo or repo_of()
+    if a.parent:
+        if not (a.title and a.body_file):
+            ap.error("--parent needs --title and --body-file")
+        body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
+        issue = gh(f"repos/{repo}/issues", "POST", {"title": a.title, "body": body})
+        gh(f"repos/{repo}/issues/{a.parent}/sub_issues", "POST", {"sub_issue_id": issue["id"]})
+        number = issue["number"]
+        print(f"afs-dispatch-cloud: opened #{number} under #{a.parent}")
+    else:
+        number = a.issue
+        issue = gh(f"repos/{repo}/issues/{number}")
+        if issue.get("pull_request"):
+            raise SystemExit(f"afs-dispatch-cloud: #{number} is a pull request; assign an issue")
+    base = a.base or gh(f"repos/{repo}")["default_branch"]
+    assignment = {"target_repo": repo, "base_branch": base, "custom_agent": role,
+                  "custom_instructions": a.instructions}
+    if a.model:
+        assignment["model"] = a.model
+    gh(f"repos/{repo}/issues/{number}/assignees", "POST", {"assignees": [COPILOT], "agent_assignment": assignment})
+    print(f"afs-dispatch-cloud: assigned #{number} to the Copilot coding agent as {role} on {base}; its PR will be "
+          "connected to the issue")
+    print(f"AFS-RESULT tool=dispatch-cloud role={role} issue={number} base={base}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

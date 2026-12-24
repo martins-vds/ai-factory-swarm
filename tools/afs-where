@@ -40,8 +40,9 @@ def where(role, env=None):
         return "local", f"{role} runs no tests in its own session"
     if env.get("AFS_LOCAL_SERVICES") == "unavailable":
         reason = env.get("AFS_LOCAL_SERVICES_REASON") or "the test services can't run on this machine"
-        return "cloud", (f"{role} needs the test services, which can't run here ({reason}): assign its issue to "
-                         "the Copilot coding agent (agents/README.md)")
+        return "cloud", (f"{role} needs the test services, which can't run here ({reason}): dispatch it with "
+                         f"`afs-dispatch-cloud {role} --issue N` (or `--parent N --title T --body-file F` to open "
+                         "its ticket first)")
     return "local", "the test services run in this session" if env.get("AFS_LOCAL_SERVICES") == "ok" else \
         "no orchestrated-session check (AFS_LOCAL_SERVICES unset)"
 
