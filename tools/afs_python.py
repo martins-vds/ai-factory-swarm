@@ -31,6 +31,19 @@ def candidates(cwd=None):
     yield pathlib.Path.home() / ".afs/venv/bin/python"
 
 
+def is_running(candidate):
+    """Whether `candidate` is the interpreter running now. A venv's `bin/python` is usually a symlink to the base
+    interpreter (uv, and the stdlib `venv` on Linux); what makes it the venv is the `pyvenv.cfg` beside it, so it
+    must be compared as a venv, by its folder against `sys.prefix`, never by its resolved path. Comparing resolved
+    paths skipped the pinned venv whenever the bare `python` was its base interpreter (M7: the Auditor, still)."""
+    if os.path.abspath(candidate) == os.path.abspath(sys.executable):
+        return True
+    venv = pathlib.Path(candidate).parent.parent
+    if (venv / "pyvenv.cfg").is_file():
+        return venv.resolve() == pathlib.Path(sys.prefix).resolve()
+    return pathlib.Path(candidate).resolve() == pathlib.Path(sys.executable).resolve()
+
+
 def ensure(*modules):
     modules = modules or NEEDED
     missing = [m for m in modules if importlib.util.find_spec(m) is None]
@@ -40,9 +53,8 @@ def ensure(*modules):
     if os.environ.get(REEXEC):           # already re-run once: don't loop
         raise SystemExit(f"{tool}: the pinned Python ({sys.executable}) has no {', '.join(missing)}; rerun "
                          "afs-session-setup's `python` step")
-    me = pathlib.Path(sys.executable).resolve()
     for c in candidates():
-        if c.is_file() and c.resolve() != me:
+        if c.is_file() and not is_running(c):
             os.environ[REEXEC] = "1"
             os.execv(str(c), [str(c), *sys.argv])
     raise SystemExit(f"{tool}: this Python ({sys.executable}) has no {', '.join(missing)}, and no pinned venv was "

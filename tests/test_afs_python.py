@@ -65,5 +65,26 @@ class PinnedPython(unittest.TestCase):
         self.assertIn("rerun afs-session-setup's `python` step", r.stderr)
 
 
+class SymlinkedVenv(unittest.TestCase):
+    """M7: `.afs-local/venv/bin/python` is a symlink to the base interpreter; ensure() resolved it, took it for the
+    running Python, and skipped it, so the Auditor's tools never reached the venv's modules."""
+
+    def test_a_venv_whose_python_links_to_the_running_interpreter_is_used(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        venv = d / ".afs-local/venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", "--symlinks", str(venv)], check=True)
+        self.assertTrue((venv / "bin/python").is_symlink())
+        site = next(venv.glob("lib/python*/site-packages"))
+        (site / "afs_only_in_the_venv.py").write_text("VALUE = 1\n")
+        tool = d / "tool.py"
+        tool.write_text(TOOL.format(tools=str(ROOT / "tools"), mods='"afs_only_in_the_venv"'))
+        base = pathlib.Path(sys.executable).resolve()        # the bare interpreter the venv links to
+        env = {k: v for k, v in os.environ.items() if k not in ("AFS_PYTHON", "VIRTUAL_ENV", "AFS_PYTHON_REEXEC")}
+        env["HOME"] = str(d)
+        r = subprocess.run([str(base), str(tool)], capture_output=True, text=True, env=env, cwd=d)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"ran under {venv / 'bin/python'}", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
