@@ -4,6 +4,7 @@
   afs-merge work     --repo OWNER/NAME --pr N [--dry-run]
   afs-merge verifier   --repo OWNER/NAME --pr N [--dry-run]   (run in a clone whose `origin` it may push to)
   afs-merge recordings --repo OWNER/NAME --pr N [--dry-run]   (likewise)
+  afs-merge continuation --repo OWNER/NAME --pr N [--dry-run] (likewise)
 
 The operator decides that a PR merges; this tool decides how, and refuses the ways that went wrong:
 
@@ -23,6 +24,10 @@ The operator decides that a PR merges; this tool decides how, and refuses the wa
   its PR can't merge first (M7: the write slice's #84 sat on #83 with no way in). It refuses a PR whose head isn't
   an `afs/recordings-` branch, one that targets the default branch (merge that with `work`), or a base that isn't
   an open PR's head.
+* **continuation** merges the PR of a fix or continuation issue (agents/README.md: a fresh worker on its own
+  sub-issue of the ticket, with `base_branch` set to the work PR's head) into that work branch, the same way. It
+  refuses unless the PR closes an issue whose parent is an issue the work PR closes, which is what keeps the work
+  ticket itself from being closed by a stacked merge (pilot HR-04A/B; M7: the write slice's #87 on #83).
 
 Exit 0 merged (or would merge, with --dry-run), 1 refused (the reason is printed), 2 usage or API error.
 Standard library plus git and gh.
@@ -105,12 +110,40 @@ def merge_work(repo, number, dry_run=False):
     above = stacked_on(repo, pr["head"]["ref"], number)
     if above:
         raise Refused(f"open PRs are stacked on #{number}: {', '.join(f'#{n}' for n in above)}. Merge "
-                      f"(`afs-merge verifier` or `afs-merge recordings`) or close them first")
+                      f"(`afs-merge verifier`, `recordings` or `continuation`) or close them first")
     checks_green(repo, pr["head"]["sha"])
     if dry_run:
         return f"#{number} would merge into `{default}`"
     api(f"repos/{repo}/pulls/{number}/merge", "PUT", {"merge_method": "merge", "sha": pr["head"]["sha"]})
     return f"#{number} merged into `{default}`"
+
+
+CLOSES = __import__("re").compile(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)")
+
+
+def closes(pr):
+    return {int(n) for n in CLOSES.findall(pr.get("body") or "")}
+
+
+def merge_continuation(repo, number, dry_run=False):
+    pr = api(f"repos/{repo}/pulls/{number}")
+    base = pr["base"]["ref"]
+    work = [p for p in paged(f"repos/{repo}/pulls?state=open&per_page=100") if p["head"]["ref"] == base]
+    if not work:
+        raise Refused(f"`{base}` isn't the head of an open work PR")
+    tickets = closes(work[0])
+    mine = closes(pr)
+    if not mine:
+        raise Refused(f"#{number} closes no issue: a continuation PR comes from its own sub-issue of the ticket")
+    for n in sorted(mine):
+        if n in tickets:
+            raise Refused(f"#{number} closes #{n}, the work ticket itself: dispatch a sub-issue instead "
+                          "(afs-dispatch-cloud --parent)")
+        parent = (api(f"repos/{repo}/issues/{n}").get("parent_issue_url") or "").rsplit("/", 1)[-1]
+        if not parent.isdigit() or int(parent) not in tickets:
+            raise Refused(f"#{n}, which #{number} closes, isn't a sub-issue of the ticket work PR "
+                          f"#{work[0]['number']} closes ({', '.join(f'#{t}' for t in sorted(tickets)) or 'none'})")
+    return merge_verifier(repo, number, dry_run, what="continuation PR", pr=pr)
 
 
 def merge_recordings(repo, number, dry_run=False):
@@ -150,13 +183,14 @@ def merge_verifier(repo, number, dry_run=False, what="Verifier PR", pr=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("kind", choices=["work", "verifier", "recordings"])
+    ap.add_argument("kind", choices=["work", "verifier", "recordings", "continuation"])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--pr", type=int, required=True)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     try:
-        merge = {"work": merge_work, "verifier": merge_verifier, "recordings": merge_recordings}[a.kind]
+        merge = {"work": merge_work, "verifier": merge_verifier, "recordings": merge_recordings,
+                 "continuation": merge_continuation}[a.kind]
         print(merge(a.repo, a.pr, a.dry_run))
         return 0
     except Refused as e:

@@ -36,10 +36,12 @@ edit its PR description after opening it, and it has no user token. So:
   re-assigned ticket closes when the Verifier's PR lands on the work branch, before the work reaches
   `main` (pilot HR-04A/B). A stacked merge can still close the work ticket; the AFS ticket guard reopens
   any ticket whose fixing PR into `main` is still open (ADR-0029).
-- **Changes after a review:** dispatch a fresh worker on its own fix issue ("Fix <ticket> findings (PR #N)",
+- **Changes after a review, or finishing interrupted work:** dispatch a fresh worker on its own fix issue ("Fix <ticket> findings (PR #N)",
   a sub-issue of the ticket) with `base_branch` set to the work PR's head branch. An `@copilot` mention on
   the PR may continue the session or may be ignored (pilot HR-04C: two mentions never started one), and
-  a fresh session from the findings is the rule anyway ("restart, don't stretch").
+  a fresh session from the findings is the rule anyway ("restart, don't stretch"). `afs-dispatch-cloud ROLE
+  --parent <ticket> --base <work branch>` dispatches it, and `afs-merge continuation` merges its PR into the work
+  branch.
 - **Merging (ADR-0047):** `afs-merge verifier --repo <r> --pr <n>` merges an audit Verifier's PR into
   the work branch with `git merge --no-ff`; `afs-merge work --repo <r> --pr <n>` merges a work PR into the
   default branch only when it isn't stacked, nothing is stacked on it, every check is green and the

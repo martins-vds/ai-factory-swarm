@@ -37,3 +37,14 @@ was broken at least once:
 - The operator still decides every merge and approves every workflow run. The tool only refuses the
   unsafe ways, and it doesn't approve runs.
 - A new CI job (`Concurrent work owns distinct files`) runs on agent PRs. It needs `gh` and the job's token.
+
+## Amendment (M7, write slice): recordings and continuation PRs
+`agents/README.md` dispatches two kinds of PR onto a work branch besides an audit Verifier's: the record
+workflow's (ADR-0104) and a fix or continuation sub-issue's. Nothing merged them back. On the stand-in, #84 and
+then #87 sat on the Characterizer's #83.
+- `afs-merge recordings` merges an `afs/recordings-<run>` PR into the open branch it targets.
+- `afs-merge continuation` merges a PR that closes a sub-issue of the ticket the work PR closes. It refuses a PR
+  that closes the work ticket itself, because a stacked merge would close that ticket early (pilot HR-04A/B).
+  It also refuses a PR that closes an unrelated issue, or none.
+
+Both merge with `git merge --no-ff`, as `verifier` does.
