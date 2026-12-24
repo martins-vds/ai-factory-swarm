@@ -26,6 +26,7 @@ warns, and one more than 30 days past due fails. `--deferrals --comment` (daily 
 
 Residual risk (ADR-0031): a session holding the approver's own GitHub login could submit the review.
 Agents must never do that; the review is the approver's act alone.
+A local orchestrator opens its PRs as the AFS GitHub App (afs-gh, ADR-0107), so their author is never the approver.
 Uses git, PyYAML and `gh api`.
 """
 import argparse

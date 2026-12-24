@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""afs-gh — the `gh` a local orchestrator session runs: `gh pr create` as the AFS GitHub App, the rest as you (M7).
+
+afs-orchestrate puts this first on the session's PATH as `gh`. A PR the orchestrator opens under the operator's
+own login can't be approved by the operator (GitHub refuses a review from the PR's author), so the slice's sign-off
+(check_signoff.py: an approving review by a profile approver) could never be given when the approver is the
+operator. So:
+
+* `gh pr create ...` runs with an installation token from the AFS GitHub App (afs_app_token.py): the PR's author
+  is the App, and the operator approves it as a reviewer.
+* Everything else (issues, assigning Copilot, merges, API calls) runs as the operator's own `gh`, unchanged:
+  assigning the Copilot coding agent needs a person's token.
+
+The App is AFS_APP_CLIENT_ID with the private key file AFS_APP_PRIVATE_KEY_FILE (the operator's own file; see
+docs/operator-setup.md). AFS_REAL_GH is the real gh. The repository is the clone's (`gh repo view`), or --repo.
+"""
+import os
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def real_gh():
+    gh = os.environ.get("AFS_REAL_GH")
+    if not gh:
+        sys.exit("afs-gh: AFS_REAL_GH isn't set (afs-orchestrate sets it to the real gh)")
+    return gh
+
+
+def repo_of(args, gh):
+    if "--repo" in args:
+        return args[args.index("--repo") + 1]
+    if "-R" in args:
+        return args[args.index("-R") + 1]
+    r = subprocess.run([gh, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"afs-gh: can't tell the repository for `gh pr create`: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    gh = real_gh()
+    env = dict(os.environ)
+    if args[:2] == ["pr", "create"]:
+        token = os.environ.get("AFS_APP_TOKEN")             # given (tests, a pre-minted token), else minted
+        if not token:
+            client, key = os.environ.get("AFS_APP_CLIENT_ID"), os.environ.get("AFS_APP_PRIVATE_KEY_FILE")
+            if not (client and key):
+                sys.exit("afs-gh: `gh pr create` needs the AFS GitHub App (AFS_APP_CLIENT_ID and "
+                         "AFS_APP_PRIVATE_KEY_FILE): a PR opened under your own login can't be signed off by you "
+                         "(docs/operator-setup.md)")
+            sys.path.insert(0, str(HERE))
+            import afs_app_token
+            try:
+                cache = pathlib.Path(os.environ.get("AFS_HOME", ".afs-local")) / "app-token.json"
+                token = afs_app_token.mint(client, key, repo_of(args, gh), cache=cache)
+            except afs_app_token.AppTokenError as e:
+                sys.exit(f"afs-gh: couldn't get a token from the AFS GitHub App: {e}")
+        env["GH_TOKEN"] = token
+        env.pop("GITHUB_TOKEN", None)
+        print("afs-gh: opening the PR as the AFS GitHub App, so you can approve it as a reviewer", file=sys.stderr)
+    os.execve(gh, [gh, *args], env)
+
+
+if __name__ == "__main__":
+    main()

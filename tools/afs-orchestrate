@@ -54,6 +54,28 @@ def exclude(root, pattern):
             f.write(f"# afs-orchestrate (ADR-0106)\n{pattern}\n")
 
 
+def install_gh_shim(home, env):
+    """With the AFS GitHub App configured, `gh pr create` in this session runs as the App (afs-gh), so the operator
+    can approve the PRs it opens; without it, say what that costs (M7: the stand-in's acceptance PR, opened under
+    the approver's own login, could never be signed off)."""
+    real = shutil.which("gh", path=env["PATH"])
+    if not (env.get("AFS_APP_CLIENT_ID") and env.get("AFS_APP_PRIVATE_KEY_FILE")):
+        print("afs-orchestrate: warning: the AFS GitHub App isn't configured here (AFS_APP_CLIENT_ID, "
+              "AFS_APP_PRIVATE_KEY_FILE), so the PRs this session opens are yours, and you can't approve your own "
+              "PR: a slice's sign-off (an approver's review) needs them opened as the App (docs/operator-setup.md)",
+              file=sys.stderr)
+        return
+    if not real:
+        return
+    shim = home / "gh-shim"
+    shim.mkdir(parents=True, exist_ok=True)
+    (shim / "gh").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE / "afs-gh"}" "$@"\n', encoding="utf-8")
+    (shim / "gh").chmod(0o755)
+    env.update(AFS_REAL_GH=real, AFS_HOME=str(home))
+    env["PATH"] = os.pathsep.join([str(shim), env["PATH"]])
+    print("afs-orchestrate: `gh pr create` runs as the AFS GitHub App in this session (afs-gh)", flush=True)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     rest = []
@@ -93,6 +115,7 @@ def main(argv=None):
         print(f"afs-orchestrate: no rtk on the session's PATH after setup ({home}/bin); the target's RTK hook would "
               "deny every tool call", file=sys.stderr)
         return 1
+    install_gh_shim(home, env)
     copilot = shutil.which("copilot", path=env["PATH"])
     if not copilot:
         print("afs-orchestrate: the Copilot CLI (copilot) isn't installed; see docs/operator-setup.md", file=sys.stderr)

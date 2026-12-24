@@ -76,6 +76,19 @@ Or use **Settings → Secrets and variables → Actions**: the **Variables** tab
 **Secrets** tab for `AFS_APP_PRIVATE_KEY`, pasting the whole `.pem` file including its BEGIN and END lines.
 Then delete the downloaded `.pem`, or keep it in a password manager.
 
+**On your own machine, for the Program Orchestrator (ADR-0107).** A PR opened under your own login can't be
+approved by you, so a slice's sign-off could never be given on the PRs a local orchestrator opens. With the app
+configured, `afs-orchestrate` opens them as the app instead. Keep the `.pem` somewhere private on the machine,
+outside any repository, and set:
+
+```bash
+export AFS_APP_CLIENT_ID="<Client ID>"
+export AFS_APP_PRIVATE_KEY_FILE="$HOME/.config/afs/the-app.private-key.pem"   # chmod 600
+```
+
+`afs-orchestrate` then says "`gh pr create` runs as the AFS GitHub App in this session". Without them it warns
+that the PRs are opened under your login, which you then cannot approve.
+
 **Check it.** **Actions → AFS stack refresh → Run workflow.** The log says "Pushing with a token from the AFS
 GitHub App". With no stacked PRs, it reports none and passes. When it's green, delete the old `AFS_STACK_TOKEN`
 secret if the repository has one. The workflow still uses that secret, with a warning, when the app isn't set up.
