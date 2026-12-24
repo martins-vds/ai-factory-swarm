@@ -18,6 +18,10 @@ endpoint with the same verb and the same path, ignoring:
 Only a unique match is applied. The entry point becomes the endpoint's exact name, and the model's label is kept as
 `domainMeta.entryPointLabel`. An entry point that is a file path (as the domain-coverage request writes them)
 isn't a route, and is left alone.
+
+The domain graph may also hold endpoint nodes of its own, under the same labels. The graph gate reads both graphs,
+so each was an entry point owned by no slice (run 51485219274). One that names a knowledge-graph endpoint is merged
+into it: its edges point at the knowledge graph's node, and the duplicate goes.
 """
 import json
 import pathlib
@@ -70,6 +74,41 @@ def align(knowledge, domain):
     return changed
 
 
+def merge_endpoints(knowledge, domain):
+    """A domain-graph endpoint (or command) that names a knowledge-graph endpoint is that endpoint: the domain
+    graph's edges are pointed at the knowledge graph's node and the duplicate is dropped. The graph gate reads both
+    graphs, so a duplicate was an entry point owned by no slice and reaching no data (M7: run 51485219274 failed on
+    `GET /books` and `GET /books/{id}`, the LLM's labels for `/api/books…`). One that matches nothing stays, for the
+    gate to judge. Returns how many were merged."""
+    endpoints = [(n["id"], n["name"], parse(n["name"])) for n in knowledge.get("nodes") or []
+                 if n.get("type") in ("endpoint", "command") and parse(n.get("name"))]
+    redirect = {}
+    for node in domain.get("nodes") or []:
+        if node.get("type") not in ("endpoint", "command"):
+            continue
+        mine = parse(node.get("name"))
+        if mine is None:
+            continue
+        hits = [(i, name) for i, name, ep in endpoints if matches(mine, ep)]
+        if len(hits) > 1 and mine[0]:
+            hits = [h for h in hits if parse(h[1])[0] == mine[0]] or hits
+        if len(hits) == 1 and hits[0][0] != node["id"]:
+            redirect[node["id"]] = hits[0][0]
+    if not redirect:
+        return 0
+    domain["nodes"] = [n for n in domain["nodes"] if n.get("id") not in redirect]
+    seen, edges = set(), []
+    for e in domain.get("edges") or []:
+        e = dict(e, source=redirect.get(e.get("source"), e.get("source")),
+                 target=redirect.get(e.get("target"), e.get("target")))
+        key = (e["source"], e["target"], e.get("type"))
+        if e["source"] != e["target"] and key not in seen:
+            seen.add(key)
+            edges.append(e)
+    domain["edges"] = edges
+    return len(redirect)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 2:
@@ -81,10 +120,11 @@ def main(argv=None):
         return 0
     knowledge = json.loads(kg_path.read_text(encoding="utf-8"))
     domain = json.loads(dg_path.read_text(encoding="utf-8"))
+    merged = merge_endpoints(knowledge, domain)
     changed = align(knowledge, domain)
-    if changed:
+    if changed or merged:
         dg_path.write_text(json.dumps(domain, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"AFS-RESULT tool=align-domain changed={changed}")
+    print(f"AFS-RESULT tool=align-domain changed={changed} merged_endpoints={merged}")
     return 0
 
 
