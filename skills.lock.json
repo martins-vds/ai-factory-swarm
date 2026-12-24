@@ -199,6 +199,17 @@
       "notes": "Slice acceptance: gates, Auditor, report, generated reconciliation, human check and sign-off; replaces the Slice Coordinator's acceptance (ADR-0050)."
     },
     {
+      "name": "afs-graph-query",
+      "category": "understanding",
+      "path": "skills/afs-graph-query",
+      "install": "harness",
+      "roles": [
+        "analyst",
+        "auditor"
+      ],
+      "notes": "Query the committed graphs with afs-graph-query in any session; replaces Understand Anything's query skills, which no session has (M7)."
+    },
+    {
       "name": "afs-evidence",
       "category": "state",
       "path": "skills/afs-evidence",
@@ -622,14 +633,12 @@
       "name": "understand-anything",
       "source": "understand-anything",
       "path": ".",
-      "roles": [
-        "analyst",
-        "auditor"
-      ],
+      "roles": [],
       "patches": [
         "understand-anything/argument-hint.patch"
       ],
-      "notes": "Run through the Copilot SDK (ADR-0009). Patch makes the `understand` skill load under Copilot (spike M1-1)."
+      "notes": "Run through the Copilot SDK (ADR-0009). Patch makes the `understand` skill load under Copilot (spike M1-1). Builds only: the afs-understand workflow and afs-understand drive it; sessions query the committed graphs with afs-graph-query (M7).",
+      "workflow_only": true
     }
   ],
   "tools": [

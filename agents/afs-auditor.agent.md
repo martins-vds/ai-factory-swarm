@@ -18,7 +18,7 @@ Scope (one slice, or the whole migration), the ledger, both graphs, the target, 
   references/final-verification.md are your method.
 - `afs-setup-check` — session start.
 - `afs-handoff` — soft limit or stop rule.
-- `understand-anything` — query both graphs (the afs-understand workflow builds the committed ones; `afs-understand` builds a local one to check against, ADR-0095).
+- `afs-graph-query` — query both committed graphs (the afs-understand workflow builds them; `afs-understand` builds a local one to check against, ADR-0095).
 - `code-review` — reading the target critically.
 - `clean-architecture`, `domain-driven-design` — misplaced-responsibility checks.
 - `afs-evidence` — run what you need to prove through `afs-run`; write the report.
