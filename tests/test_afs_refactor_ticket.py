@@ -79,3 +79,65 @@ class RefactorTicketTest(unittest.TestCase):
         self.assertEqual(yaml.safe_load((self.root / ".migration/plan/fees.tickets.yaml").read_text())["tickets"][-1]["id"],
                          "REF-20261122-FEES")                        # the same day's ticket isn't planned twice
         self.assertEqual(len(yaml.safe_load((self.root / ".migration/plan/fees.tickets.yaml").read_text())["tickets"]), 2)
+
+
+BOOKS_CS = """namespace BookCatalog.Functions;
+
+public sealed class BooksFunctions
+{
+    private readonly BookQueries _queries;
+    public BooksFunctions(BookQueries queries) => _queries = queries;
+
+    public static int Public(int x) => x;
+    internal static int Internal(int x) => x;
+    private int Instance() => 1;
+    private static string Normalize(string s) => s.Trim();
+    static bool IsActive(int flag) => flag == 1;
+    private static async System.Threading.Tasks.Task<int> CountAsync() => await System.Threading.Tasks.Task.FromResult(1);
+}
+"""
+
+
+class CSharpRefactorTest(unittest.TestCase):
+    """M7: on the .NET stand-in the tool looked only at *.py, proposed nothing and said nothing."""
+
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self._d.name)
+        mig = self.root / ".migration"
+        for sub in ("plan", "returns"):
+            (mig / sub).mkdir(parents=True)
+        (mig / "plan/bookcatalog-read.tickets.yaml").write_text(yaml.safe_dump({"slice": "bookcatalog-read", "tickets": [
+            {"id": "BCR-102", "role": "afs-migrator", "blocked_by": [],
+             "files": ["src/BookCatalog.Functions/", "tests/BookCatalog.Functions.Tests/"]}]}))
+        (mig / "returns/BCR-102.afs-migrator.yaml").write_text("ticket: x\n")
+        src = self.root / "src/BookCatalog.Functions"
+        (src / "obj").mkdir(parents=True)
+        (src / "BooksFunctions.cs").write_text(BOOKS_CS)
+        (src / "obj/Generated.cs").write_text("static class G { private static void A(){} private static void B(){} private static void C(){} private static void D(){} }")
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def test_private_static_methods_are_the_helpers_and_obj_is_skipped(self):
+        name, _, _, module, helpers = rt.choose(self.root)
+        self.assertEqual((name, module.name), ("bookcatalog-read", "BooksFunctions.cs"))
+        self.assertEqual(helpers, ["Normalize", "IsActive", "CountAsync"])
+
+    def test_the_ticket_asks_for_an_internal_static_class(self):
+        self.assertEqual(rt.main(["propose", "--root", str(self.root), "--date", "2026-12-24",
+                                  "--issue-out", str(self.root / "issue.md")]), 0)
+        issue = (self.root / "issue.md").read_text()
+        self.assertIn("keeps 3 private static methods: `Normalize`, `IsActive`, `CountAsync`", issue)
+        self.assertIn("new `internal static class` in `src/BookCatalog.Functions/`", issue)
+        self.assertIn("into their own class, preserving behaviour", issue)
+
+    def test_a_language_without_a_driver_warns_instead_of_saying_nothing(self):
+        (self.root / "src/BookCatalog.Functions/BooksFunctions.cs").unlink()
+        (self.root / "src/BookCatalog.Functions/Legacy.vb").write_text("Module M\nEnd Module\n")
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(rt.main(["propose", "--root", str(self.root)]), 0)
+        self.assertIn("::warning title=No refactor driver::afs-refactor-ticket has no driver for .vb", out.getvalue())
+        self.assertIn("proposed=0", out.getvalue())

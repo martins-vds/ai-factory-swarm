@@ -40,3 +40,20 @@ recur on the live targets, not once in an eval.
   the slices' private helpers few, and it measures what refactor resistance actually is.
 - The choice is mechanical, so it can pick a module whose helpers don't make a good module. The Migrator can
   hand off with why, and the operator can skip the PR.
+
+## Amendment (M7): a driver per language
+On the .NET stand-in, `afs-refactor-ticket` looked only at `*.py` files. It proposed nothing, exited 0 and said
+nothing, so the monthly refactor would never have fired for C#. The workflow also opened its PR with its own
+token, so the PR's checks wouldn't have started.
+
+- What counts as a private helper, and how the ticket asks for the move, is a driver per file suffix.
+  - Python: module-level `_functions`, moved to a new module, as before.
+  - C#: private static methods (explicitly `private`, or with no access modifier), found with tree-sitter and
+    moved to a new `internal static class` in the same folder and namespace. Instance methods stay, since moving
+    them would mean passing state around.
+  - `bin`, `obj` and migrations are skipped.
+- A source file with no driver in a finished slice's planned code gives a warning naming the suffix, not
+  silence.
+- The workflow installs the pinned tree-sitter packages and opens its PR with the AFS GitHub App's token
+  (ADR-0098), falling back with a notice. `afs/refactor-…` branches are workflow PRs, exempt from the return
+  contract like `afs/graph-…` and `afs/recordings-…`.

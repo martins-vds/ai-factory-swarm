@@ -25,16 +25,34 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with: {{ python-version: "{python_version}" }}
-      - run: pip install -q pyyaml
+      - run: pip install -q pyyaml "tree-sitter==0.25.2" "tree-sitter-c-sharp==0.23.5"   # C# helpers (bootstrap PIP_PACKAGES)
       - name: Plan the refactor ticket
         run: |
           s="${{{{ inputs.slice }}}}"
           python .migration/harness/tools/afs-refactor-ticket propose --write --issue-out "$RUNNER_TEMP/issue.md" \
             ${{s:+--slice "$s"}} | tee "$RUNNER_TEMP/out.txt"
+      # ADR-0098: open the PR with the AFS GitHub App's token, so its checks start (a PR opened with the
+      # workflow's own token starts none).
+      - name: Token for the PR from the AFS GitHub App
+        id: pr-app
+        if: vars.AFS_APP_CLIENT_ID != ''
+        continue-on-error: true   # the app isn't installed here: fall back to this workflow's token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{{{ vars.AFS_APP_CLIENT_ID }}}}
+          private-key: ${{{{ secrets.AFS_APP_PRIVATE_KEY }}}}
+          owner: ${{{{ github.repository_owner }}}}
+          repositories: ${{{{ github.event.repository.name }}}}
+          permission-contents: read
+          permission-pull-requests: write
       - name: Propose as a PR
         env:
-          GH_TOKEN: ${{{{ github.token }}}}
+          GH_TOKEN: ${{{{ steps.pr-app.outputs.token || github.token }}}}
+          APP_TOKEN: ${{{{ steps.pr-app.outputs.token }}}}
         run: |
+          if [ -z "$APP_TOKEN" ]; then
+            echo "::notice title=Checks won't start by themselves::This PR is opened with the workflow's own token, which starts no workflows: close and reopen it, or set up the AFS GitHub App (docs/operator-setup.md, ADR-0098)."
+          fi
           [ -n "$(git status --porcelain -- .migration/plan)" ] || {{ echo "No refactor to plan."; exit 0; }}
           id=$(sed -n 's/.*ticket=\(REF-[A-Z0-9-]*\).*/\1/p' "$RUNNER_TEMP/out.txt")
           b="afs/refactor-$id"
