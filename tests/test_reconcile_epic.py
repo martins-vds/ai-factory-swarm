@@ -73,3 +73,24 @@ class ReconcileEpicTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartnerTest(unittest.TestCase):
+    """M7, the .NET stand-in: BCR-101's spec was proven only with BCR-102's Migrator return (a sequential spec),
+    and the writer, trying one PR and one return at a time, left it `needs_review`."""
+
+    def test_an_unproven_spec_is_paired_with_a_proven_migrator_entry(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import reconcile_epic as re_
+        spec = (37, ".migration/returns/BCR-101.afs-characterizer.yaml")
+        mig = {"number": 35, "disposition": "completed", "pull_requests": [44],
+               "returns": [".migration/returns/BCR-102.afs-migrator.yaml"]}
+
+        def prove(repo, number, item, notice=None):
+            return [] if set(item["returns"]) == {spec[1], mig["returns"][0]} and set(item["pull_requests"]) == {37, 44} \
+                else ["a stacked spec counts only with a passing Migrator return"]
+        entry = re_.with_partner("o/r", 34, {}, [mig], prove=prove, own=[spec])
+        self.assertEqual(entry, {"number": 34, "disposition": "completed", "pull_requests": [37, 44],
+                                 "returns": [spec[1], mig["returns"][0]]})
+        self.assertIsNone(re_.with_partner("o/r", 34, {}, [], prove=prove, own=[spec]))
+        self.assertIsNone(re_.with_partner("o/r", 35, {}, [mig], prove=prove, own=[(44, mig["returns"][0])]))
