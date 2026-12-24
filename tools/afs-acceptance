@@ -41,6 +41,12 @@ REPORTS = ((".migration/evidence/", ".md"), (".migration/returns/", ".yaml"),
 AFTER_RUN = REPORTS + ((".migration/evidence/ticket-reconciliation/", ".yaml"),)
 
 
+# Written by the hooks of the session that runs verify (and its sub-agents) while it runs: never execution inputs.
+# Untracked, they don't enter the input hash either, so ignoring them changes no earlier run's verification (M7:
+# the orchestrator's own finish-check records made `verify` refuse the stand-in's acceptance run).
+SESSION_RECORDS = ((".migration/evidence/finish-check/", ".json"), (".migration/costs/", ".json"))
+
+
 class EvidenceError(Exception):
     pass
 
@@ -79,7 +85,7 @@ def clean_inputs():
     if any(path and not audit_output(path, AFTER_RUN) for path in changed):
         raise EvidenceError("tracked execution inputs differ from HEAD")
     untracked = git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")
-    if any(path and not audit_output(path, AFTER_RUN) for path in untracked):
+    if any(path and not audit_output(path, AFTER_RUN + SESSION_RECORDS) for path in untracked):
         raise EvidenceError("untracked execution inputs are present")
 
 

@@ -341,6 +341,19 @@ class AcceptanceTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("untracked execution inputs", run.stderr)
 
+    def test_a_sessions_own_untracked_records_dont_count_as_inputs(self):
+        """M7: the orchestrator's hooks wrote finish-check and cost records into the clone, and verify refused."""
+        for rel in (".migration/evidence/finish-check/0c33c487.json", ".migration/costs/0c33c487.json"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("{}\n")
+        self.assertEqual(self.run_gates().returncode, 0)
+        (self.repo / ".migration/evidence/finish-check/notes.yaml").write_text("x: 1\n")   # not a record: refused
+        import shutil
+        shutil.rmtree(self.out)
+        run = self.run_gates()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("untracked execution inputs", run.stderr)
+
     def test_stale_identity_inputs_and_modified_or_missing_logs_are_rejected(self):
         self.assertEqual(self.run_gates().returncode, 0)
         self.assertNotEqual(self.verify(sha="c" * 40).returncode, 0)
