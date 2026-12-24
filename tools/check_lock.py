@@ -127,7 +127,8 @@ def main():
             errors.append(f"{kind} {name}: unknown source '{e.get('source')}'")
             continue
         bad_roles = set(e.get("roles", [])) - ROLES
-        if not e.get("roles") or bad_roles:
+        workflow_only = kind == "plugin" and e.get("workflow_only") is True   # built by workflows, no agent loads it
+        if (not e.get("roles") and not workflow_only) or bad_roles:
             errors.append(f"{kind} {name}: roles must be non-empty and known (bad: {sorted(bad_roles)})")
         if kind == "skill" and e.get("install") not in INSTALL:
             errors.append(f"skill {name}: install must be one of {sorted(INSTALL)}")

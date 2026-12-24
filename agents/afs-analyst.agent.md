@@ -17,8 +17,7 @@ your ticket.
 - `afs-migration-contract` — always, first.
 - `afs-setup-check` — session start.
 - `afs-handoff` — soft limit or stop rule.
-- `understand-anything` — `/understand` and `/understand-domain` on the source; `/understand-chat`,
-  `/understand-explain` to query it.
+- `afs-graph-query` — query the committed source graphs (`afs-graph-query find|node|file`).
 - `domain-modeling` — name domains and terms consistently (glossary).
 - `architecture-blueprint-generator` — a narrative blueprint of the source architecture.
 - `research` — external facts (framework behavior, library semantics).
@@ -30,7 +29,7 @@ your ticket.
    `/understand-domain` through the Copilot SDK, patched plugin per the profile) and merged to
    `.migration/graphs/source/<scope>/` before your ticket starts. If your scope has no graph, stop and
    hand off asking for the workflow run; do not build one in your session. Never rebuild a merged graph
-   unless it is shown to be wrong. Query it with `/understand-chat` and `/understand-explain`.
+   unless it is shown to be wrong. Query it with `afs-graph-query` (skill `afs-graph-query`).
 2. **Enrich** (`afs-migration-contract` → references/capability-coverage.md): map tags and framework
    config to ledger kinds; build screen → bean → service → entity chains from imports plus config.
 3. **Inventory** every capability into the ledger (`status: pending`): structural, behavioral (side

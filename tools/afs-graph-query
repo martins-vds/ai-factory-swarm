@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""afs-graph-query — query the committed code graphs from any session, cloud or local (M7).
+
+The afs-understand workflow builds the graphs with Understand Anything and commits them under
+`.migration/graphs/<side>/<scope>/` (knowledge-graph.json, domain-graph.json, SNAPSHOT.txt). Its own query skills
+(`/understand-chat`, `/understand-explain`) were never installed in a session: Understand Anything is a plugin,
+which no setup registers, and its skills look in `.ua/`, not where the harness commits graphs. On the .NET
+stand-in one Analyst read the JSON by hand and the next stopped. This reads the committed graphs the same way
+every time.
+
+  afs-graph-query find TERM [--type T] [--graph knowledge|domain] [--side source|target] [--scope S] [--limit N]
+  afs-graph-query node ID [--graph ...]          the node, and every edge in or out with the other end's name
+  afs-graph-query file PATH [--graph ...]        the nodes in a file (by filePath) and their edges
+  afs-graph-query info [--side ...]              which graphs exist, and the commit each was built at
+
+`find` matches TERM, case-insensitively, against a node's id, name, filePath, summary and tags. --scope defaults
+to the side's only scope. Each command prints the graph's `source_sha` from SNAPSHOT.txt first: compare it with
+the code you read, since a graph built at another commit can be stale (ADR-0103).
+"""
+import argparse
+import json
+import pathlib
+import sys
+
+GRAPHS = pathlib.Path(".migration/graphs")
+FILES = {"knowledge": "knowledge-graph.json", "domain": "domain-graph.json"}
+
+
+def scope_dir(root, side, scope):
+    base = root / GRAPHS / side
+    scopes = sorted(p.name for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
+    if scope:
+        if scope not in scopes:
+            raise SystemExit(f"afs-graph-query: no {side} graph for scope {scope!r} (have: {', '.join(scopes) or 'none'})")
+        return base / scope
+    if len(scopes) != 1:
+        raise SystemExit(f"afs-graph-query: name --scope; the {side} side has {', '.join(scopes) or 'no graphs'}. "
+                         "With none, the afs-understand workflow hasn't been run for it: hand off asking for it.")
+    return base / scopes[0]
+
+
+def snapshot(d):
+    f = d / "SNAPSHOT.txt"
+    out = {}
+    if f.is_file():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                out[k.strip()] = v.strip()
+    return out
+
+
+def load(d, graph):
+    f = d / FILES[graph]
+    if not f.is_file():
+        raise SystemExit(f"afs-graph-query: {f} doesn't exist")
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
+def text_of(node):
+    return " ".join(str(x) for x in (node.get("id"), node.get("name"), node.get("filePath"), node.get("summary"),
+                                     " ".join(node.get("tags") or [])) if x).lower()
+
+
+def line(node):
+    where = f"  [{node['filePath']}]" if node.get("filePath") else ""
+    return f"{node.get('id')}  ({node.get('type')}) {node.get('name', '')}{where}\n    {node.get('summary', '')}"
+
+
+def edges_of(g, ids):
+    names = {n["id"]: n.get("name", n["id"]) for n in g.get("nodes", [])}
+    out = []
+    for e in g.get("edges", []):
+        if e.get("source") in ids:
+            out.append(f"  {e['source']} --{e.get('type')}--> {e.get('target')} ({names.get(e.get('target'), '?')})")
+        elif e.get("target") in ids:
+            out.append(f"  {e['target']} <--{e.get('type')}-- {e.get('source')} ({names.get(e.get('source'), '?')})")
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("cmd", choices=["find", "node", "file", "info"])
+    ap.add_argument("arg", nargs="?")
+    ap.add_argument("--graph", choices=sorted(FILES), default="knowledge")
+    ap.add_argument("--side", choices=["source", "target"], default="source")
+    ap.add_argument("--scope")
+    ap.add_argument("--type", help="only nodes of this type (file, class, function, endpoint, domain, flow, ...)")
+    ap.add_argument("--limit", type=int, default=40)
+    ap.add_argument("--root", default=".")
+    a = ap.parse_args(argv)
+    root = pathlib.Path(a.root)
+    if a.cmd == "info":
+        for side in ("source", "target"):
+            base = root / GRAPHS / side
+            for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
+                snap = snapshot(d)
+                have = [g for g, f in FILES.items() if (d / f).is_file()]
+                print(f"{side}/{d.name}: {', '.join(have) or 'no graphs'}; built at {snap.get('source_sha', '?')}")
+        return 0
+    if not a.arg:
+        ap.error(f"{a.cmd} needs an argument")
+    d = scope_dir(root, a.side, a.scope)
+    g = load(d, a.graph)
+    print(f"# {a.side}/{d.name} {a.graph} graph, built at {snapshot(d).get('source_sha', '?')}")
+    nodes = g.get("nodes", [])
+    if a.cmd == "find":
+        term = a.arg.lower()
+        hits = [n for n in nodes if term in text_of(n) and (not a.type or n.get("type") == a.type)]
+        for n in hits[:a.limit]:
+            print(line(n))
+        print(f"{len(hits)} node(s){' (first ' + str(a.limit) + ')' if len(hits) > a.limit else ''}")
+        return 0 if hits else 1
+    if a.cmd == "node":
+        hits = [n for n in nodes if n.get("id") == a.arg]
+    else:
+        path = a.arg.replace("\\", "/")
+        hits = [n for n in nodes if (n.get("filePath") or "").endswith(path)]
+    if not hits:
+        print(f"no node {'with id' if a.cmd == 'node' else 'in file'} {a.arg!r}; try `afs-graph-query find`")
+        return 1
+    for n in hits:
+        print(line(n))
+    print("edges:")
+    print("\n".join(edges_of(g, {n["id"] for n in hits})) or "  none")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

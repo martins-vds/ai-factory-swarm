@@ -170,6 +170,7 @@ humans, and approved for cutover.
 | 105 | Specs replay against the target as a running HTTP app: `spec.adapter: http` starts it from `spec.serve` (or its stack pack's `serve`), resets state per case, and refuses setup it can't honour; `when.replay.as` sends a recorded request to the target's own route, the recording still the oracle | [0105](adr/0105-specs-replay-against-the-target-as-a-running-http-app.md) |
 | 106 | The Program Orchestrator starts like any other session: `afs-orchestrate` sets up RTK and the pinned Python in the clone's `.afs-local`, then starts `copilot --agent=afs-program-orchestrator` with them first on the PATH; RTK's hook stays as RTK writes it (ADR-0054) | [0106](adr/0106-the-orchestrator-starts-like-any-other-session.md) |
 | 107 | A local orchestrator opens its PRs as the AFS GitHub App: `afs-orchestrate` puts `afs-gh` on the PATH as `gh`, which runs `gh pr create` with an App installation token and everything else as the operator, so the operator can approve the acceptance PR (an author cannot) | [0107](adr/0107-a-local-orchestrator-opens-its-prs-as-the-afs-app.md) |
+| 108 | Sessions query the committed graphs with `afs-graph-query` (find, node, file, info; prints the build commit); the skill replaces Understand Anything's query skills, which no session had; Understand Anything stays the workflow-only builder | [0108](adr/0108-sessions-query-the-committed-graphs-with-a-harness-tool.md) |
 
 ---
 
