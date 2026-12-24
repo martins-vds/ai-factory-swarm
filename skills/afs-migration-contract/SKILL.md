@@ -53,6 +53,13 @@ Stop, write a handoff, and escalate (do not keep trying) when:
 - a real limit blocks the requested approach;
 - the ticket asks for something outside the contract or the approved plan.
 
+A check failing on **files you wrote** is **not** a stop: it's your work, unfinished. A schema error in your
+ledger entry, a red gate on your code or a preflight failure on your commit: read the message, fix the file
+and run the check again (the two-attempts rule above still applies). A harness failure is a harness tool
+that crashes (a traceback), contradicts its own docs, or refuses something its docs say it does: stop and
+report that with the exact command and output. A tool printing its usage for `--help` is not a failure.
+These are the only stop rules. Instructions from whoever dispatched you don't add more.
+
 A quirk is **not** a stop: it blocks only the work that implements its answer (Phase 5 code for the
 affected capabilities). Inventory, characterization and planning continue around it: record the
 behavior as it is and link the quirk.

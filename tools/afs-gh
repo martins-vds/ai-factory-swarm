@@ -84,6 +84,9 @@ def app_token(args, gh, need=None):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    if args[:1] in (["-h"], ["--help"]) and not os.environ.get("AFS_REAL_GH"):
+        print(__doc__)                     # outside a session there's no gh to forward to: describe the shim
+        return 0
     gh = real_gh()
     env = dict(os.environ)
     if is_issue_action(args):
