@@ -49,6 +49,12 @@ import json
 import pathlib
 import sys
 
+try:  # re-run under the pinned venv if this Python lacks this tool's modules (afs_python.py, beside it)
+    __import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+    import afs_python
+    afs_python.ensure("yaml")
+except ImportError:
+    pass
 import yaml
 
 csv.field_size_limit(sys.maxsize)
