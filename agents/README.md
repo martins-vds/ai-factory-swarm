@@ -3,7 +3,7 @@
 GitHub Copilot custom agents (`*.agent.md`) for the ten roles in
 [docs/architecture.md §4](../docs/architecture.md#4-agent-roles). Bootstrap copies them, pinned, into each
 target repo's `.github/agents/` (ADR-0008). They run locally (VS Code / Copilot CLI) or remotely (assign an
-issue to the Copilot coding agent and pick the agent). From a local orchestrator session, `afs-where <role>` says which (ADR-0110):
+issue to the Copilot coding agent and pick the agent). From a local orchestrator session, `afs-where <role>` says which and `afs-dispatch-cloud` does the assignment (ADR-0110):
 roles that run tests go to the Copilot coding agent when the machine can't run the test services.
 
 | Agent | Layer | Phase | Writes |
