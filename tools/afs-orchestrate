@@ -21,10 +21,12 @@ PATH. Arguments after `--` go to copilot in place of the default `--agent=afs-pr
 import argparse
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 SETUP = HERE / "afs-session-setup"
@@ -85,8 +87,19 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--home", default=".afs-local", help="where RTK and the venv go (default: .afs-local here)")
     ap.add_argument("--skip-setup", action="store_true", help="reuse what an earlier run put in --home")
+    ap.add_argument("--commit-record", metavar="BRANCH", action="append",
+                    help="only commit the clone's uncommitted session records to BRANCH (repeatable) and push: for a "
+                         "PR an earlier session opened before it did this itself")
     a = ap.parse_args(argv)
     root = pathlib.Path(".").resolve()
+    if a.commit_record:
+        with tempfile.TemporaryDirectory() as d:
+            listed = pathlib.Path(d) / "branches"
+            listed.write_text("\n".join(a.commit_record) + "\n", encoding="utf-8")
+            lines = commit_session_records(root, listed, 0)
+        for line in lines:
+            print(f"afs-orchestrate: {line}")
+        return 0 if lines and all(not ln.startswith(("couldn't", "no session")) for ln in lines) else 1
     if not (root / ".migration/harness").is_dir():
         print("afs-orchestrate: run it from the target clone (no .migration/harness here)", file=sys.stderr)
         return 2
@@ -122,9 +135,58 @@ def main(argv=None):
         return 1
     args = [copilot, *(rest or DEFAULT)]
     print(f"afs-orchestrate: starting {' '.join(args[1:])} with {home}/bin first on the PATH", flush=True)
-    if os.name == "nt":
-        return subprocess.run(args, env=env).returncode
-    os.execvpe(copilot, args, env)
+    opened = home / "opened-branches"
+    if opened.exists():
+        opened.unlink()
+    started = time.time()
+    code = subprocess.run(args, env=env).returncode
+    for line in commit_session_records(root, opened, started):
+        print(f"afs-orchestrate: {line}", flush=True)
+    return code
+
+
+COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
+
+
+def commit_session_records(root, opened, started):
+    """The session's last step, as Copilot's final commit is in the cloud and afs-worker's locally: the cost hook
+    writes .migration/costs/<session>.json when the session ends, so commit the records this session wrote (and
+    nothing else) to each branch it opened a PR for through afs-gh, in a throwaway worktree, and push. A PR whose
+    author is the App is an agent PR, and the PR check fails one without a session record (ADR-0082, ADR-0107)."""
+    branches = opened.read_text(encoding="utf-8").split() if opened.is_file() else []
+    if not branches:
+        return []
+    def git(*a, cwd=root, check=True):
+        return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=check)
+    status = git("status", "--porcelain", "--untracked-files=all", "--", ".migration/costs").stdout
+    files = [ln[3:].strip() for ln in status.splitlines() if COST_RECORD.fullmatch(ln[3:].strip())
+             and (root / ln[3:].strip()).stat().st_mtime >= started - 1]
+    if not files:
+        return [f"no session record to commit to {', '.join(branches)}"]
+    who = [] if git("config", "user.email", check=False).stdout.strip() else [
+        "-c", "user.name=afs-orchestrate", "-c", "user.email=afs-orchestrate@users.noreply.github.com"]
+    out = []
+    for branch in branches:
+        with tempfile.TemporaryDirectory() as d:
+            wt = pathlib.Path(d) / "wt"
+            try:
+                git("fetch", "-q", "origin", branch)
+                git("worktree", "add", "-q", "--detach", str(wt), "FETCH_HEAD")
+                for f in files:
+                    (wt / f).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(root / f, wt / f)
+                git("add", "--", *files, cwd=wt)
+                if not git("status", "--porcelain", "--", *files, cwd=wt).stdout.strip():
+                    out.append(f"{branch} already has the session record")
+                    continue
+                git(*who, "commit", "-q", "-m", "Session record (ADR-0021)", "--", *files, cwd=wt)
+                git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
+                out.append(f"committed {', '.join(files)} to {branch}")
+            except subprocess.CalledProcessError as e:
+                out.append(f"couldn't commit the session record to {branch}: {(e.stderr or e.stdout or str(e)).strip()}")
+            finally:
+                git("worktree", "remove", "--force", str(wt), check=False)
+    return out
 
 
 if __name__ == "__main__":
