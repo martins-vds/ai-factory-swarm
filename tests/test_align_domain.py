@@ -37,5 +37,24 @@ class AlignDomain(unittest.TestCase):
         self.assertNotIn("entryPointLabel", dg["nodes"][0]["domainMeta"])
 
 
+class MergeEndpoints(unittest.TestCase):
+    """M7, run 51485219274: the LLM's domain graph held endpoints `GET /books` and `GET /books/{id}`; the gate read
+    them as two entry points owned by no slice."""
+
+    def test_a_domain_endpoint_naming_a_knowledge_endpoint_is_merged_into_it(self):
+        kg = {"nodes": [{"id": "endpoint:f.cs:GET /api/books", "type": "endpoint", "name": "GET /api/books"},
+                        {"id": "endpoint:f.cs:GET /api/books/{id}", "type": "endpoint", "name": "GET /api/books/{id}"}]}
+        dg = {"nodes": [{"id": "d:ep1", "type": "endpoint", "name": "GET /books"},
+                        {"id": "d:ep2", "type": "endpoint", "name": "GET /books/{id}"},
+                        {"id": "d:ep3", "type": "endpoint", "name": "POST /orders"},
+                        {"id": "d:flow", "type": "flow", "name": "Browse"}],
+              "edges": [{"source": "d:flow", "target": "d:ep1", "type": "flow_step"},
+                        {"source": "d:ep2", "target": "d:flow", "type": "triggers"}]}
+        self.assertEqual(align_domain.merge_endpoints(kg, dg), 2)
+        self.assertEqual([n["id"] for n in dg["nodes"]], ["d:ep3", "d:flow"])    # the unmatched one stays
+        self.assertEqual([(e["source"], e["target"]) for e in dg["edges"]],
+                         [("d:flow", "endpoint:f.cs:GET /api/books"), ("endpoint:f.cs:GET /api/books/{id}", "d:flow")])
+
+
 if __name__ == "__main__":
     unittest.main()
