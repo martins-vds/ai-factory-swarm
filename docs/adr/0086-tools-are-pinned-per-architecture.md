@@ -28,3 +28,13 @@ There is no ARM musl build. The gnu build needs glibc, which WSL distributions a
 - Bumping RTK means checking that both builds exist at the new version. `check_lock` doesn't check remotely
   that an asset exists; the local session's setup is the first to try the ARM one.
 - Setup prints its progress unbuffered, so the session log shows a failure in the order it happened.
+
+## Amendment (M7, write slice): single-arch images, and cleaning up a failed `up`
+- `afs-services`' image platform check (#355) read only manifest *lists*. A single-arch tag has one manifest
+  and no list, so the check made no claim and passed it. On the WSL machine (arm64),
+  `mssql/server:2022-CU16-ubuntu-22.04` was reported "OK", then `up` failed late with `exec format error`.
+  A single manifest's platform is now read from `docker manifest inspect -v` (its `Descriptor.platform`), and a
+  pulled image's `Architecture` is the last resort.
+- A failed `afs-services up` in `afs-session-setup`'s `services` step now takes the session's own compose
+  project down before failing. Nothing else would: the session never starts. The failed run had left behind an
+  exited `afs-orchestrator-db-1` and its network.
