@@ -19,6 +19,7 @@ PATH. Arguments after `--` go to copilot in place of the default `--agent=afs-pr
 `-- --agent=afs-program-orchestrator -p "Start the migration: plan the first slice."`.
 """
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -148,6 +149,27 @@ def main(argv=None):
 COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
 
 
+def place_record(src, dest):
+    """Put the session record `src` in the worktree as a new file, and return its repo path (None if the branch
+    already holds this exact snapshot). Records are append-only (ADR-0021). A resumed session (the orchestrator is
+    long-lived) already has `<session>.json` on the branch from an earlier PR, so a later snapshot goes to
+    `<session>.<recorded UTC>.json`: afs-costs keeps each session's latest snapshot, so nothing is counted twice."""
+    data = src.read_bytes()
+    folder = dest.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    if any(p.read_bytes() == data for p in folder.glob(f"{src.stem}*.json")):
+        return None
+    if dest.exists():
+        try:
+            stamp = json.loads(data).get("recorded_at") or ""
+        except ValueError:
+            stamp = ""
+        stamp = re.sub(r"[^0-9TZ]", "", stamp) or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        dest = folder / f"{src.stem}.{stamp}.json"
+    dest.write_bytes(data)
+    return dest.relative_to(folder.parent.parent).as_posix()
+
+
 def commit_session_records(root, opened, started):
     """The session's last step, as Copilot's final commit is in the cloud and afs-worker's locally: the cost hook
     writes .migration/costs/<session>.json when the session ends, so commit the records this session wrote (and
@@ -172,16 +194,14 @@ def commit_session_records(root, opened, started):
             try:
                 git("fetch", "-q", "origin", branch)
                 git("worktree", "add", "-q", "--detach", str(wt), "FETCH_HEAD")
-                for f in files:
-                    (wt / f).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(root / f, wt / f)
-                git("add", "--", *files, cwd=wt)
-                if not git("status", "--porcelain", "--", *files, cwd=wt).stdout.strip():
+                written = [w for w in (place_record(root / f, wt / f) for f in files) if w]
+                if not written:
                     out.append(f"{branch} already has the session record")
                     continue
-                git(*who, "commit", "-q", "-m", "Session record (ADR-0021)", "--", *files, cwd=wt)
+                git("add", "--", *written, cwd=wt)
+                git(*who, "commit", "-q", "-m", "Session record (ADR-0021)", "--", *written, cwd=wt)
                 git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
-                out.append(f"committed {', '.join(files)} to {branch}")
+                out.append(f"committed {', '.join(written)} to {branch}")
             except subprocess.CalledProcessError as e:
                 out.append(f"couldn't commit the session record to {branch}: {(e.stderr or e.stdout or str(e)).strip()}")
             finally:

@@ -51,3 +51,13 @@ and afs-worker commits it locally; the orchestrator's record stayed untracked in
 GitHub allows one open PR per head and base. To move a PR the operator's login opened to the App, close the old PR
 first, then open the new one.
 
+
+## Amendment: a resumed session's record
+The orchestrator is long-lived and resumed, so its `<session>.json` was already on `main` from an earlier PR. The
+first `--commit-record` overwrote it with the session's later, cumulative snapshot. That is a modification, which
+ADR-0021's append-only check refuses, and it adds no record, which ADR-0082 needs.
+
+When the branch already has `<session>.json`, the later snapshot is committed as a new file,
+`<session>.<recorded UTC>.json`. A snapshot the branch already holds, under either name, is not committed again.
+afs-costs already keeps each session's latest snapshot, keyed by its log and session id, so nothing is counted
+twice and the append-only rule stays as it is.
