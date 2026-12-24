@@ -444,6 +444,12 @@ esac
         self.harness()
         self.assertEqual(self.setup().run_steps(["tools"]), [])
 
+    def test_the_harness_tools_go_on_the_path(self):
+        # M7: the orchestrator's shell said `afs-where: command not found`; skills call tools by name
+        self.harness()
+        self.assertEqual(self.setup().run_steps(["tools"]), [])
+        self.assertIn(str(self.root / ".migration/harness/tools"), self.path_file.read_text().splitlines())
+
 
 class SourceTest(Base):
     def test_the_pinned_source_is_checked_out_read_only_and_excluded(self):

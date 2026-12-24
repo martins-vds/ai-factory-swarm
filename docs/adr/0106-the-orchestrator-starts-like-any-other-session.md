@@ -68,3 +68,8 @@ README step 6 uses it. RTK's hook stays as RTK writes it.
   database too. `afs-orchestrate` now runs `services` like a local worker: the session's own compose project
   (`--isolate orchestrator`), reached through sockets (ADR-0087). It runs `afs-session-setup down` when the
   session ends, even if Copilot fails.
+- **The harness's tools are on the session's PATH.** Skills call tools by name (`afs-where`, `afs-read`,
+  `afs-graph-query`), but no setup step put `.migration/harness/tools` on the PATH. The orchestrator's shell
+  said `afs-where: command not found` and fell back to the full path. `afs-session-setup`'s `tools` step,
+  which cloud, local-worker and orchestrator sessions all run, now adds it. The tools are installed executable,
+  and their `env python3` shebang resolves to the session's venv, which sits earlier on the PATH.
