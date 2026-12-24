@@ -242,6 +242,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `afs-gh`: the `gh` a local orchestrator session runs (installed by `afs-orchestrate`): `gh pr create` runs as the AFS GitHub App, everything else as the operator, so the operator can approve the PRs it opens (ADR-0107)
 - `afs-graph-query`: queries the committed code graphs (`find`, `node`, `file`, `info`) the same way in every session, printing the commit each graph was built at; replaces Understand Anything's query skills, which no session has (M7)
 - `afs-read`: the file-read gate (ADR-0015, ADR-0109): reads the pinned, read-only `.source/` checkout by line range or `--grep`, refuses anything outside it, and warns if the checkout isn't at `.migration/source.lock`'s sha
+- `afs-where`: where an agent of a role runs in a local orchestrator session, `local` or `cloud` (the Copilot coding agent), from what the machine can run (ADR-0110)
 - `afs_app_token.py`: mints an AFS GitHub App installation token for one repository from the operator's own private key file, signing the JWT with `openssl` (ADR-0107)
 - `afs-quirk-open`: empties the quirk outbox: opens each `.migration/quirks/*.md` draft as an issue (or reuses an open one with its title), links it in `quirks` of every ledger entry its Impact names, and removes the draft
 - `csharp_di.py`: the `csharp-di` graph enricher: C# constructor and primary-constructor injection become method `calls` edges (an interface reaches its implementations), so an endpoint reaches the data its injected services touch

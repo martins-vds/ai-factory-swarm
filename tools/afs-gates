@@ -24,6 +24,7 @@ except ImportError:
 
 HERE = pathlib.Path(__file__).resolve().parent
 PR_GATES = ("build", "idiom", "tests", "spec", "crap", "mutation_changed")
+NEEDS_SERVICES = ("tests", "spec", "crap", "mutation_changed")   # each runs the tests, so each needs their services
 COUPLING = "coupling"
 CI = "GITHUB_ACTIONS" in os.environ
 
@@ -70,9 +71,19 @@ def main(argv=None):
             ap.error(f"unknown gate(s): {', '.join(unknown)}")
     gates = load_gates()
     env = dict(os.environ, **({"AFS_BASE": a.base} if a.base else {}))
-    results = []
+    results, skipped = [], []
+    # ADR-0110: in a local session whose test services can't run on this machine, the gates that need them are
+    # skipped and said so, not failed: the roles that need them run on the Copilot cloud agent (afs-where), and CI's
+    # Gates check runs every gate on the PR whatever a session skipped.
+    no_services = not CI and os.environ.get("AFS_LOCAL_SERVICES") == "unavailable"
     for gate in PR_GATES:
         if gate not in wanted:
+            continue
+        if no_services and gate in NEEDS_SERVICES and gates.get(gate):
+            why = os.environ.get("AFS_LOCAL_SERVICES_REASON") or "the test services can't run here"
+            print(f"afs-gates: {gate} skipped: it needs the test services, which can't run on this machine ({why}). "
+                  "CI runs it; a role that needs it runs on the Copilot cloud agent (afs-where).")
+            skipped.append(gate)
             continue
         for i, cmd in enumerate(gates.get(gate) or []):
             r = afs_run(a.ticket, f"{gate}-{i}", ["bash", "-c", cmd], env)
@@ -93,7 +104,8 @@ def main(argv=None):
             print(f"{'::notice::' if CI else ''}No tests yet; no coupling guard.")
     failed = [n for n, rc in results if rc]
     print(f"AFS-RESULT gate=gates ran={len(results)} failed={len(failed)}"
-          + (f" failing={','.join(failed)}" if failed else ""))
+          + (f" failing={','.join(failed)}" if failed else "")
+          + (f" skipped={','.join(skipped)}" if skipped else ""))
     return 1 if failed else 0
 
 

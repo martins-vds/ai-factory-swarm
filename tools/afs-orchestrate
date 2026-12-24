@@ -14,7 +14,8 @@ stays as RTK writes it (ADR-0054); the orchestrator starts like any other sessio
 This runs `afs-session-setup source rtk python runtimes tools services graphify` (the pinned source read-only in
 `.source`, where the Analyst and Characterizer it dispatches read it; then the tools into `--home`, default
 `.afs-local` in the clone, git-excluded, nothing in the operator's home; and the profile's test services as the
-session's own compose project, reached through sockets like a local worker's, ADR-0087), then starts `copilot --agent=afs-program-orchestrator` with RTK and the venv first on the
+session's own compose project, reached through sockets like a local worker's, ADR-0087; or, when they can't
+run on this machine, none, with AFS_LOCAL_SERVICES=unavailable for afs-where, ADR-0110), then starts `copilot --agent=afs-program-orchestrator` with RTK and the venv first on the
 PATH. Arguments after `--` go to copilot in place of the default `--agent=afs-program-orchestrator`, e.g.
 `-- --agent=afs-program-orchestrator -p "Start the migration: plan the first slice."`.
 """
@@ -87,6 +88,28 @@ def isolated(root, home):
     return ["--root", str(root), "--home", str(home), "--isolate", ISOLATE]
 
 
+def services_here(root, home):
+    """("ok", "") when the profile's test services can run on this machine, else ("unavailable", why): no Docker,
+    or an image with no build for this machine's architecture (`afs-services platforms`, which reads single- and
+    multi-arch images). A profile without services is "ok": there's nothing to start."""
+    venv = home / "venv/bin/python"
+    py = str(venv) if venv.is_file() else sys.executable
+    if not (root / ".migration/profile.yaml").is_file():
+        return "ok", ""
+    if not shutil.which("docker"):
+        why = "docker isn't on the PATH"
+    else:
+        r = subprocess.run([py, str(HERE / "afs-services"), "platforms"], cwd=root, capture_output=True, text=True)
+        if r.returncode == 0:
+            return "ok", ""
+        lines = [ln.strip() for ln in (r.stderr + "\n" + r.stdout).splitlines()
+                 if ln.strip() and not ln.startswith("AFS-")]
+        why = lines[0] if lines else f"afs-services platforms exited {r.returncode}"
+    print(f"afs-orchestrate: the test services can't run on this machine ({why}); the session starts without them, "
+          "and `afs-where <role>` sends the roles that need them to the Copilot cloud agent (ADR-0110)", flush=True)
+    return "unavailable", why
+
+
 def services_down(root, home):
     """Stop the session's test services when it ends, as afs-worker does."""
     r = subprocess.run([sys.executable, str(SETUP), "down", *isolated(root, home)], capture_output=True, text=True)
@@ -128,22 +151,32 @@ def main(argv=None):
         env_file, path_file = pathlib.Path(d) / "session.env", pathlib.Path(d) / "session.path"
         env_file.write_text("", encoding="utf-8")
         path_file.write_text("", encoding="utf-8")
-        steps = [] if a.skip_setup else ["source", "rtk", "python", "runtimes", "tools", "services", "graphify"]
-        if steps:
+        local_services = None
+        if not a.skip_setup:
             # services: the agents this session dispatches run the gates and the spec host in it, so they need
             # the test database as much as a local worker does (M7: the write slice's Analyst got 14 failing
-            # tests, "ConnectionStrings__BookCatalog is required", and the orchestrator stopped on them)
-            r = subprocess.run([sys.executable, str(SETUP), *steps, *isolated(root, home),
-                                "--env-file", str(env_file), "--path-file", str(path_file)])
-            if r.returncode:
-                print("afs-orchestrate: session setup failed; the orchestrator isn't started, since every tool call "
-                      "would be denied by the target's hooks", file=sys.stderr)
-                return 1
+            # tests, "ConnectionStrings__BookCatalog is required", and the orchestrator stopped on them). When
+            # they can't run on this machine at all, the session starts without them and afs-where routes the
+            # roles that need them to the Copilot cloud agent (ADR-0110).
+            for steps in (["source", "rtk", "python", "runtimes", "tools"], None, ["graphify"]):
+                if steps is None:
+                    local_services = services_here(root, home)
+                    if local_services[0] != "ok":
+                        continue
+                    steps = ["services"]
+                r = subprocess.run([sys.executable, str(SETUP), *steps, *isolated(root, home),
+                                    "--env-file", str(env_file), "--path-file", str(path_file)])
+                if r.returncode:
+                    print("afs-orchestrate: session setup failed; the orchestrator isn't started, since every tool "
+                          "call would be denied by the target's hooks", file=sys.stderr)
+                    return 1
         else:
             path_file.write_text("\n".join(str(p) for p in (home / "bin", home / "venv/bin", home / "dotnet")
                                            if p.is_dir()) + "\n",
                                  encoding="utf-8")
         env = session_env(os.environ, env_file, path_file)
+        if local_services:
+            env["AFS_LOCAL_SERVICES"], env["AFS_LOCAL_SERVICES_REASON"] = local_services
     if not shutil.which("rtk", path=env["PATH"]):
         print(f"afs-orchestrate: no rtk on the session's PATH after setup ({home}/bin); the target's RTK hook would "
               "deny every tool call", file=sys.stderr)
@@ -163,7 +196,7 @@ def main(argv=None):
     try:
         code = subprocess.run(args, env=env).returncode
     finally:
-        if not a.skip_setup:
+        if not a.skip_setup and env.get("AFS_LOCAL_SERVICES") == "ok":
             services_down(root, home)
     for line in commit_session_records(root, opened, started):
         print(f"afs-orchestrate: {line}", flush=True)

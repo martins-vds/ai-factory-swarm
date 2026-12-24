@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""afs-where — where an agent of a role runs: in this local session, or on the Copilot cloud agent (ADR-0110).
+
+  afs-where ROLE        e.g. afs-where afs-characterizer  →  where=local | where=cloud, and why
+
+A local orchestrator session dispatches each agent either locally or by assigning its issue to the Copilot coding
+agent (agents/README.md). Which one isn't a judgement call: it depends on what this machine can run. afs-orchestrate
+checks once, at start, whether the profile's test services can run here (`afs-services platforms`: an image with
+no build for this machine's architecture, like amd64-only SQL Server on an ARM laptop, can't), and exports
+AFS_LOCAL_SERVICES=ok|unavailable with the reason in AFS_LOCAL_SERVICES_REASON. Then:
+
+* a role that runs no tests in its own session (afs-services' NO_LOCAL_TESTS: the orchestrator, Planner, Analyst,
+  Auditor) runs locally;
+* any other role (Characterizer, Migrator, Specialist Migrator, Verifier) runs locally when the services can, and
+  on the Copilot cloud agent when they can't, since its tests and spec host need them.
+
+Outside an orchestrated session (no AFS_LOCAL_SERVICES) it says local: a worker's own setup decides there.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import os
+import pathlib
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def no_local_tests():
+    loader = importlib.machinery.SourceFileLoader("afs_services", str(HERE / "afs-services"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_services", loader))
+    loader.exec_module(mod)
+    return mod.NO_LOCAL_TESTS
+
+
+def where(role, env=None):
+    env = os.environ if env is None else env
+    role = role if role.startswith("afs-") else f"afs-{role}"
+    if role in no_local_tests():
+        return "local", f"{role} runs no tests in its own session"
+    if env.get("AFS_LOCAL_SERVICES") == "unavailable":
+        reason = env.get("AFS_LOCAL_SERVICES_REASON") or "the test services can't run on this machine"
+        return "cloud", (f"{role} needs the test services, which can't run here ({reason}): assign its issue to "
+                         "the Copilot coding agent (agents/README.md)")
+    return "local", "the test services run in this session" if env.get("AFS_LOCAL_SERVICES") == "ok" else \
+        "no orchestrated-session check (AFS_LOCAL_SERVICES unset)"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("role")
+    a = ap.parse_args(argv)
+    place, why = where(a.role)
+    print(f"where={place}: {why}")
+    print(f"AFS-RESULT tool=where role={a.role} where={place}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

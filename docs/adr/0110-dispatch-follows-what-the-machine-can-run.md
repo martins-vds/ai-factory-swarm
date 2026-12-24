@@ -1,0 +1,41 @@
+# ADR-0110: Dispatch follows what the machine can run
+
+- Status: Proposed (merging the harness PR that adds it accepts it)
+- Date: 2026-12-24
+- Source: M7 (#329), the .NET stand-in's write slice; builds on ADR-0085 (local workers), ADR-0086 (platform
+  check), ADR-0106 (afs-orchestrate)
+
+## Context
+The orchestrator's session now starts the test services (ADR-0106 amendment). On WSL's arm64 machine the
+target's database, SQL Server 2022, has no arm64 image. Its ARM-capable relative, Azure SQL Edge, was retired in
+September 2025. So setup failed, and the orchestrator never started. The operator's guidance: arm64 machines
+won't be the norm and amd64 will, but the harness should detect what it can run locally and route the rest to
+the Copilot cloud agent (amd64).
+
+Until now, choosing local or cloud for each agent was the orchestrator's judgment.
+
+## Decision
+- **Detect once.** `afs-orchestrate` checks whether the profile's test services can run on this machine: Docker
+  present, and `afs-services platforms` (single- and multi-arch images) passing.
+  - If they can, it starts them as before.
+  - If they can't, the session starts without them, with `AFS_LOCAL_SERVICES=unavailable` and the reason in
+    `AFS_LOCAL_SERVICES_REASON`. Otherwise `AFS_LOCAL_SERVICES=ok`.
+  - Any other services failure still stops setup.
+- **Route deterministically.** `afs-where ROLE` prints `where=local` or `where=cloud` with the reason.
+  - Roles that run no tests in their session (`afs-services`' `NO_LOCAL_TESTS`: orchestrator, Planner, Analyst,
+    Auditor) are always local.
+  - Characterizer, Migrator, Specialist Migrator and Verifier go to the Copilot coding agent when the services
+    are unavailable.
+  - The orchestrator dispatches where it says, and `agents/README.md` points to it.
+- **Gates say what they skipped.** With `AFS_LOCAL_SERVICES=unavailable`, outside CI, `afs-gates` skips the gates
+  that run the tests (tests, spec, CRAP, mutation on changed code), names each one, and reports
+  `skipped=` in its result line. They aren't failures. CI never skips, so the PR's Gates check still runs every
+  gate.
+
+## Consequences
+- An arm64 laptop can run the orchestrator, the Analyst, the Planner and the Auditor locally. Test-running work
+  goes to the cloud agent without the orchestrator having to judge it.
+- On amd64, nothing changes.
+- A misrouted local agent can't merge untested work: the gates it skipped run in CI.
+- An alternative for arm64 is to point Docker at a remote amd64 host (`DOCKER_HOST` or a Docker context). Then
+  the services run and nothing is routed. That's operator infrastructure, and this design works alongside it.
