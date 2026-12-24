@@ -11,10 +11,10 @@ RTK was there, its setup check stopped on the profile's .NET 11 SDK, which the m
 it dispatched stopped on the missing `.source`; and the Auditor it dispatched had no Graphify. RTK's hook
 stays as RTK writes it (ADR-0054); the orchestrator starts like any other session instead.
 
-This runs `afs-session-setup source rtk python runtimes tools graphify` (the pinned source read-only in
-`.source`, where the Analyst and Characterizer it dispatches read it; then the tools into `--home`: the cloud
-session's setup but services, which the orchestrator's roles don't run tests against) (default `.afs-local` in the clone, git-excluded, nothing in
-the operator's home), then starts `copilot --agent=afs-program-orchestrator` with RTK and the venv first on the
+This runs `afs-session-setup source rtk python runtimes tools services graphify` (the pinned source read-only in
+`.source`, where the Analyst and Characterizer it dispatches read it; then the tools into `--home`, default
+`.afs-local` in the clone, git-excluded, nothing in the operator's home; and the profile's test services as the
+session's own compose project, reached through sockets like a local worker's, ADR-0087), then starts `copilot --agent=afs-program-orchestrator` with RTK and the venv first on the
 PATH. Arguments after `--` go to copilot in place of the default `--agent=afs-program-orchestrator`, e.g.
 `-- --agent=afs-program-orchestrator -p "Start the migration: plan the first slice."`.
 """
@@ -79,6 +79,22 @@ def install_gh_shim(home, env):
     print("afs-orchestrate: `gh pr create` runs as the AFS GitHub App in this session (afs-gh)", flush=True)
 
 
+ISOLATE = "orchestrator"
+
+
+def isolated(root, home):
+    """The session's compose project and home: services as `afs-orchestrator`, reached through sockets."""
+    return ["--root", str(root), "--home", str(home), "--isolate", ISOLATE]
+
+
+def services_down(root, home):
+    """Stop the session's test services when it ends, as afs-worker does."""
+    r = subprocess.run([sys.executable, str(SETUP), "down", *isolated(root, home)], capture_output=True, text=True)
+    if r.returncode:
+        print(f"afs-orchestrate: couldn't stop the test services: {(r.stderr or r.stdout).strip()[-300:]}",
+              file=sys.stderr)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     rest = []
@@ -112,9 +128,12 @@ def main(argv=None):
         env_file, path_file = pathlib.Path(d) / "session.env", pathlib.Path(d) / "session.path"
         env_file.write_text("", encoding="utf-8")
         path_file.write_text("", encoding="utf-8")
-        steps = [] if a.skip_setup else ["source", "rtk", "python", "runtimes", "tools", "graphify"]
+        steps = [] if a.skip_setup else ["source", "rtk", "python", "runtimes", "tools", "services", "graphify"]
         if steps:
-            r = subprocess.run([sys.executable, str(SETUP), *steps, "--root", str(root), "--home", str(home),
+            # services: the agents this session dispatches run the gates and the spec host in it, so they need
+            # the test database as much as a local worker does (M7: the write slice's Analyst got 14 failing
+            # tests, "ConnectionStrings__BookCatalog is required", and the orchestrator stopped on them)
+            r = subprocess.run([sys.executable, str(SETUP), *steps, *isolated(root, home),
                                 "--env-file", str(env_file), "--path-file", str(path_file)])
             if r.returncode:
                 print("afs-orchestrate: session setup failed; the orchestrator isn't started, since every tool call "
@@ -141,7 +160,11 @@ def main(argv=None):
     if opened.exists():
         opened.unlink()
     started = time.time()
-    code = subprocess.run(args, env=env).returncode
+    try:
+        code = subprocess.run(args, env=env).returncode
+    finally:
+        if not a.skip_setup:
+            services_down(root, home)
     for line in commit_session_records(root, opened, started):
         print(f"afs-orchestrate: {line}", flush=True)
     return code
