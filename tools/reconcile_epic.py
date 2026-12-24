@@ -10,7 +10,8 @@ Run in a clone of the target on its default branch, with full history. For every
 * **completed:** an issue closed as completed. Each merged PR the issue's timeline cross-references is paired
   with each `.migration/returns/` file it changed, and `ticket_guard.completed_evidence_problems` (the function
   the reconciliation check runs) decides which pairs are this issue's evidence. So the writer and the check
-  can't disagree.
+  can't disagree. A spec ticket no single pair proves (a stacked or sequential spec) is tried with each proven
+  entry of the epic, a Migrator's return being its partner, the check deciding again.
 * **superseded:** an issue closed as not planned. The replacement and the failed PR can't be proven from the
   timeline alone, so the entry is written with `needs_review`.
 * **retained-open:** an open issue. Its outstanding work and blocker are a person's call, so the entry is
@@ -90,13 +91,38 @@ def disposition(repo, number, issue, prove=None):
     return entry, False
 
 
+def with_partner(repo, number, entry, proven_entries, prove=None, own=None):
+    """A completed issue no single pair proves may be a stacked or sequential spec (M7): its own return holds
+    only with another ticket's Migrator return. Try its own pairs with each proven entry of the epic, the check
+    deciding as for single pairs; the first combination it accepts is the entry."""
+    prove = prove or tg.completed_evidence_problems
+    own = own if own is not None else [(pr, ret) for pr in landing_prs(repo, number)
+                                        for ret in changed_returns(repo, [pr])]
+    for pr, ret in own:
+        for other in proven_entries:
+            if other["number"] == number:
+                continue
+            candidate = {"number": number, "disposition": "completed",
+                         "pull_requests": sorted({pr, *other["pull_requests"]}),
+                         "returns": [ret, *[r for r in other["returns"] if r != ret]]}
+            if not prove(repo, number, candidate, notice=lambda _: None):
+                return candidate
+    return None
+
+
 def build(repo, epic, gh=None):
     issues = tg.descendants(repo, epic, gh)
     entries, review = [], 0
     for number in sorted(issues):
         entry, needs = disposition(repo, number, issues[number])
         entries.append(entry)
-        review += needs
+    proven = [e for e in entries if e["disposition"] == "completed" and not e.get("needs_review")]
+    for i, e in enumerate(entries):
+        if e["disposition"] == "completed" and e.get("needs_review"):
+            paired = with_partner(repo, e["number"], e, proven)
+            if paired:
+                entries[i] = paired
+    review = sum(1 for e in entries if e.get("needs_review"))
     return {"epic": epic, "scope": "slice-epic-descendants", "generated_by": "reconcile_epic.py (ADR-0049)",
             "issues": entries}, review
 
