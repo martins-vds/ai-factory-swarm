@@ -8,6 +8,9 @@ operator. So:
 
 * `gh pr create ...` runs with an installation token from the AFS GitHub App (afs_app_token.py): the PR's author
   is the App, and the operator approves it as a reviewer.
+* Each branch it opens a PR for is noted in $AFS_HOME/opened-branches; afs-orchestrate commits the session's
+  record (.migration/costs/<session>.json) to it when the session ends, as Copilot does in the cloud: a PR whose
+  author is the App is an agent PR, and needs one (ADR-0082).
 * Everything else (issues, assigning Copilot, merges, API calls) runs as the operator's own `gh`, unchanged:
   assigning the Copilot coding agent needs a person's token.
 
@@ -63,8 +66,32 @@ def main(argv=None):
         env["GH_TOKEN"] = token
         env.pop("GITHUB_TOKEN", None)
         print("afs-gh: opening the PR as the AFS GitHub App, so you can approve it as a reviewer", file=sys.stderr)
+        r = subprocess.run([gh, *args], env=env)
+        if r.returncode == 0:
+            note_branch(head_of(args))
+        return r.returncode
     os.execve(gh, [gh, *args], env)
 
 
+def head_of(args):
+    for flag in ("--head", "-H"):
+        if flag in args:
+            return args[args.index(flag) + 1].split(":")[-1]
+    return subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def note_branch(branch):
+    """afs-orchestrate commits the session's record to each branch this session opened a PR for, when the session
+    ends: the PR is an agent PR (its author is the App), so it needs one (ADR-0082)."""
+    home = os.environ.get("AFS_HOME")
+    if not (home and branch and branch != "HEAD"):
+        return
+    f = pathlib.Path(home) / "opened-branches"
+    seen = f.read_text(encoding="utf-8").split() if f.is_file() else []
+    if branch not in seen:
+        with f.open("a", encoding="utf-8") as out:
+            out.write(branch + "\n")
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

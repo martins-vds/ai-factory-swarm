@@ -35,3 +35,19 @@ The PR's author and its approver should be different identities by construction.
 - A local session needs the App's private key on the operator's machine, as well as in the target's secrets.
 - Pushes still use the operator's git credentials; only the PR's author changes. Commits keep their authors.
 - Cloud sessions are unchanged: Copilot opens its own PRs.
+
+## Amendment: the session record
+On the stand-in's first App-authored PR, "Agent PR commits its return file" failed: a PR whose author is a `[bot]`
+is an agent PR, and an agent PR must add its session's record (ADR-0082). A cloud session's last commit adds it,
+and afs-worker commits it locally; the orchestrator's record stayed untracked in the clone.
+
+- `afs-gh` notes each branch it opens a PR for in `$AFS_HOME/opened-branches`.
+- `afs-orchestrate` now waits for the Copilot session instead of replacing itself with it. When the session ends
+  it commits the records this session wrote (`.migration/costs/*.json` changed since it started, nothing else) to
+  each noted branch, in a throwaway worktree so the clone's checkout is untouched, and pushes.
+- `afs-orchestrate --commit-record BRANCH` does only that, for a PR a session opened before it could.
+- The push makes the head new, so the approver reviews after it.
+
+GitHub allows one open PR per head and base. To move a PR the operator's login opened to the App, close the old PR
+first, then open the new one.
+

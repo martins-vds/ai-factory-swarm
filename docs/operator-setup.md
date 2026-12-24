@@ -89,6 +89,9 @@ export AFS_APP_PRIVATE_KEY_FILE="$HOME/.config/afs/the-app.private-key.pem"   # 
 `afs-orchestrate` then says "`gh pr create` runs as the AFS GitHub App in this session". Without them it warns
 that the PRs are opened under your login, which you then cannot approve.
 
+When the session ends, `afs-orchestrate` commits its session record to each PR it opened, as an agent PR needs
+(ADR-0082). For a PR opened before that, run `afs-orchestrate --commit-record <branch>`.
+
 **Check it.** **Actions → AFS stack refresh → Run workflow.** The log says "Pushing with a token from the AFS
 GitHub App". With no stacked PRs, it reports none and passes. When it's green, delete the old `AFS_STACK_TOKEN`
 secret if the repository has one. The workflow still uses that secret, with a warning, when the app isn't set up.

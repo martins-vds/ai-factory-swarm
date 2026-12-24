@@ -87,3 +87,62 @@ class Jwt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _git(*a, cwd):
+    return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+class SessionRecord(unittest.TestCase):
+    """A PR the App opened is an agent PR, so the orchestrator commits its session record to it (ADR-0082)."""
+
+    def setUp(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.remote, self.clone = d / "remote.git", d / "clone"
+        _git("init", "-q", "--bare", "-b", "main", str(self.remote), cwd=d)
+        _git("clone", "-q", str(self.remote), str(self.clone), cwd=d)
+        for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
+            _git("config", k, v, cwd=self.clone)
+        (self.clone / "a.txt").write_text("a")
+        _git("add", ".", cwd=self.clone)
+        _git("commit", "-qm", "a", cwd=self.clone)
+        _git("push", "-q", "origin", "HEAD:main", cwd=self.clone)
+        _git("push", "-q", "origin", "HEAD:refs/heads/afs/x", cwd=self.clone)
+        costs = self.clone / ".migration/costs"
+        costs.mkdir(parents=True)
+        (costs / "sess-1.json").write_text("{}")
+        self.opened = self.clone.parent / "opened"
+        self.opened.write_text("afs/x\n")
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("afs_orchestrate2", str(ROOT / "tools/afs-orchestrate"))
+        self.mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_orchestrate2", loader))
+        loader.exec_module(self.mod)
+
+    def test_the_record_is_committed_to_each_opened_branch_and_nothing_else(self):
+        (self.clone / "other.txt").write_text("not mine")
+        lines = self.mod.commit_session_records(self.clone, self.opened, 0)
+        self.assertEqual(lines, ["committed .migration/costs/sess-1.json to afs/x"])
+        files = _git("ls-tree", "-r", "--name-only", "afs/x", cwd=self.remote).split()
+        self.assertEqual(sorted(files), [".migration/costs/sess-1.json", "a.txt"])
+        self.assertEqual(_git("rev-parse", "--abbrev-ref", "HEAD", cwd=self.clone).strip(), "main")
+        self.assertEqual(self.mod.commit_session_records(self.clone, self.opened, 0),
+                         ["afs/x already has the session record"])
+
+    def test_records_from_before_the_session_are_left(self):
+        os.utime(self.clone / ".migration/costs/sess-1.json", (1, 1))
+        self.assertEqual(self.mod.commit_session_records(self.clone, self.opened, 1000),
+                         ["no session record to commit to afs/x"])
+
+    def test_afs_gh_notes_the_branch_it_opened_a_pr_for(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        gh = d / "gh"
+        gh.write_text(FAKE_GH)
+        gh.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AFS_")}
+        env.update(AFS_REAL_GH=str(gh), AFS_APP_TOKEN="t", AFS_HOME=str(d))
+        for _ in range(2):
+            r = subprocess.run([sys.executable, str(ROOT / "tools/afs-gh"), "pr", "create", "--head", "afs/x"],
+                               capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((d / "opened-branches").read_text(), "afs/x\n")
