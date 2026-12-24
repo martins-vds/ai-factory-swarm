@@ -1,4 +1,5 @@
 """afs-record: the legacy app's exchanges, recorded on the runner its source pack names (ADR-0104)."""
+import http.client
 import json
 import os
 import pathlib
@@ -175,3 +176,34 @@ class Recorder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FixedUserAgent(unittest.TestCase):
+    """M7: BookCatalog's Index prints the caller's User-Agent; urllib's default names the runner's Python, so the
+    read recording drifted when the Windows image moved Python versions."""
+
+    def client(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("afs_record_ua", str(ROOT / "tools/afs-record"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_record_ua", loader))
+        sys.path.insert(0, str(ROOT / "tools"))
+        loader.exec_module(mod)
+        seen = []
+
+        class Resp:
+            status, headers = 200, http.client.HTTPMessage()
+
+            def read(self):
+                return b"ok"
+        c = mod.Client("http://x")
+        c.opener = type("O", (), {"open": lambda self, req, timeout=60: (seen.append(req), Resp())[1]})()
+        return mod, c, seen
+
+    def test_every_request_carries_the_same_user_agent_unless_it_sets_one(self):
+        mod, c, seen = self.client()
+        c.send("GET", "/Books")
+        c.send("GET", "/Books", headers={"User-Agent": "Mozilla/5.0"})
+        self.assertEqual(seen[0].get_header("User-agent"), mod.USER_AGENT)
+        self.assertEqual(mod.USER_AGENT, "Python-urllib/3.12")     # what the first recordings were made with
+        self.assertEqual(seen[1].get_header("User-agent"), "Mozilla/5.0")

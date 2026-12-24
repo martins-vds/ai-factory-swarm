@@ -44,7 +44,8 @@ class AfsMergeTest(unittest.TestCase):
     def run_merge(self, fake, kind="work"):
         am.api, am.paged = fake.api, fake.paged
         try:
-            return (am.merge_work if kind == "work" else am.merge_verifier)(REPO, 5), None
+            merge = {"work": am.merge_work, "verifier": am.merge_verifier, "recordings": am.merge_recordings}[kind]
+            return merge(REPO, 5, dry_run=True) if kind != "work" else merge(REPO, 5), None
         except am.Refused as e:
             return None, str(e)
 
@@ -80,6 +81,27 @@ class AfsMergeTest(unittest.TestCase):
     def test_a_verifier_pr_must_target_an_open_work_branch(self):
         self.assertIn("targets `main`", self.run_merge(FakeGitHub(pr()), "verifier")[1])
         self.assertIn("isn't the head", self.run_merge(FakeGitHub(pr(base="w2")), "verifier")[1])
+
+
+class RecordingsMergeTest(AfsMergeTest):
+    """M7: the record workflow ran on the Characterizer's branch; its PR (#84) sat on #83 with no way in."""
+
+    def test_a_recordings_pr_merges_into_the_characterizers_open_branch(self):
+        fake = FakeGitHub(pr(base="copilot/characterize", head="afs/recordings-51680854183"),
+                          open_prs=[pr(n=83, base="main", head="copilot/characterize")])
+        out, err = self.run_merge(fake, "recordings")
+        self.assertIsNone(err)
+        self.assertIn("would merge into `copilot/characterize` (work PR #83)", out)
+
+    def test_only_record_workflow_prs_and_never_onto_the_default_branch(self):
+        self.assertIn("isn't the record workflow's PR",
+                      self.run_merge(FakeGitHub(pr(base="w", head="copilot/x")), "recordings")[1])
+        err = self.run_merge(FakeGitHub(pr(base="main", head="afs/recordings-1")), "recordings")[1]
+        self.assertIn("afs-merge work", err)
+
+    def test_work_mode_points_a_stacked_recordings_pr_at_the_recordings_mode(self):
+        err = self.run_merge(FakeGitHub(pr(base="copilot/characterize", head="afs/recordings-1")))[1]
+        self.assertIn("afs-merge recordings", err)
 
 
 if __name__ == "__main__":

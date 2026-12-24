@@ -21,6 +21,8 @@ the runner the source stack pack names, through the AFS record workflow.
   earlier ones built; only exchanges the recording doesn't have yet are written. An exchange already recorded whose
   answer has changed is reported as drift (`::warning::`), never rewritten.
 * Redirects are recorded, not followed. A response keeps its status, media type, `Location` and body.
+* Every request carries the same `User-Agent` (USER_AGENT) unless it sets `headers: {User-Agent: ...}`, so an
+  app that shows the caller's browser records the same answer on every runner.
 """
 import argparse
 import datetime as dt
@@ -46,6 +48,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import afs_serve  # noqa: E402
 
 KEPT_HEADERS = ("content-type", "location")
+
+
+USER_AGENT = "Python-urllib/3.12"
 
 
 class RecordError(Exception):
@@ -78,6 +83,11 @@ class Client:
 
     def send(self, method, path, form=None, json_body=None, headers=None, timeout=60):
         data, hdrs = None, dict(headers or {})
+        # a fixed User-Agent, unless the request sets one: urllib's default names the runner's Python version, and
+        # an app that echoes it (BookCatalog's Index prints "YOUR BROWSER: ...") drifted when the runner image
+        # moved to another Python (M7). It's the string the first recordings were made with, so they still match.
+        if not any(k.lower() == "user-agent" for k in hdrs):
+            hdrs["User-Agent"] = USER_AGENT
         if form is not None:
             data = urllib.parse.urlencode(form, doseq=True).encode()
             hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")

@@ -2,7 +2,8 @@
 """Merge agent PRs only the safe way (ADR-0047; amends ADR-0038 and ADR-0040).
 
   afs-merge work     --repo OWNER/NAME --pr N [--dry-run]
-  afs-merge verifier --repo OWNER/NAME --pr N [--dry-run]     (run in a clone whose `origin` it may push to)
+  afs-merge verifier   --repo OWNER/NAME --pr N [--dry-run]   (run in a clone whose `origin` it may push to)
+  afs-merge recordings --repo OWNER/NAME --pr N [--dry-run]   (likewise)
 
 The operator decides that a PR merges; this tool decides how, and refuses the ways that went wrong:
 
@@ -17,6 +18,11 @@ The operator decides that a PR merges; this tool decides how, and refuses the wa
 * **verifier** merges an audit Verifier's PR into the work branch it targets, with `git merge --no-ff`, so
   the Verifier's tests and return join the work PR's history. It refuses when the PR targets the default
   branch, or the branch it targets isn't an open PR's head.
+* **recordings** merges the AFS record workflow's PR (`afs/recordings-<run>`, ADR-0104) into the Characterizer's
+  branch it was recorded on, the same way: the recordings are the oracle the Characterizer's work then reads, so
+  its PR can't merge first (M7: the write slice's #84 sat on #83 with no way in). It refuses a PR whose head isn't
+  an `afs/recordings-` branch, one that targets the default branch (merge that with `work`), or a base that isn't
+  an open PR's head.
 
 Exit 0 merged (or would merge, with --dry-run), 1 refused (the reason is printed), 2 usage or API error.
 Standard library plus git and gh.
@@ -91,12 +97,15 @@ def merge_work(repo, number, dry_run=False):
     if pr.get("draft"):
         raise Refused(f"#{number} is a draft; mark it ready for review first")
     if pr["base"]["ref"] != default:
+        if pr["head"]["ref"].startswith("afs/recordings-"):
+            raise Refused(f"#{number} is the record workflow's PR on `{pr['base']['ref']}`: merge it into that "
+                          f"branch with `afs-merge recordings`")
         raise Refused(f"#{number} targets `{pr['base']['ref']}`, not `{default}`: it is stacked. Merge the PR "
                       f"below it first; GitHub then retargets this one")
     above = stacked_on(repo, pr["head"]["ref"], number)
     if above:
         raise Refused(f"open PRs are stacked on #{number}: {', '.join(f'#{n}' for n in above)}. Merge "
-                      f"(`afs-merge verifier`) or close them first")
+                      f"(`afs-merge verifier` or `afs-merge recordings`) or close them first")
     checks_green(repo, pr["head"]["sha"])
     if dry_run:
         return f"#{number} would merge into `{default}`"
@@ -104,14 +113,23 @@ def merge_work(repo, number, dry_run=False):
     return f"#{number} merged into `{default}`"
 
 
-def merge_verifier(repo, number, dry_run=False):
+def merge_recordings(repo, number, dry_run=False):
     pr = api(f"repos/{repo}/pulls/{number}")
+    if not pr["head"]["ref"].startswith("afs/recordings-"):
+        raise Refused(f"#{number} isn't the record workflow's PR (its head `{pr['head']['ref']}` isn't "
+                      "`afs/recordings-<run>`)")
+    return merge_verifier(repo, number, dry_run, what="recordings PR", pr=pr)
+
+
+def merge_verifier(repo, number, dry_run=False, what="Verifier PR", pr=None):
+    pr = pr or api(f"repos/{repo}/pulls/{number}")
     default = api(f"repos/{repo}")["default_branch"]
     base, head = pr["base"]["ref"], pr["head"]["ref"]
     if pr.get("state") != "open":
         raise Refused(f"#{number} is {pr.get('state')}")
     if base == default:
-        raise Refused(f"#{number} targets `{default}`: a Verifier PR merges into the work branch it verifies")
+        raise Refused(f"#{number} targets `{default}`: a {what} merges into the work branch it was made for"
+                      + (" (merge one on the default branch with `afs-merge work`)" if what != "Verifier PR" else ""))
     work = [p for p in paged(f"repos/{repo}/pulls?state=open&per_page=100") if p["head"]["ref"] == base]
     if not work:
         raise Refused(f"`{base}` isn't the head of an open work PR")
@@ -122,23 +140,24 @@ def merge_verifier(repo, number, dry_run=False):
         f"+refs/heads/{head}:refs/remotes/origin/{head}")
     git("checkout", "--quiet", "-B", base, f"origin/{base}")
     r = git("merge", "--no-ff", "--quiet", f"origin/{head}", "-m",
-            f"Merge Verifier PR #{number} into {base} (afs-merge, ADR-0047)", check=False)
+            f"Merge {what} #{number} into {base} (afs-merge, ADR-0047)", check=False)
     if r.returncode != 0:
         git("merge", "--abort", check=False)
-        raise Refused(f"merging `{head}` into `{base}` conflicts; resolve it in the Verifier's branch")
+        raise Refused(f"merging `{head}` into `{base}` conflicts; resolve it in the {what}'s branch")
     git("push", "--quiet", "origin", f"HEAD:refs/heads/{base}")
     return f"#{number} merged into `{base}` (work PR #{work[0]['number']})"
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("kind", choices=["work", "verifier"])
+    ap.add_argument("kind", choices=["work", "verifier", "recordings"])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--pr", type=int, required=True)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     try:
-        print((merge_work if a.kind == "work" else merge_verifier)(a.repo, a.pr, a.dry_run))
+        merge = {"work": merge_work, "verifier": merge_verifier, "recordings": merge_recordings}[a.kind]
+        print(merge(a.repo, a.pr, a.dry_run))
         return 0
     except Refused as e:
         print(f"afs-merge: refused: {e}")

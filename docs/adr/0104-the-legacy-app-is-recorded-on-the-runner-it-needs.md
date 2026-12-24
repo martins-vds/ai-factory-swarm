@@ -45,3 +45,15 @@ fresh LocalDB database on first start, and `GET /Books` answered 200 with the ca
 - Replay against an Azure Functions target still needs a stack-neutral HTTP adapter for `afs-spec`, and a way to
   map legacy routes to the target's. Only Django has an adapter today. That is the next step of M7.
 - A recording made on a fresh database depends on the seed data. The request file's order is the scenario.
+
+## Amendment (M7, write slice): stacked recordings, and a fixed User-Agent
+- **The record workflow can run on the Characterizer's branch.** Its PR (`afs/recordings-<run>`) then targets
+  that branch: the recordings are the oracle the Characterizer's own PR goes on to read, so that PR can't merge
+  first. `afs-merge` had no way to bring the recordings in, and the write slice stopped on #84 stacked on #83.
+  `afs-merge recordings` now merges such a PR into the open branch it targets with `git merge --no-ff`, the way
+  `verifier` does. It refuses a head that isn't `afs/recordings-…` and the default branch. `afs-merge work` on a
+  stacked recordings PR names it.
+- **A fixed User-Agent.** BookCatalog's Index prints the caller's User-Agent. urllib's default names the
+  runner's Python, so the read recording drifted when the Windows image changed Python versions. `afs-record` now
+  sends `Python-urllib/3.12`, the string the first recordings were made with, unless a request sets its own
+  `User-Agent`.
