@@ -26,3 +26,16 @@ already computes cost several rounds per slice of fixing a file until the check 
 ## Consequences
 - On synthetic epic 58 (loan-catalog), the tool proved all four issues with no review needed.
 - The closing workflow and the check are unchanged.
+
+## Amendment (M7): work that names the epic but isn't under it
+On the .NET stand-in, the Auditor's fix ticket (#57) was filed and dispatched with "parent #33" in its text but
+never linked under epic #33. The acceptance PR's reconciliation passed with two tickets, and the gap only showed
+after the merge. The skill said to link every related issue; nothing checked it.
+
+- `ticket_guard.unlinked_work` reads the epic's timeline. Each same-repository issue that mentions the epic and
+  has an `AFS-SCOPE:` line (the dispatch contract, so it's work) but isn't a descendant is a reconciliation
+  problem. Rulings, quirks and decision issues have no `AFS-SCOPE:` line, so they don't count. Neither do PRs,
+  other repositories or research-labelled issues.
+- `reconcile_epic.py` first links each such issue under the epic, so the right thing is the generator's default.
+  `--dry-run` only reports them.
+

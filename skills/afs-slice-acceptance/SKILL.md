@@ -45,7 +45,7 @@ the work has reached `main`, ensure every related work, fix, verifier and bootst
 beneath the slice epic, then enumerate its descendants; do not include unrelated slices or
 decision-map/research issues. Generate
 `.migration/evidence/ticket-reconciliation/<epic>.yaml` with `reconcile_epic.py --repo <r> --epic <n>`
-(ADR-0049): it writes each disposition it can prove and marks the rest `needs_review`. Review every
+(ADR-0049): it first links under the epic any work issue (one with an `AFS-SCOPE:` line) that names the epic but isn't under it, such as a fix ticket you filed for an Auditor gap, so name the epic (`#<n>`) in every fix ticket you file; then it writes each disposition it can prove and marks the rest `needs_review`. The check fails while a work issue that names the epic is left outside it. Review every
 entry, fill in each `needs_review` one, remove that key, then commit. Each issue has exactly one disposition: `completed` with landing PR(s) and committed
 role return(s), `superseded` with a replacement issue plus the closed-unmerged failure PR and that
 role's own failed return (or, for a session killed before it could write one, `failure.session_run`: its

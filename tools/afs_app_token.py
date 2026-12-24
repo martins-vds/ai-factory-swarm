@@ -53,12 +53,17 @@ def _call(method, path, token):
 
 
 def mint(client_id, key_file, repo, cache=None):
+    return mint_with_permissions(client_id, key_file, repo, cache)[0]
+
+
+def mint_with_permissions(client_id, key_file, repo, cache=None):
+    """(token, the installation's permissions on the repository, e.g. {"issues": "write"})."""
     cache = pathlib.Path(cache) if cache else None
     if cache and cache.is_file():
         try:
             c = json.loads(cache.read_text(encoding="utf-8"))
             if c.get("repo") == repo and c.get("expires_epoch", 0) - 300 > time.time():
-                return c["token"]
+                return c["token"], c.get("permissions") or {}
         except (ValueError, KeyError):
             pass
     j = jwt(client_id, key_file)
@@ -68,6 +73,7 @@ def mint(client_id, key_file, repo, cache=None):
     if cache:
         cache.parent.mkdir(parents=True, exist_ok=True)
         expires = time.mktime(time.strptime(got["expires_at"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
-        cache.write_text(json.dumps({"repo": repo, "token": token, "expires_epoch": expires}), encoding="utf-8")
+        cache.write_text(json.dumps({"repo": repo, "token": token, "expires_epoch": expires,
+                                     "permissions": got.get("permissions") or {}}), encoding="utf-8")
         os.chmod(cache, 0o600)
-    return token
+    return token, got.get("permissions") or {}
