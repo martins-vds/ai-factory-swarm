@@ -740,19 +740,37 @@ def completed_evidence_problems(repo, number, item, notice=print):
             problems.append(str(exc))
     # Stacked spec (synthetic LI-01 and LI-03): the characterizer's spec landed in the same commit as a passing
     # Migrator return that made the target pass it. Cite both returns; together they prove the ticket complete.
+    # Sequential spec (M7, the .NET stand-in): the spec ticket landed first, and the Migrator ticket it blocks made
+    # the target pass it in a later PR. The cited Migrator return landed in a commit that descends from the spec's,
+    # and records the spec gate passing (`gates.spec: 0`); its own ticket is closed as completed (_stacked_partner).
     used = set()
     for return_path, outcome_problem, commits in stacked:
         mine = [d for d, c in checked if d.get("role") in MIGRATOR_ROLES and c & commits]
         theirs = [i for i, (_, (_, c)) in enumerate(partners) if c & commits]
-        used.update(theirs)
-        if not mine and not theirs:
+        later = [i for i, (_, (pdoc, c)) in enumerate(partners)
+                 if i not in theirs and _spec_passed(pdoc) and any(_descends(b, a) for a in commits for b in c)]
+        used.update(theirs + later)
+        if not mine and not theirs and not later:
             problems.append(f"{outcome_problem}; a stacked spec counts only with a passing Migrator return, cited "
-                            "here, that landed in the same commit")
+                            "here, that landed in the same commit, or later with `gates.spec: 0` (a sequential "
+                            "spec: the Migrator ticket it blocks made the target pass it)")
     problems += [str(exc) for i, (exc, _) in enumerate(partners) if i not in used]
     return problems
 
 
 MIGRATOR_ROLES = {"afs-migrator", "afs-specialist-migrator"}
+
+
+def _spec_passed(doc):
+    gates = doc.get("gates") if isinstance(doc, dict) else None
+    return isinstance(gates, dict) and type(gates.get("spec")) is int and gates["spec"] == 0
+
+
+def _descends(commit, ancestor):
+    """Whether `commit` is `ancestor` or comes after it in history."""
+    r = subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor", ancestor, commit],
+                       capture_output=True, text=True)
+    return r.returncode == 0
 
 
 def _stacked_partner(return_path, repo, landed):

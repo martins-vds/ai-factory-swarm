@@ -55,7 +55,8 @@ return must identify this issue directly or through same-path, same-ticket/role 
 owning PR must be cited and contain that return. A continuation child that wrote its parent ticket's
 return cites its own landing PR; the snapshot that PR landed is its evidence. A stacked spec (a Characterizer's spec
 the target passed only once a Migrator ticket stacked on its branch landed) is `completed` when it cites both
-returns: they must have landed in the same commit, the Migrator's passing. A spec-only Characterizer change
+returns: they must have landed in the same commit, the Migrator's passing, or the Migrator's later, recording
+`gates.spec: 0` (a sequential spec: the spec ticket landed first and the Migrator ticket it blocks made it pass). A spec-only Characterizer change
 (`suite.cases: 0`, `passing: "n/a: ..."`) needs no cases of its own. A closed-unmerged PR counts as completed only when
 its exact head is in `main` ancestry; a later carrier PR may provide that landing. A return file, green
 check or closed PR alone is not landing or acceptance evidence.
