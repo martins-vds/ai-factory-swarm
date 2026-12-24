@@ -44,7 +44,7 @@ their characterization evidence, the code graph, the target ADRs and glossary.
 
 ## Procedure
 1. **Understand the capability** from the ledger entry, its characterization, and the graph (graph
-   first; source files only through the file-read gate). A ticket with `specialty:` → load
+   first; source only via `afs-read`, the file-read gate). A ticket with `specialty:` → load
    `afs-specialty` now and follow it alongside these steps.
 2. **Tests first:** turn the characterization cases (and transcribed legacy-test behavior) into failing
    target tests at the equivalence boundary.

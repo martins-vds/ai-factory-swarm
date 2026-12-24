@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""afs-read — the file-read gate: read the pinned legacy source, a few lines at a time (ADR-0015, ADR-0109).
+
+ADR-0015 says agents read source "only through the file-read gate and only the needed line ranges", and the
+Analyst and Migrator say the same, but nothing said what the gate was. On the .NET stand-in's write slice the
+Analyst took it to be the GitHub API on the source repository, was refused there (SAML), and stopped. The source
+is already in every session: `afs-session-setup source` checks out `.migration/source.lock`'s repository at its
+pinned sha, read-only, in `.source/`. This is the gate over that checkout.
+
+  afs-read PATH [--lines A-B]        PATH under .source/ (with or without the prefix); numbered lines, at most --max
+  afs-read --grep REGEX [PATH ...]   where REGEX matches under .source/ (or under PATH), as path:line: text
+
+It reads nothing outside `.source/`, prints the pinned sha first, and warns if the checkout isn't at the sha in
+`.migration/source.lock`. Without --lines a file longer than --max (200) prints its first --max lines and says so:
+find the range with --grep or `afs-graph-query file`, then read just that.
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+SOURCE = pathlib.Path(".source")
+SKIP = {".git", "bin", "obj", "node_modules", "packages"}
+
+
+def pinned(root):
+    lock = root / ".migration/source.lock"
+    try:
+        text = lock.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r"^sha:\s*([0-9a-f]{40})\s*$", text, re.M)
+    return m.group(1) if m else None
+
+
+def head(src):
+    r = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def inside(src, rel):
+    rel = rel.replace("\\", "/")
+    rel = rel[len(".source/"):] if rel.startswith(".source/") else rel
+    path = (src / rel).resolve()
+    if path != src.resolve() and src.resolve() not in path.parents:
+        raise SystemExit(f"afs-read: {rel} is outside .source/; the gate reads only the pinned source")
+    return path, rel
+
+
+def header(root, src):
+    want, have = pinned(root), head(src)
+    print(f"# .source @ {(have or '?')[:12]}")
+    if want and have and want != have:
+        print(f"::warning title=Source not at its pin::.source is at {have[:12]}, .migration/source.lock pins "
+              f"{want[:12]}: run `afs-session-setup source`")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("paths", nargs="*")
+    ap.add_argument("--lines", help="A-B (1-based, inclusive), or A for one line")
+    ap.add_argument("--grep", help="a regular expression to locate lines")
+    ap.add_argument("--max", type=int, default=200)
+    ap.add_argument("--root", default=".")
+    a = ap.parse_args(argv)
+    root = pathlib.Path(a.root)
+    src = (root / SOURCE).resolve()
+    if not src.is_dir():
+        raise SystemExit("afs-read: no .source/ checkout. Run `afs-session-setup source` (it checks out "
+                         ".migration/source.lock's pin, read-only); if that fails, hand off with its output.")
+    header(root, src)
+    if a.grep:
+        rx = re.compile(a.grep)
+        roots = [inside(src, p)[0] for p in a.paths] or [src]
+        shown = 0
+        for base in roots:
+            files = [base] if base.is_file() else sorted(p for p in base.rglob("*")
+                                                         if p.is_file() and not SKIP & set(p.relative_to(src).parts))
+            for f in files:
+                try:
+                    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    continue
+                for n, text in enumerate(lines, 1):
+                    if rx.search(text):
+                        if shown == a.max:
+                            print(f"... more matches; narrow the pattern or the path (--max {a.max})")
+                            return 0
+                        print(f"{f.relative_to(src).as_posix()}:{n}: {text.strip()[:200]}")
+                        shown += 1
+        if not shown:
+            print("no match")
+        return 0 if shown else 1
+    if len(a.paths) != 1:
+        ap.error("name one file (or use --grep)")
+    path, rel = inside(src, a.paths[0])
+    if not path.is_file():
+        raise SystemExit(f"afs-read: .source/{rel} isn't a file; find it with `afs-read --grep` or `afs-graph-query find`")
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if a.lines:
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", a.lines)
+        if not m:
+            ap.error("--lines is A-B or A")
+        start, end = int(m.group(1)), int(m.group(2) or m.group(1))
+    else:
+        start, end = 1, min(len(lines), a.max)
+    end = min(end, len(lines), start + a.max - 1)
+    print(f"# .source/{rel} lines {start}-{end} of {len(lines)}")
+    for n in range(start, end + 1):
+        print(f"{n:5}  {lines[n - 1]}")
+    if not a.lines and len(lines) > a.max:
+        print(f"... {len(lines) - a.max} more lines: read the range you need with --lines")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
