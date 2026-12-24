@@ -37,6 +37,18 @@ class Wrapper(unittest.TestCase):
             r = self.run_gh(*args, AFS_APP_TOKEN="app-token")
             self.assertIn("token=none", r.stdout, args)            # the operator's own gh login
 
+    def test_issue_actions_run_as_the_app_only_with_issues_permission_and_never_assign(self):
+        perms = {"AFS_APP_TOKEN": "app-token", "AFS_APP_PERMISSIONS": "issues=write,pull_requests=write"}
+        for args in (("issue", "close", "33", "--comment", "done"), ("issue", "comment", "33", "-b", "x"),
+                     ("issue", "create", "--title", "fix")):
+            self.assertIn("token=app-token", self.run_gh(*args, **perms).stdout, args)
+        for args in (("issue", "create", "--title", "t", "--assignee", "copilot"),
+                     ("issue", "edit", "57", "--add-assignee=copilot"), ("issue", "list")):
+            self.assertIn("token=none", self.run_gh(*args, **perms).stdout, args)
+        r = self.run_gh("issue", "close", "33", AFS_APP_TOKEN="app-token")      # no Issues permission
+        self.assertIn("token=none", r.stdout)
+        self.assertIn("no Issues: Read and write permission", r.stderr)
+
     def test_pr_create_without_the_app_is_refused_with_the_reason(self):
         r = self.run_gh("pr", "create", "--repo", "o/r")
         self.assertNotEqual(r.returncode, 0)
@@ -153,7 +165,7 @@ class SessionRecord(unittest.TestCase):
         _git("add", ".migration", cwd=self.clone)
         _git("commit", "-qm", "earlier PR", cwd=self.clone)
         _git("push", "-q", "origin", "HEAD:refs/heads/afs/x", cwd=self.clone)
-        (costs / "sess-1.json").write_text('{"session_id": "sess-1", "recorded_at": "2026-12-24T14:20:05Z"}')
+        (costs / "sess-1.json").write_text('{"session_id": "sess-1", "recorded_at": "2026-12-24T14:20:05.1230000+00:00"}')
         lines = self.mod.commit_session_records(self.clone, self.opened, 0)
         self.assertEqual(lines, ["committed .migration/costs/sess-1.20261224T142005Z.json to afs/x"])
         changed = _git("diff", "--name-status", "main", "afs/x", cwd=self.remote)

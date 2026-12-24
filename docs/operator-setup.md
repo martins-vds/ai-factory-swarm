@@ -92,6 +92,11 @@ that the PRs are opened under your login, which you then cannot approve.
 When the session ends, `afs-orchestrate` commits its session record to each PR it opened, as an agent PR needs
 (ADR-0082). For a PR opened before that, run `afs-orchestrate --commit-record <branch>`.
 
+**Optional: Issues: Read and write.** With it, the orchestrator's issue actions (closing the epic, commenting,
+filing a fix ticket) show the app in the issue's timeline, not you. Without it they run as you, and the session
+says so. Add it on the app's **Permissions & events** page, then accept the new permission on the installation.
+Assigning the Copilot coding agent always runs as you.
+
 **Check it.** **Actions → AFS stack refresh → Run workflow.** The log says "Pushing with a token from the AFS
 GitHub App". With no stacked PRs, it reports none and passes. When it's green, delete the old `AFS_STACK_TOKEN`
 secret if the repository has one. The workflow still uses that secret, with a warning, when the app isn't set up.

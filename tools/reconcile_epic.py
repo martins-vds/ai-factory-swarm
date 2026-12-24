@@ -17,6 +17,10 @@ Run in a clone of the target on its default branch, with full history. For every
 * **retained-open:** an open issue. Its outstanding work and blocker are a person's call, so the entry is
   written with `needs_review`.
 
+First it links under the epic each work issue (one with an `AFS-SCOPE:` line) that names the epic but isn't
+under it, such as an Auditor fix ticket filed during acceptance (`--dry-run` only reports them). The check
+fails while any remain unlinked.
+
 An entry the writer couldn't prove carries `needs_review: <why>`, and its missing fields are left empty, so
 `ticket_guard.py --reconcile-epic` fails until a person reviews and fills them in. Nothing is guessed. Review
 the file, then commit it. Exit 0 when every entry is proven, 1 when any needs review, 2 on a usage or API error.
@@ -116,6 +120,18 @@ def with_partner(repo, number, entry, proven_entries, prove=None, own=None):
     return None
 
 
+def link_unlinked(repo, epic, gh=None, dry_run=False):
+    """Link each work issue that names the epic but isn't under it (ticket_guard.unlinked_work) as a sub-issue
+    of the epic, so its disposition is reconciled with the rest. Returns the numbers linked (or, dry, found)."""
+    gh = gh or tg.gh
+    stray = tg.unlinked_work(repo, epic, set(tg.descendants(repo, epic, gh)), gh)
+    for number, issue in sorted(stray.items()):
+        if not dry_run:
+            gh(f"repos/{repo}/issues/{epic}/sub_issues", "-X", "POST", data={"sub_issue_id": issue["id"]})
+        print(f"{'would link' if dry_run else 'linked'} #{number} under epic #{epic}: a work issue that names it")
+    return sorted(stray)
+
+
 def build(repo, epic, gh=None):
     issues = tg.descendants(repo, epic, gh)
     entries, review = [], 0
@@ -144,6 +160,7 @@ def main(argv=None):
         if not tg.has_complete_history():
             print("::error::reconcile_epic needs the default branch's full history (git fetch --unshallow)")
             return 2
+        link_unlinked(a.repo, a.epic, dry_run=a.dry_run)
         report, review = build(a.repo, a.epic)
     except (ValueError, OSError, subprocess.SubprocessError, SystemExit) as e:
         print(f"::error title=Reconciliation failed::{e}")

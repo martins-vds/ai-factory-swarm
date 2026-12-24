@@ -136,7 +136,7 @@ quirk_tickets: []
                 for number in [99, *(i["number"] for i in issues)]}
 
     def run_reconciliation(self, issues, pulls, contents=None, *, report_exists=True, labels=None,
-                           report_issues=None, issue_details=None, extra=("--reopen",)):
+                           report_issues=None, issue_details=None, extra=("--reopen",), timeline=None):
         if report_exists:
             self.write_report(report_issues if report_issues is not None else issues)
             self.commit("reconciliation evidence")
@@ -149,6 +149,8 @@ quirk_tickets: []
                 return {"number": 99, "state": "closed", "labels": [{"name": "afs:slice"}]}
             if endpoint.endswith("/comments") or args:
                 return {}
+            if endpoint.startswith("repos/o/r/issues/99/timeline?"):
+                return timeline or []
             if endpoint in children:
                 if endpoint.endswith("/99/sub_issues?per_page=100&page=1"):
                     return labels if labels is not None else [
@@ -186,7 +188,7 @@ quirk_tickets: []
         return {"number": number, "state": "closed", "merged_at": "2026-11-05T00:00:00Z" if merged else None,
                 "merge_commit_sha": head if merged else None, "head": {"sha": head}, "body": body}
 
-    def historical_null_pr_return(self, *, changed=False, rule=True, superseded=False):
+    def historical_null_pr_return(self, *, changed=False, rule=True, superseded=False, timeline=None):
         path = self.root / ".migration/returns/T1.afs-verifier.yaml"
         path.parent.mkdir(parents=True)
         doc = yaml.safe_load(self.RETURN)
@@ -219,7 +221,18 @@ quirk_tickets: []
                     1: {"number": 1, "parent_issue_url": "https://api.github.com/repos/o/r/issues/99"},
                     2: {"number": 2, "parent_issue_url": "https://api.github.com/repos/o/r/issues/99"},
                 },
+                timeline=timeline,
             )
+
+    def test_a_work_issue_naming_the_epic_but_not_under_it_fails(self):
+        # M7: the Auditor's fix ticket (stand-in #57) said "parent #33" and was dispatched, but wasn't linked,
+        # so the acceptance PR's reconciliation passed without it.
+        stray = {"event": "cross-referenced", "source": {"issue": {
+            "number": 57, "id": 1057, "body": "Parent #99.\n\nAFS-SCOPE: tests/\n", "labels": [],
+            "repository": {"full_name": "o/r"}}}}
+        result, output, _ = self.historical_null_pr_return(timeline=[stray])
+        self.assertEqual(result, 1, output)
+        self.assertIn("#57: a work issue (AFS-SCOPE) that names epic #99 but isn't under it", output)
 
     def test_superseded_unchanged_null_pr_return_retains_historical_exemption(self):
         result, output, _ = self.historical_null_pr_return(superseded=True)

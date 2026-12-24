@@ -81,6 +81,37 @@ def integrated(commit):
     return result.returncode == 0
 
 
+SCOPE_LINE = re.compile(r"^AFS-SCOPE:", re.M)
+
+
+def unlinked_work(repo, epic, scope, gh_func=None):
+    """Work issues that name the slice epic but aren't under it (M7: an Auditor fix ticket, #57 on the stand-in,
+    was filed and dispatched with "parent #33" in its text but never linked, so the acceptance PR's
+    reconciliation passed with two tickets). Work is a same-repository issue with an `AFS-SCOPE:` line, the
+    dispatch contract (ADR-0029); a ruling, quirk or decision issue that mentions the epic has none. Read from
+    the epic's timeline: each issue that mentions it is a `cross-referenced` event."""
+    gh_func = gh_func or gh
+    found, page = {}, 1
+    while True:
+        batch = gh_func(f"repos/{repo}/issues/{epic}/timeline?per_page=100&page={page}") or []
+        for event in batch:
+            issue = ((event.get("source") or {}).get("issue")) if event.get("event") == "cross-referenced" else None
+            if not issue or issue.get("pull_request"):
+                continue
+            number = issue.get("number")
+            same_repo = ((issue.get("repository") or {}).get("full_name") or repo).lower() == repo.lower()
+            if (not isinstance(number, int) or number == epic or number in scope or not same_repo
+                    or not SCOPE_LINE.search(issue.get("body") or "")):
+                continue
+            labels = {label.get("name") for label in issue.get("labels", [])}
+            if not labels & RESEARCH_LABELS:
+                found[number] = issue
+        if len(batch) < 100:
+            break
+        page += 1
+    return found
+
+
 def descendants(repo, epic, gh_func=None):
     """All work issues under the slice epic; decision-map/research issues are out of scope."""
     gh_func = gh_func or gh
@@ -854,6 +885,14 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
             by_number[number] = item
     for number in sorted(scope - by_number.keys()):
         problems.append(f"#{number}: missing explicit disposition")
+    try:
+        stray = unlinked_work(repo, epic_number, scope)
+    except SystemExit as exc:
+        stray = {}
+        problems.append(f"cannot read epic #{epic_number}'s timeline for unlinked work: {exc}")
+    for number in sorted(stray):
+        problems.append(f"#{number}: a work issue (AFS-SCOPE) that names epic #{epic_number} but isn't under it; "
+                        f"run reconcile_epic.py, which links it, or remove the reference if it isn't this slice's")
     for number in sorted(by_number.keys() - scope):
         problems.append(f"#{number}: outside slice-epic descendant scope")
     for number in sorted(scope & by_number.keys()):

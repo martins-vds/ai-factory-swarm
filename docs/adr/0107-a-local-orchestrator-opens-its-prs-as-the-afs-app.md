@@ -61,3 +61,18 @@ When the branch already has `<session>.json`, the later snapshot is committed as
 `<session>.<recorded UTC>.json`. A snapshot the branch already holds, under either name, is not committed again.
 afs-costs already keeps each session's latest snapshot, keyed by its log and session id, so nothing is counted
 twice and the append-only rule stays as it is.
+
+## Amendment: issue actions
+Epic #33 was closed by the orchestrator, but its timeline showed the operator's login. Only `gh pr create` went
+through the App.
+
+- `gh issue close|comment|reopen|edit|create` now also run as the App, but only when the App's installation has
+  Issues: Read and write. The minted token reports its permissions, and the cache keeps them.
+- Without that permission, they run as the operator, with a notice. Granting it is optional: it only changes who
+  the timeline shows.
+- An issue action that assigns (`--assignee`, `--add-assignee`, `--remove-assignee`) always runs as the operator,
+  because assigning the Copilot coding agent needs a person's token.
+- `gh api` calls stay the operator's. They can't be classified reliably.
+
+A snapshot's file name keeps whole seconds only: `<session>.<YYYYMMDDTHHMMSS>Z.json`.
+
