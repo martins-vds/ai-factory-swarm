@@ -9,8 +9,10 @@ and every test it does change is one that knows how the code is built. This tool
 the live target. It picks:
 * the slice: among slices with finished Migrator work, the one whose latest refactor ticket (`refactor: true` in
   its plan) is oldest, a slice with none first (then by name);
-* the module: in that slice's planned code, the module with the most module-level private functions (at least 2),
-  then the longest. Migrations and `__init__.py` are left out.
+* the file: in that slice's planned code, the file with the most private helpers (at least 2),
+  then the longest. Migrations, `__init__.py`, bin and obj are left out. A private helper is a
+  module-level `_function` in Python, and a private static method in C#; another language gets a warning that
+  there's no driver for it, not a silent nothing (M7).
 
 The ticket asks the Migrator to move those helpers into a new module in the same package, as public functions
 named for what they do; to change an existing test only if the move makes it fail, saying why in the return's
@@ -54,27 +56,72 @@ def last_refactor(doc):
     return max(dates) if dates else ""
 
 
+SKIP_DIRS = {"migrations", "Migrations", "tests", "bin", "obj"}
+
+
 def code_paths(root, doc):
-    """Python modules under the slice's planned code paths."""
+    """Source files under the slice's planned code paths, in any language a driver below knows or doesn't."""
     planned = [f for t in doc.get("tickets") or [] for f in t.get("files") or []
                if f.startswith("src/") and not f.startswith("src/tests")]
     found = set()
     for p in planned:
         path = root / p
-        files = path.rglob("*.py") if p.endswith("/") and path.is_dir() else ([path] if path.is_file() else [])
+        files = path.rglob("*") if p.endswith("/") and path.is_dir() else ([path] if path.is_file() else [])
         for f in files:
-            if f.name != "__init__.py" and "migrations" not in f.parts and "tests" not in f.parts:
+            if (f.is_file() and f.suffix in SOURCE_SUFFIXES and f.name != "__init__.py"
+                    and not SKIP_DIRS & set(f.parts)):
                 found.add(f)
     return sorted(found)
 
 
-def private_helpers(path):
+def python_helpers(path):
+    """A Python module's module-level private functions (`_name`)."""
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (SyntaxError, UnicodeDecodeError):
         return []
     return [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
             and n.name.startswith("_") and not n.name.startswith("__")]
+
+
+def csharp_helpers(path):
+    """A C# file's private static methods (explicitly `private`, or with no access modifier, which is private in a
+    class): they use no instance state, so they move into their own class without changing what they do. Instance
+    methods stay, since moving them would mean passing state around."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import graph_rules
+    ts, lang = graph_rules.language("c_sharp")
+    tree = ts.Parser(lang).parse(path.read_bytes())
+    access = {"public", "internal", "protected"}
+    out, stack = [], [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type == "method_declaration":
+            mods = {m.text.decode() for m in node.children if m.type == "modifier"}
+            name = node.child_by_field_name("name")
+            if "static" in mods and not mods & access and name is not None and "extern" not in mods:
+                out.append(name.text.decode())
+            continue
+        stack.extend(reversed(node.children))
+    return out
+
+
+# One driver per language: what counts as a private helper, and how the ticket asks for the move.
+DRIVERS = {
+    ".py": {"helpers": python_helpers, "kind": "private helpers",
+            "move": "Move them into a new module in `{package}`, as public functions named for what they do, and "
+                    "have the code that used them import them from there."},
+    ".cs": {"helpers": csharp_helpers, "kind": "private static methods",
+            "move": "Move them into a new `internal static class` in `{package}` and the same namespace, as "
+                    "`internal static` methods named for what they do, and have the code that used them call them "
+                    "there. Leave instance methods where they are."},
+}
+SOURCE_SUFFIXES = {".py", ".cs", ".java", ".kt", ".ts", ".js", ".go", ".rb", ".php", ".vb", ".fs"}
+
+
+def private_helpers(path):
+    driver = DRIVERS.get(path.suffix)
+    return driver["helpers"](path) if driver else []
 
 
 def candidate(root, doc):
@@ -87,6 +134,18 @@ def candidate(root, doc):
         if best is None or key > best[0]:
             best = (key, path, helpers)
     return (best[1], best[2]) if best else (None, [])
+
+
+def unsupported(root, slice_=None):
+    """Source suffixes in finished slices' planned code that no driver knows, so the refactor can't look there."""
+    mig = root / ".migration"
+    out = set()
+    for name, (_, doc) in plans(mig).items():
+        if slice_ and name != slice_:
+            continue
+        if any(t.get("role") in BUILDERS and finished(mig, t) for t in doc.get("tickets") or []):
+            out |= {p.suffix for p in code_paths(root, doc) if p.suffix not in DRIVERS}
+    return sorted(out)
 
 
 def choose(root, slice_=None):
@@ -113,15 +172,16 @@ def ticket_for(root, name, doc, module, helpers, day):
     package = module.parent.relative_to(root).as_posix() + "/"
     tests = sorted({f for t in doc.get("tickets") or [] for f in t.get("files") or [] if f.startswith("tests/")})
     tid = f"REF-{day.replace('-', '')}-{re.sub(r'[^A-Z0-9]+', '-', name.upper()).strip('-')}"
-    entry = {"id": tid, "title": f"Move {rel}'s private helpers into their own module, preserving behaviour",
+    entry = {"id": tid, "title": f"Move {rel}'s {DRIVERS[module.suffix]['kind']} into their own "
+                                 f"{'class' if module.suffix == '.cs' else 'module'}, preserving behaviour",
              "role": "afs-migrator", "specialty": None, "files": [package, *tests], "capabilities": [],
              "blocked_by": [], "refactor": True}
+    driver = DRIVERS[module.suffix]
     names = ", ".join(f"`{h}`" for h in helpers)
     body = (f"**Role:** `afs-migrator`, ticket `{tid}`: **restructure `{rel}` without changing what it does** "
             f"(ADR-0072, a periodic refactor of the `{name}` slice).\n\n"
-            f"`{rel}` keeps {len(helpers)} private helpers: {names}. Move them into a new module in `{package}`, "
-            "as public functions named for what they do, and have the code that used them import them from there. "
-            "Every page, response, command output and stored value stays exactly as it is.\n\n"
+            f"`{rel}` keeps {len(helpers)} {driver['kind']}: {names}. " + driver["move"].format(package=package) +
+            " Every page, response, command output and stored value stays exactly as it is.\n\n"
             "**Tests are the safety net, not part of the job.** Change an existing test only if the restructuring "
             "itself makes it fail, and for every test you change say why in your return's `notes`. Don't keep "
             "aliases or wrappers so the old private names still work. The tests you had to change are this ticket's "
@@ -167,8 +227,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     root = pathlib.Path(a.root).resolve()
     picked = choose(root, a.slice)
+    gaps = unsupported(root, a.slice)
+    if gaps:
+        print(f"::warning title=No refactor driver::afs-refactor-ticket has no driver for {', '.join(gaps)} files in "
+              "finished slices, so it can't look for helpers to move there (ADR-0072). Add one to DRIVERS.")
     if not picked:
-        print("afs-refactor-ticket: no slice has finished code with a module of two or more private helpers")
+        print("afs-refactor-ticket: no slice has finished code with a file of two or more private helpers "
+              f"(drivers: {', '.join(sorted(DRIVERS))})")
         print("AFS-RESULT gate=refactor-ticket proposed=0")
         return 0
     name, path, doc, module, helpers = picked

@@ -7,7 +7,7 @@ Usage (in CI, on pull_request events, with full history):
 
 Applies to agent PRs only: head branch `copilot/…` (a cloud session) or `local/…` (a local worker's session,
 ADR-0080), or a bot/Copilot author. Others pass untouched, and so do the harness workflows' own PRs (`afs/graph-…`,
-`afs/recordings-…`), which no agent session made.
+`afs/recordings-…`, `afs/refactor-…`), which no agent session made.
 An agent PR must add or update at least one `.migration/returns/<ticket>.<role>.yaml` (diff against
 --base). When the PR body says `Fixes #N` / `Closes #N` / `Resolves #N`, one of those files must have
 `issue: <owner>/<repo>#N`, or name the ticket #N is a sub-issue of (a Verifier's or a fix's own issue). The file's content is validated against schemas/return.schema.json by
@@ -56,7 +56,7 @@ PR_REFERENCE = re.compile(
 
 # The harness's own workflows propose their output on these branches: graphs (afs-understand) and recordings
 # (afs-record). No agent, ticket or session made them, so they carry no return file (M7, stand-in #30).
-WORKFLOW_BRANCHES = ("afs/graph-", "afs/recordings-")
+WORKFLOW_BRANCHES = ("afs/graph-", "afs/recordings-", "afs/refactor-")
 
 
 def is_agent_pr(pr):
