@@ -61,3 +61,10 @@ README step 6 uses it. RTK's hook stays as RTK writes it.
   files is unfinished work to fix, defines a harness failure (a traceback, a tool contradicting its docs), and
   says a dispatcher's instructions add no stop rules. The orchestrator is told to add none. `afs-gh --help`
   outside a session describes the shim, so the help sweep covers every tool.
+- **The orchestrator's session has the test services.** ADR-0106 left out the `services` step, on the grounds
+  that "the orchestrator's roles don't run tests". But the agents it dispatches locally run in its session.
+  The write slice's Analyst ran `afs-gates`: 14 tests failed with "ConnectionStrings__BookCatalog is required"
+  and the spec host didn't start. The orchestrator then stopped before characterization, which needs the
+  database too. `afs-orchestrate` now runs `services` like a local worker: the session's own compose project
+  (`--isolate orchestrator`), reached through sockets (ADR-0087). It runs `afs-session-setup down` when the
+  session ends, even if Copilot fails.

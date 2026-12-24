@@ -16,6 +16,10 @@ a = sys.argv[1:]
 home = pathlib.Path(a[a.index("--home") + 1])
 if os.environ.get("FAKE_SETUP_FAIL"):
     sys.exit(1)
+open(os.environ["SETUP_LOG"] + ".isolate", "a").write(a[a.index("--isolate") + 1] + "\n")
+if a[0] == "down":
+    open(os.environ["SETUP_LOG"], "a").write("down\n")
+    sys.exit(0)
 (home / "bin").mkdir(parents=True, exist_ok=True)
 rtk = home / "bin/rtk"
 rtk.write_text("#!/bin/sh\necho rtk\n"); rtk.chmod(0o755)
@@ -52,7 +56,10 @@ class Orchestrate(unittest.TestCase):
         d, bin_ = self.target()
         r = self.run_it(d, bin_)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((d / "setup.log").read_text().split(), ["source", "rtk", "python", "runtimes", "tools", "graphify"])
+        # M7: the test services too, as the session's own compose project, stopped when the session ends
+        self.assertEqual((d / "setup.log").read_text().splitlines(),
+                         ["source rtk python runtimes tools services graphify", "down"])
+        self.assertEqual((d / "setup.log.isolate").read_text().split(), ["orchestrator", "orchestrator"])
         self.assertIn(f"copilot --agent=afs-program-orchestrator rtk={d.resolve()}/.afs-local/bin/rtk "
                       "session=orchestrator", r.stdout)
         self.assertIn(".afs-local/", (d / ".git/info/exclude").read_text())
