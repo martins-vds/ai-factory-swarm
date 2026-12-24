@@ -30,7 +30,8 @@ afs-graph-query find Book --side target                # the target side, once i
 - Every command prints the commit the graph was built at. If the code you're reading is at a different commit,
   the graph can be stale (ADR-0103). Trust the code, and record the difference where your role records graph
   discrepancies.
-- A graph is a model's summary of code. Confirm anything you rely on in the source, and record each
+- A graph is a model's summary of code. Confirm anything you rely on in the source, through the file-read gate
+  (`afs-read PATH --lines A-B`, `afs-read --grep REGEX`; it reads the pinned `.source/` checkout), and record each
   discrepancy you find. Don't quietly work around it.
 - No graph for your side or scope means the workflow hasn't run for it. Hand off asking for the workflow run.
 

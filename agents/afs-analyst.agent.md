@@ -42,7 +42,7 @@ your ticket.
 6. Ignore existing migration/porting docs; use understanding docs only; never let docs outrank code.
 
 ## Rules
-- Read-only on the source. Graph first; read files only through the file-read gate (minimum lines).
+- Read-only on the source. Graph first; read files only through the file-read gate, `afs-read` over the pinned `.source/` checkout (minimum lines).
 - If the graph contradicts the code, trust the code: record the discrepancy under `graph_discrepancies`
   and continue. Stop only if the code itself cannot settle what your work depends on.
 - Quirks never block the inventory: record behavior as it is, link the quirk, keep going.

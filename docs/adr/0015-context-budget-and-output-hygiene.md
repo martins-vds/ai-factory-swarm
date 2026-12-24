@@ -27,7 +27,7 @@ reports, stack traces, mutation reports, directory listings, diffs.
 
 ### 3. Load little, load late
 - Start from the ticket, its ledger entries and the relevant profile entries; query the graph for the
-  rest; read source only through the file-read gate and only the needed line ranges.
+  rest; read source only through the file-read gate (`afs-read`, ADR-0109) and only the needed line ranges.
 - Load only the skills the ticket needs; keep SKILL.md files short with detail in references.
 - Recall only the few lessons-learned cards relevant to the ticket.
 
