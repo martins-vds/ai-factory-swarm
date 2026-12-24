@@ -146,3 +146,19 @@ class SessionRecord(unittest.TestCase):
                                capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((d / "opened-branches").read_text(), "afs/x\n")
+
+    def test_a_resumed_session_adds_a_new_snapshot_instead_of_changing_its_record(self):
+        costs = self.clone / ".migration/costs"
+        (costs / "sess-1.json").write_text('{"session_id": "sess-1", "recorded_at": "2026-12-23T10:00:00Z"}')
+        _git("add", ".migration", cwd=self.clone)
+        _git("commit", "-qm", "earlier PR", cwd=self.clone)
+        _git("push", "-q", "origin", "HEAD:refs/heads/afs/x", cwd=self.clone)
+        (costs / "sess-1.json").write_text('{"session_id": "sess-1", "recorded_at": "2026-12-24T14:20:05Z"}')
+        lines = self.mod.commit_session_records(self.clone, self.opened, 0)
+        self.assertEqual(lines, ["committed .migration/costs/sess-1.20261224T142005Z.json to afs/x"])
+        changed = _git("diff", "--name-status", "main", "afs/x", cwd=self.remote)
+        self.assertIn("A\t.migration/costs/sess-1.20261224T142005Z.json", changed)
+        self.assertNotIn("M\t", changed)
+        self.assertEqual(self.mod.commit_session_records(self.clone, self.opened, 0),
+                         ["afs/x already has the session record"])
+
