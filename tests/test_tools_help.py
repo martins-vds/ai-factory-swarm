@@ -1,5 +1,5 @@
 """Every harness tool answers --help with exit 0 (M7: an Analyst probed `afs-run --help`, got exit 2, took it for a
-harness failure and stopped). afs-gh is excluded: it is `gh`, so its --help is gh's."""
+harness failure and stopped). afs-gh, outside a session, describes itself."""
 import os
 import pathlib
 import subprocess
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
-EXCLUDED = {"afs-gh"}
+EXCLUDED = set()
 
 
 def python_tools():

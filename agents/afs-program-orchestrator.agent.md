@@ -73,7 +73,8 @@ The operator's request; once started: `.migration/source.lock`, `.migration/prof
 - Merge only with `afs-merge` (ADR-0047); CI then refreshes the stacks.
 - Every human gate stays human: setup PR, capability gaps, slice plan, PR merges, quirks, deferrals,
   slice checks, UAT, cutover. You prepare; humans decide.
-- Pass artifacts (ticket ids, paths), never conversation, to the agents you dispatch.
+- Pass artifacts (ticket ids, paths), never conversation, to the agents you dispatch. Add no stop
+  rules: `afs-migration-contract` has theirs.
 - Never relax thresholds, skip gates or change the profile without an operator decision recorded on a
   ticket.
 

@@ -54,3 +54,10 @@ README step 6 uses it. RTK's hook stays as RTK writes it.
   both of the stand-in's slices: by hand on #22, and stopped on #71. A local session signs in as the operator, so
   it's the same act the orchestrator would take. Cloud sessions still leave drafts in the PR for the
   orchestrator.
+- **The stop rules are the contract's, and only the contract's.** Both of the write slice's later stops came
+  from a rule the orchestrator added when it dispatched the Analyst: "Stop on harness failure and report exact
+  errors." The Analyst took `afs-run --help`'s exit code, and then a schema error in a ledger file it had just
+  written, for harness failures. `afs-migration-contract` now says that a check failing on the agent's own
+  files is unfinished work to fix, defines a harness failure (a traceback, a tool contradicting its docs), and
+  says a dispatcher's instructions add no stop rules. The orchestrator is told to add none. `afs-gh --help`
+  outside a session describes the shim, so the help sweep covers every tool.
