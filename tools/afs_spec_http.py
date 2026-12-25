@@ -21,6 +21,9 @@ What this adapter can't do, it refuses with the reason, so a case never passes b
 - `when.command`: there is no management command to run.
 
 Without `reset`, cases share the app's state in the order they run; the runner says so once.
+
+With `afs-spec run --exchanges FILE` (or $AFS_SPEC_EXCHANGES, set by afs-acceptance for its spec steps) every
+request a case sends, setup and action, is written with its response; credential headers are masked.
 """
 import contextlib
 import http.cookiejar
@@ -57,6 +60,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# Header values a recorded exchange never keeps: credentials and session cookies (the evidence branch is readable).
+SECRET_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-functions-key", "x-api-key"}
+
+
+def masked(headers):
+    return {k: ("***" if k.lower() in SECRET_HEADERS else v) for k, v in headers.items()}
+
+
 def serve_config(root=".", profile=".migration/profile.yaml"):
     """The serve config: the target pack's `serve` (bootstrap's .migration/harness/serve.json), with the profile's
     spec.serve merged over it key by key. So a profile adds only what the pack can't know, such as the `reset` its
@@ -86,6 +97,9 @@ class HttpAdapter:
         self.conf = conf
         self.proc = None
         self.client = None
+        self.exchanges = None      # a list when afs-spec records exchanges (--exchanges): each request and response
+        self.case_id = None
+        self.phase = None
 
     def setup(self):
         self.conf = self.conf or serve_config(self.root)
@@ -115,7 +129,9 @@ class HttpAdapter:
                           self.root / (self.conf.get("cwd") or "."), f"afs-spec http: reset ({state})")
         jar = http.cookiejar.CookieJar()     # each case starts as a new browser would
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
+        self.phase = "setup"
         send_setup_requests(given, self._http)
+        self.phase = "when"
         yield
 
     def act(self, when):
@@ -158,4 +174,11 @@ class HttpAdapter:
                 body = json.loads(text)
             except ValueError:
                 body = None
-        return {"status": getattr(resp, "status", None) or resp.code, "text": text, "json": body, "headers": heads}
+        result = {"status": getattr(resp, "status", None) or resp.code, "text": text, "json": body, "headers": heads}
+        if self.exchanges is not None:
+            self.exchanges.append({
+                "case": self.case_id, "phase": self.phase,
+                "request": {"method": method, "path": path, "headers": masked(headers),
+                            "body": data.decode(errors="replace") if data is not None else None},
+                "response": {"status": result["status"], "headers": masked(heads), "body": text}})
+        return result

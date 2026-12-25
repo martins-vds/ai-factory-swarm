@@ -354,6 +354,36 @@ class AcceptanceTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("untracked execution inputs", run.stderr)
 
+    def test_a_sessions_own_tracked_records_may_be_modified(self):
+        """M7 run 55: the orchestrator's checkout has its committed cost and finish-check records modified, and
+        verify refused with "tracked session records are modified"; the orchestrator fell back to a worktree."""
+        rels = (".migration/evidence/finish-check/0c33c487.json", ".migration/costs/0c33c487.json")
+        for rel in rels:
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("{}\n")
+        self.commit()
+        self.env["GITHUB_SHA"] = self.sha
+        for rel in rels:
+            (self.repo / rel).write_text('{"more": 1}\n')
+        self.assertEqual(self.run_gates().returncode, 0)
+        self.assertEqual(self.verify().returncode, 0)
+        (self.repo / "src/app.py").write_text("value = 2\n")            # a real input still refuses
+        self.assertNotEqual(self.verify().returncode, 0)
+
+    def test_the_spec_step_records_the_targets_exchanges_into_the_evidence(self):
+        """#163: the human side-by-side check needs the target's own responses, not just PASS lines."""
+        self.configure("spec", 'python3 -c "import os,pathlib; p=pathlib.Path(os.environ[\'AFS_SPEC_EXCHANGES\']); '
+                               'p.parent.mkdir(parents=True, exist_ok=True); p.write_text(\'{}\')"')
+        self.profile["gates"]["build"] = ['test -z "$AFS_SPEC_EXCHANGES"']        # only spec steps get it
+        self.save_profile()
+        self.commit()
+        self.env["GITHUB_SHA"] = self.sha
+        run = self.run_gates()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertTrue((self.out / "exchanges/spec-0.json").is_file())
+        self.assertIn("exchanges/spec-0.json", self.result()["files"])
+        self.assertEqual(self.verify().returncode, 0)
+
     def test_stale_identity_inputs_and_modified_or_missing_logs_are_rejected(self):
         self.assertEqual(self.run_gates().returncode, 0)
         self.assertNotEqual(self.verify(sha="c" * 40).returncode, 0)

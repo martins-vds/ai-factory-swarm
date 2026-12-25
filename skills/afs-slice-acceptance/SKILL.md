@@ -17,8 +17,10 @@ or checks against specs, full mutation run, capability coverage (dispatch `afs-a
 ledger reconciled, evidence report written. A slice with a customer spec also gets its spec mutation
 report (`afs-mutation --all --spec` through `afs-run`, ADR-0063): record its score as
 `spec_mutation_score` in the report, link `.migration/evidence/mutants/<ticket>.spec.md`, and list each
-survivor as a behaviour the customer's cases don't pin down. It is a report, not a gate. Then request the human side-by-side check
-(`human_check: requested`).
+survivor as a behaviour the customer's cases don't pin down. It is a report, not a gate. When it reports `score=n/a reason=no-runner-for-language` (C#: no spec runner yet), record `spec_mutation_score: n/a` with that reason as not measured; it is not an acceptance gap, and no gap issue is filed for it. Then request the human side-by-side check
+(`human_check: requested`). Point the checker at the acceptance run's `exchanges/spec-*.json` on its
+`afs/acceptance/<run>-<attempt>` branch: the target's own requests and responses from the spec step (HTTP adapter),
+to compare with the legacy recordings, so the check can be done on a machine that can't run the target.
 **The sign-off is the approver's review, never your line (ADR-0031).** When the human reports the
 check passed, commit your acceptance return with `human_check: passed` on a PR that you (or the Copilot coding
 agent) opened, and ask an approver from the profile's `signoff.approvers` to **approve that PR**. The

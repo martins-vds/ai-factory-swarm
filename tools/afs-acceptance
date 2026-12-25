@@ -88,7 +88,8 @@ def input_tree():
 
 def clean_inputs():
     changed = git("diff", "--name-only", "-z", "HEAD").decode().split("\0")
-    if any(path and not audit_output(path, AFTER_RUN) for path in changed):
+    # A session's own cost and finish-check records may be modified as well as new (the orchestrator's checkout, M7)
+    if any(path and not audit_output(path, AFTER_RUN + SESSION_RECORDS) for path in changed):
         raise EvidenceError("tracked execution inputs differ from HEAD")
     untracked = git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")
     if any(path and not audit_output(path, AFTER_RUN + SESSION_RECORDS) for path in untracked):
@@ -232,8 +233,11 @@ def run(ticket, out):
             cmd = [sys.executable, str(HERE / "afs-run"), "--ticket", ticket, "--name", item["name"],
                    "--runs-dir", str(out / "logs"), "--journal-dir", str(out / "journals"),
                    "--", *item["command"]]
-            process = subprocess.Popen(cmd, start_new_session=True,
-                                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            env.pop("AFS_SPEC_EXCHANGES", None)
+            if item["name"].startswith("spec-"):    # the target's own exchanges, for the human side-by-side check
+                env["AFS_SPEC_EXCHANGES"] = str((out / "exchanges" / f"{item['name']}.json").resolve())
+            process = subprocess.Popen(cmd, start_new_session=True, env=env)
             try:
                 exit_code = process.wait()
             except BaseException:
@@ -379,8 +383,8 @@ def verify(out, commit, run_id, attempt):
 
 
 # What may change between an accepted run's commit and HEAD, besides audit outputs: a harness re-pin (its pinned
-# copy and the generated workflows) and session cost records. The code, tests, spec and evidence may not.
-LATER_OK = (".migration/harness/", ".github/", ".migration/costs/")
+# copy and the generated workflows) and session records (costs, finish checks). The code, tests, spec and evidence may not.
+LATER_OK = (".migration/harness/", ".github/", ".migration/costs/", ".migration/evidence/finish-check/")
 
 
 def verify_at(out, commit, run_id, attempt):

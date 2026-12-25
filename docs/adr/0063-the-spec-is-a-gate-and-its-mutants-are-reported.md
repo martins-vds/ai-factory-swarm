@@ -55,3 +55,13 @@ how much of the code the customer's own cases pin down.
   synthetic target is the first.
 - Not decided: making the spec mutation score a threshold. That waits for scores from the step 2.4 eval and
   from the targets.
+
+## Amendment (M7, BookCatalog write acceptance)
+- For C# there is no spec mutation runner yet: Stryker.NET kills mutants with `dotnet test`, and the spec runs
+  against a separately started Functions host. `afs-mutation --spec` reports `score=n/a
+  reason=no-runner-for-language`. Acceptance records that as not measured, not as a gap
+  (afs-slice-acceptance). A runner stays open work for the dotnet stack pack, tracked on martins-vds/ai-factory-swarm#329.
+- The acceptance run's spec steps record the target's exchanges (`afs-spec run --exchanges`, set through
+  `AFS_SPEC_EXCHANGES`) into the run's evidence, digested like its logs. A human side-by-side check can then
+  compare the target's real responses with the legacy recordings on a machine that can't run the target
+  (ADR-0110).
