@@ -55,17 +55,26 @@ def _override_setting(name, value):
     return override_settings(**{name: value})
 
 
-def send_setup_requests(given, http, clock=None):
+def send_setup_requests(given, http, clock=None, captures=None):
     """ADR-0078: send a case's `given.requests` in order through the public HTTP interface; each must succeed.
-    A request's own `clock` (ADR-0079) holds while it is sent, through `clock(value)`, a context manager."""
+    A request's own `clock` (ADR-0079) holds while it is sent, through `clock(value)`, a context manager. Without a
+    clock callback a request with a `clock` is refused, never sent on the real clock. `${name}` in a request is a
+    value an earlier one captured (`capture: {name: path}`), stored in `captures` for the rest of the case."""
+    import afs_spec_capture
+    captures = afs_spec_capture.current() if captures is None else captures
     for i, req in enumerate(given.get("requests") or []):
         when = req.get("clock")
-        req = {k: v for k, v in req.items() if k != "clock"}
+        if when and clock is None:
+            raise RuntimeError(f"setup request {i + 1} ({req['method']} {req['path']}) sets `clock`, which this "
+                               "adapter can't apply; capture the generated value instead (`capture:`)")
+        grab = req.get("capture")
+        req = afs_spec_capture.fill({k: v for k, v in req.items() if k not in ("clock", "capture")}, captures)
         with (clock(when) if when and clock else contextlib.nullcontext()):
             answer = http(req)
         if answer["status"] >= 400:
             raise RuntimeError(f"setup request {i + 1} ({req['method']} {req['path']}) answered "
                                f"{answer['status']}: {answer['text'].strip()[:200]!r}")
+        afs_spec_capture.capture(grab, answer, captures)
 
 
 class DjangoAdapter:

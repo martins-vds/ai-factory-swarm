@@ -222,7 +222,7 @@
             },
             "path": {
               "type": "string",
-              "pattern": "^/"
+              "pattern": "^(/|\\$\\{)"
             },
             "form": {
               "type": "object",
@@ -569,7 +569,7 @@
         },
         "path": {
           "type": "string",
-          "pattern": "^/"
+          "pattern": "^(/|\\$\\{)"
         },
         "form": {
           "type": "object",
@@ -592,6 +592,17 @@
           "type": "string",
           "pattern": "^(\\d{4}-\\d{2}-\\d{2}([T ]\\d{2}:\\d{2}(:\\d{2})?)?|\\{[a-z_][a-z0-9_]*\\})$",
           "description": "ADR-0079: the clock for this one setup request, overriding the case's `clock` while it is sent: how a spec places a record on a past day through the public API."
+        },
+        "capture": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z_][a-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^(\\$\\.)?(headers\\.[A-Za-z0-9-]+|[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*)$"
+          },
+          "description": "Values from this request's answer, used later in the case as `${name}`: `headers.<name>` or a dotted JSON path (afs_spec_capture.py). `${response.<path>}` in `then` reads the case's own answer."
         }
       }
     }
