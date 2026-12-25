@@ -78,3 +78,8 @@ So:
   #20 say a missing PUT or DELETE answers 404 with an empty body, and nothing could pin that: `text`/`not_text`
   test substrings, and a status-only case is refused. A case with `status` and `empty` checks a body, so the
   status-only rule accepts it.
+- **A raw request body.** Ruling #89 says malformed JSON answers 400 with a problem body. A spec could send only
+  `json` (always serialized as valid JSON) or `form`, so the Characterizer (stand-in #116/#117) couldn't send the
+  input the ruling names. `body: "<raw string>"`, in `when.http` and in setup requests, is sent exactly as
+  written, with the case's own `Content-Type` (default text/plain), by both adapters. It excludes `json` and
+  `form`. This beats narrowing the ruling to what the runner could send.
