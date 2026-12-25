@@ -62,3 +62,9 @@ direct_merge` and the head `sha` pinned. It polls `GET …/merge-async/{uuid}` u
 This doesn't reopen pilot HR-04C. That endpoint merges every PR in the stack up to and including the one asked
 for, but `work` reaches it only for a PR that targets the default branch (the stack's bottom) with no open PR
 stacked on it, and every check green. So it merges exactly that PR.
+- **Each check's latest run decides.** `checks_green` refused on any red run on the head. When the harness
+  workflow is triggered again on the same commit (marking a PR ready, a stack refresh), the earlier runs are
+  cancelled and re-run. #124 had three cancelled runs per check, each followed by green re-runs, and could never
+  merge. Check runs are now reduced to the latest per app and name (by `started_at`, then id) before the
+  pending and red tests, the way workflow runs already were for `action_required`. A later failure still
+  refuses.

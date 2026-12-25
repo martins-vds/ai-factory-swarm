@@ -129,6 +129,18 @@ class ContinuationMergeTest(AfsMergeTest):
         self.assertIn("closes no issue", self.run_merge(self.fake("", {}), "continuation")[1])
 
 
+class LatestRunTest(unittest.TestCase):
+    """M7: a check cancelled by a re-trigger on the same head, then green, must not block the merge."""
+
+    def test_a_superseded_cancelled_run_doesnt_count_but_a_latest_failure_does(self):
+        runs = [{"id": 1, "name": "Gates", "status": "completed", "conclusion": "cancelled", "started_at": "04:39:28"},
+                {"id": 2, "name": "Gates", "status": "completed", "conclusion": "success", "started_at": "04:39:42"},
+                {"id": 3, "name": "Ticket", "status": "completed", "conclusion": "success", "started_at": "04:39:28"},
+                {"id": 4, "name": "Ticket", "status": "completed", "conclusion": "failure", "started_at": "04:42:55"}]
+        latest = {r["name"]: r["conclusion"] for r in am.latest_runs(runs)}
+        self.assertEqual(latest, {"Gates": "success", "Ticket": "failure"})
+
+
 class StackBottomTest(unittest.TestCase):
     """M7: GitHub refused the synchronous merge of #83 ("Merging stacked PRs via this endpoint is not supported")
     after a continuation PR stacked on it had merged into it."""
