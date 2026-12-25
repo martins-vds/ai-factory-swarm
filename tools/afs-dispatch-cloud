@@ -15,6 +15,10 @@ PR was tied to no issue and authored by the operator. This does the assignment, 
 * It never re-assigns a work ticket to a Verifier (agents/README.md): for an audit, open a "Verify <ticket>
   (PR #N)" issue with --parent and set --base to the work PR's head branch.
 * It runs under the operator's `gh` sign-in, which the assignment needs (a person's token), and prints the issue.
+* Before it opens or assigns anything, it checks the paths the ticket names against the branch the agent will start
+  from (`check_inputs.py --ref origin/<base>`), and refuses with the missing ones (M7: three continuations in a row
+  were dispatched onto a base without the handoff they named, and each stopped in its first minute). Paths the
+  agent is asked to create go in `--ignore`, as with check_inputs.
 """
 import argparse
 import json
@@ -33,6 +37,28 @@ def gh(path, method="GET", data=None):
     if r.returncode:
         raise SystemExit(f"afs-dispatch-cloud: gh api {method} {path} failed: {(r.stderr or r.stdout).strip()[:300]}")
     return json.loads(r.stdout) if r.stdout.strip() else {}
+
+
+def inputs_ok(body, base, ignore):
+    """Refuse a ticket whose named inputs aren't on the branch the agent starts from."""
+    here = pathlib.Path(__file__).resolve().parent
+    if not (here / "check_inputs.py").is_file():
+        return
+    if subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True).returncode:
+        print("afs-dispatch-cloud: not in a clone, so the ticket's inputs aren't checked against its base")
+        return
+    subprocess.run(["git", "fetch", "-q", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}"],
+                   capture_output=True)
+    cmd = [sys.executable, str(here / "check_inputs.py"), "--ref", f"origin/{base}", "--text", body]
+    for i in ignore:
+        cmd += ["--ignore", i]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        missing = [ln for ln in r.stdout.splitlines() if ln.startswith("MISSING")]
+        raise SystemExit("afs-dispatch-cloud: refused: the ticket names inputs that aren't on "
+                         f"`{base}`, where the agent would start:\n  " + "\n  ".join(missing or [r.stdout.strip()[-300:]])
+                         + "\nMerge what holds them into that branch first (afs-merge continuation), or start from the "
+                         "branch that has them (--base); pass paths the agent will create with --ignore.")
 
 
 def repo_of():
@@ -54,6 +80,7 @@ def main(argv=None):
     ap.add_argument("--model", help="pin the model (ADR-0060)")
     ap.add_argument("--instructions", default="Follow the issue body and your agent's procedure.")
     ap.add_argument("--repo")
+    ap.add_argument("--ignore", action="append", default=[], help="a path the ticket asks the agent to create")
     a = ap.parse_args(argv)
     role = a.role if a.role.startswith("afs-") else f"afs-{a.role}"
     if bool(a.issue) == bool(a.parent):
@@ -63,6 +90,7 @@ def main(argv=None):
         if not (a.title and a.body_file):
             ap.error("--parent needs --title and --body-file")
         body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
+        inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
         issue = gh(f"repos/{repo}/issues", "POST", {"title": a.title, "body": body})
         gh(f"repos/{repo}/issues/{a.parent}/sub_issues", "POST", {"sub_issue_id": issue["id"]})
         number = issue["number"]
@@ -73,6 +101,7 @@ def main(argv=None):
         if issue.get("pull_request"):
             raise SystemExit(f"afs-dispatch-cloud: #{number} is a pull request; assign an issue")
     base = a.base or gh(f"repos/{repo}")["default_branch"]
+    inputs_ok(body if a.parent else issue.get("body") or "", base, a.ignore)
     assignment = {"target_repo": repo, "base_branch": base, "custom_agent": role,
                   "custom_instructions": a.instructions}
     if a.model:

@@ -49,3 +49,18 @@ issue and authored by the operator.
 `copilot-swe-agent[bot]` with `agent_assignment.custom_agent` set to the role, `base_branch`, and optionally
 `model`. With `--parent N --title T --body-file F`, it first opens the ticket and links it as a sub-issue.
 `afs-where`'s cloud answer names the command, and the orchestrator's rule says to use it.
+
+## Amendment: a ticket's inputs are checked before it's dispatched
+Three Characterizer continuations in a row (stand-in #106, #110, #112) stopped in their first minute on
+`check_inputs.py`, and the orchestrator dispatched another after each:
+- #106: the ticket named `.migration/handoffs/101.md`, which sat on an unmerged stacked branch, not on the base.
+  `check_inputs` had skipped handoffs as "outputs", so the agent found the gap by hand.
+- #110: the base branch's name in backticks was reported as a missing file.
+- #112: `references/spec.md`, a skill-relative doc, was reported as a missing file.
+
+So:
+- `check_inputs.py` accepts a git branch the clone or `origin` has, and a doc found under `.github/skills/*/`
+  or the harness. A named handoff is an input. `--ref REF` checks a commit's tree, not the working tree.
+- `afs-dispatch-cloud` runs that check against `origin/<base>` before it opens or assigns anything, and refuses
+  with the missing paths. A broken ticket fails at dispatch, not in a paid cloud session that stops at once.
+  Paths the agent will create go in `--ignore`.

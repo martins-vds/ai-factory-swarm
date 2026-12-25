@@ -70,5 +70,31 @@ class DispatchCloud(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+
+class RefusesBrokenTickets(unittest.TestCase):
+    """M7: continuations were dispatched onto a base without the handoff they named."""
+    run_d = DispatchCloud.run_d
+
+    def setUp(self):
+        DispatchCloud.setUp(self)
+        g = lambda *a, cwd=None: subprocess.run(["git", *a], cwd=cwd or self.d, check=True, capture_output=True)
+        bare = self.d / "origin.git"
+        g("init", "-q", "--bare", "-b", "main", str(bare))
+        g("init", "-q", "-b", "main")
+        g("config", "user.email", "t@e"); g("config", "user.name", "t")
+        (self.d / "README.md").write_text("x")
+        g("add", "README.md"); g("commit", "-qm", "base")
+        g("remote", "add", "origin", str(bare)); g("push", "-q", "origin", "main")
+
+    def test_a_ticket_naming_a_handoff_the_base_lacks_is_refused_before_anything_is_opened(self):
+        body = self.d / "body.md"
+        body.write_text("Continue from `.migration/handoffs/101.md`.\n")
+        r, calls = self.run_d("afs-characterizer", "--parent", "95", "--title", "t", "--body-file", str(body),
+                              "--base", "main")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("MISSING .migration/handoffs/101.md", r.stdout + r.stderr)
+        self.assertFalse([c for c in calls if c["argv"][0] == "api" and "POST" in c["argv"]])
+
+
 if __name__ == "__main__":
     unittest.main()
