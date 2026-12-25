@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import pathlib
+import subprocess
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -122,6 +123,25 @@ class ContinuationMergeTest(AfsMergeTest):
         out, err = self.run_merge(self.fake("Fixes #86", {86: 82}), "continuation")
         self.assertIsNone(err)
         self.assertIn("would merge into `copilot/characterize` (work PR #83)", out)
+
+    def test_after_merging_it_closes_the_sub_issue(self):
+        f = self.fake("Fixes #86", {86: 82})
+        calls = []
+        orig_api = f.api
+
+        def api(path, method="GET", fields=None):
+            calls.append((method, path, fields))
+            if method in ("POST", "PATCH"):
+                return {}
+            if path == f"repos/{REPO}/issues/86":
+                return {"state": "open", "parent_issue_url": f"https://api.github.com/repos/{REPO}/issues/82"}
+            return orig_api(path, method, fields)
+        am.api, am.paged = api, f.paged
+        self.addCleanup(setattr, am, "git", am.git)
+        am.git = lambda *a, check=True: subprocess.CompletedProcess(a, 0, "", "")
+        out = am.merge_continuation(REPO, 5)
+        self.assertIn("closed #86", out)
+        self.assertIn(("PATCH", f"repos/{REPO}/issues/86", {"state": "closed", "state_reason": "completed"}), calls)
 
     def test_it_refuses_the_ticket_itself_an_unrelated_issue_or_none(self):
         self.assertIn("the work ticket itself", self.run_merge(self.fake("Fixes #82", {}), "continuation")[1])

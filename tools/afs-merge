@@ -30,7 +30,9 @@ The operator decides that a PR merges; this tool decides how, and refuses the wa
 * **continuation** merges the PR of a fix or continuation issue (agents/README.md: a fresh worker on its own
   sub-issue of the ticket, with `base_branch` set to the work PR's head) into that work branch, the same way. It
   refuses unless the PR closes an issue whose parent is an issue the work PR closes, which is what keeps the work
-  ticket itself from being closed by a stacked merge (pilot HR-04A/B; M7: the write slice's #87 on #83).
+  ticket itself from being closed by a stacked merge (pilot HR-04A/B; M7: the write slice's #87 on #83). After the
+  merge it closes those sub-issues itself (completed, with a comment): GitHub's closing keywords fire only on the
+  default branch.
 
 Exit 0 merged (or would merge, with --dry-run), 1 refused (the reason is printed), 2 usage or API error.
 Standard library plus git and gh.
@@ -195,7 +197,20 @@ def merge_continuation(repo, number, dry_run=False):
         if not parent.isdigit() or int(parent) not in tickets:
             raise Refused(f"#{n}, which #{number} closes, isn't a sub-issue of the ticket work PR "
                           f"#{work[0]['number']} closes ({', '.join(f'#{t}' for t in sorted(tickets)) or 'none'})")
-    return merge_verifier(repo, number, dry_run, what="continuation PR", pr=pr)
+    out = merge_verifier(repo, number, dry_run, what="continuation PR", pr=pr)
+    if dry_run:
+        return out + f"; then close {', '.join(f'#{n}' for n in sorted(mine))}"
+    # GitHub's closing keywords fire only on the default branch, so a sub-issue whose PR merged into the work branch
+    # stays open (M7: #120 and #123 after #121 and #124 merged; #86 closed only through Copilot's own link). Its work
+    # is done and on the work branch, which the ticket the work PR closes still tracks.
+    for n in sorted(mine):
+        issue = api(f"repos/{repo}/issues/{n}")
+        if issue.get("state") == "open":
+            api(f"repos/{repo}/issues/{n}/comments", "POST",
+                {"body": f"Done: PR #{number} merged into `{base}` (afs-merge continuation, ADR-0047). The work "
+                         f"reaches the default branch with #{work[0]['number']}."})
+            api(f"repos/{repo}/issues/{n}", "PATCH", {"state": "closed", "state_reason": "completed"})
+    return out + f"; closed {', '.join(f'#{n}' for n in sorted(mine))}"
 
 
 def merge_recordings(repo, number, dry_run=False):

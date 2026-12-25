@@ -68,3 +68,7 @@ stacked on it, and every check green. So it merges exactly that PR.
   merge. Check runs are now reduced to the latest per app and name (by `started_at`, then id) before the
   pending and red tests, the way workflow runs already were for `action_required`. A later failure still
   refuses.
+- **A continuation's sub-issue is closed by the merge tool.** GitHub's closing keywords fire only on the default
+  branch, so after #121 and #124 merged into work branches, #120 and #123 stayed open. #86 had closed only
+  through Copilot's own PR link. `afs-merge continuation` now closes each sub-issue the PR closes (completed,
+  with a comment saying which work PR carries it to the default branch). The dry run says it will.
