@@ -14,8 +14,13 @@ import check_plan  # noqa: E402
 SCHEMAS = ROOT / "schemas"
 
 
-def ticket(tid, files, role="afs-migrator", blocked_by=(), capabilities=None):
-    t = {"id": tid, "role": role, "files": list(files), "blocked_by": list(blocked_by)}
+def ticket(tid, files, role="afs-migrator", blocked_by=(), capabilities=None, tests=True):
+    files = list(files)
+    # A builder that changes code owns a test file (check_plan, M7); fixtures about other rules get one by default.
+    if tests and role in check_plan.BUILDERS and any(check_plan.is_code(f) and not check_plan.is_test(f)
+                                                     for f in files) and not any(check_plan.is_test(f) for f in files):
+        files.append(f"tests/_owned/test_{tid.lower().replace('-', '_')}.py")
+    t = {"id": tid, "role": role, "files": files, "blocked_by": list(blocked_by)}
     if capabilities is not None:
         t["capabilities"] = capabilities
     return t
@@ -56,6 +61,17 @@ class CheckPlanTest(unittest.TestCase):
             ticket("BK-05B", ["src/booking/a.py"], blocked_by=["BK-05A"]),
         ])
         self.assertEqual(self.errors(), [])
+
+    def test_a_builder_that_changes_code_owns_a_test_file(self):
+        # M7: BWC-102 owned production files and no test, so the mutation gate scored 0.000 and it couldn't finish
+        self.plan("write", [ticket("BWC-102", ["src/Functions/BookMutations.cs", "src/Functions/Program.cs"],
+                                   tests=False),
+                            ticket("BWC-103", ["src/Functions/BooksCreate.cs",
+                                               "tests/Functions.Tests/BooksCreateTests.cs"], blocked_by=["BWC-102"]),
+                            ticket("BWC-105", ["src/Functions/Program.cs"], blocked_by=["BWC-103"], tests=False)])
+        errs = self.errors()
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("BWC-102 (afs-migrator) changes src/Functions/BookMutations.cs but owns no test file", errs[0])
 
     def test_plan_without_tickets_file(self):
         (self.mig / "plan" / "booking.md").write_text("# booking\n")
@@ -147,7 +163,7 @@ class CheckPlanTest(unittest.TestCase):
         self.assertTrue(any("tickets/0" in e for e in self.errors()))
 
     def test_ticket_files_lookup(self):
-        self.plan("booking", [ticket("BK-05A", ["a.py", "b/"])])
+        self.plan("booking", [ticket("BK-05A", ["a.py", "b/"], tests=False)])
         self.assertEqual(check_plan.ticket_files(self.mig, "BK-05A"), ["a.py", "b/"])
         self.assertIsNone(check_plan.ticket_files(self.mig, "BK-99"))
 

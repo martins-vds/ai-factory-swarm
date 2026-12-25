@@ -21,8 +21,11 @@ elif path == "repos/o/r":
     print(json.dumps({"default_branch": "main"}))
 elif path == "repos/o/r/issues" and "POST" in a:
     print(json.dumps({"number": 81, "id": 9081}))
+elif path.startswith("repos/o/r/pulls?"):
+    print(json.dumps([{"number": 140, "body": "Fixes #139", "head": {"ref": "copilot/x"}}]))
 elif path.startswith("repos/o/r/issues/") and path.count("/") == 4:
-    print(json.dumps({"number": int(path.rsplit("/", 1)[1])}))
+    n = int(path.rsplit("/", 1)[1])
+    print(json.dumps({"number": n, "assignees": [{"login": "Copilot"}] if n == 131 else []}))
 else:
     print("{}")
 '''
@@ -64,6 +67,16 @@ class DispatchCloud(unittest.TestCase):
         self.assertEqual(link["data"], {"sub_issue_id": 9081})
         assign = next(c for c in calls if c["argv"][1] == "repos/o/r/issues/81/assignees")
         self.assertEqual(assign["data"]["agent_assignment"]["base_branch"], "feature")
+
+    def test_an_issue_copilot_already_has_is_refused_with_the_sub_issue_command(self):
+        r, calls = self.run_d("afs-migrator", "--issue", "131")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("#131 already has a Copilot session", r.stderr)
+        self.assertIn("--parent 131", r.stderr)
+        r, _ = self.run_d("afs-migrator", "--issue", "139")
+        self.assertIn("open PR #140, head `copilot/x`", r.stderr)
+        self.assertIn("--base copilot/x", r.stderr)
+        self.assertFalse([c for c in calls if c["argv"][1].endswith("/assignees")])
 
     def test_exactly_one_of_issue_or_parent(self):
         r, _ = self.run_d("afs-characterizer")

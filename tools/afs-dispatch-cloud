@@ -14,6 +14,9 @@ PR was tied to no issue and authored by the operator. This does the assignment, 
   the role needs) and links it as a sub-issue of N. With --issue, the issue must already exist.
 * It never re-assigns a work ticket to a Verifier (agents/README.md): for an audit, open a "Verify <ticket>
   (PR #N)" issue with --parent and set --base to the work PR's head branch.
+* It refuses `--issue N` when N is already assigned to Copilot or an open PR already closes it: assigning it
+  again starts no new session (M7: two re-dispatches of #131 did nothing). A fresh session is a sub-issue:
+  `--parent N --base <that PR's head>`.
 * It runs under the operator's `gh` sign-in, which the assignment needs (a person's token), and prints the issue.
 * Before it opens or assigns anything, it checks the paths the ticket names against the branch the agent will start
   from (`check_inputs.py --ref origin/<base>`), and refuses with the missing ones (M7: three continuations in a row
@@ -23,6 +26,7 @@ PR was tied to no issue and authored by the operator. This does the assignment, 
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -59,6 +63,24 @@ def inputs_ok(body, base, ignore):
                          f"`{base}`, where the agent would start:\n  " + "\n  ".join(missing or [r.stdout.strip()[-300:]])
                          + "\nMerge what holds them into that branch first (afs-merge continuation), or start from the "
                          "branch that has them (--base); pass paths the agent will create with --ignore.")
+
+
+CLOSES = re.compile(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b")
+
+
+def already_dispatched(repo, issue):
+    """Refuse an issue a Copilot session already has: re-assigning it starts nothing."""
+    n = issue["number"]
+    on_it = [a.get("login") for a in issue.get("assignees") or []
+             if (a.get("login") or "").lower() in ("copilot", "copilot-swe-agent", "copilot-swe-agent[bot]")]
+    prs = [p for p in gh(f"repos/{repo}/pulls?state=open&per_page=100")
+           if n in {int(x) for x in CLOSES.findall(p.get("body") or "")}]
+    if on_it or prs:
+        where = f" (open PR #{prs[0]['number']}, head `{prs[0]['head']['ref']}`)" if prs else ""
+        base = prs[0]["head"]["ref"] if prs else "<its PR's head branch>"
+        raise SystemExit(f"afs-dispatch-cloud: refused: #{n} already has a Copilot session{where}; assigning it "
+                         "again starts no new one. Dispatch a fresh session on a sub-issue instead: "
+                         f"`afs-dispatch-cloud ROLE --parent {n} --title ... --body-file ... --base {base}`")
 
 
 def repo_of():
@@ -100,6 +122,7 @@ def main(argv=None):
         issue = gh(f"repos/{repo}/issues/{number}")
         if issue.get("pull_request"):
             raise SystemExit(f"afs-dispatch-cloud: #{number} is a pull request; assign an issue")
+        already_dispatched(repo, issue)
     base = a.base or gh(f"repos/{repo}")["default_branch"]
     inputs_ok(body if a.parent else issue.get("body") or "", base, a.ignore)
     assignment = {"target_repo": repo, "base_branch": base, "custom_agent": role,

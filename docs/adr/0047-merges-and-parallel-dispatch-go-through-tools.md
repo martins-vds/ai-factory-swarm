@@ -72,3 +72,11 @@ stacked on it, and every check green. So it merges exactly that PR.
   branch, so after #121 and #124 merged into work branches, #120 and #123 stayed open. #86 had closed only
   through Copilot's own PR link. `afs-merge continuation` now closes each sub-issue the PR closes (completed,
   with a comment saying which work PR carries it to the default branch). The dry run says it will.
+- **A code-changing Migrator ticket owns a test file, and a dispatched issue isn't dispatched again.**
+  - BWC-102's approved plan gave it four production files and no test, so its mutation gate scored 0.000 and it
+    couldn't write the tests that would kill its mutants. Neither the plan review nor the checks caught it.
+    `check_plan.py` now refuses a builder ticket that changes code but owns no test file. Files the mutation gate
+    leaves out, such as `Program.cs` and `__init__.py`, don't count as code.
+  - Twice the orchestrator re-ran `afs-dispatch-cloud --issue 131` on an issue Copilot already had, and nothing
+    started. It now refuses an issue assigned to Copilot, or closed by an open PR, and prints the sub-issue
+    command, with `--base` set to that PR's head.
