@@ -73,6 +73,26 @@ class CheckPlanTest(unittest.TestCase):
         self.assertEqual(len(errs), 1, errs)
         self.assertIn("BWC-102 (afs-migrator) changes src/Functions/BookMutations.cs but owns no test file", errs[0])
 
+    def test_a_spec_that_sets_up_through_another_tickets_route_needs_a_blocking_edge(self):
+        # M7: BWC-103 and BWC-104 shared no files and ran at once, but BWC-104's cases create their book through
+        # POST /api/books, BWC-103's endpoint, so BWC-104 couldn't pass its spec
+        spec = self.mig / "spec/write"
+        spec.mkdir(parents=True)
+        (spec / "create.yaml").write_text(yaml.safe_dump({"capability": "books.create", "cases": [
+            {"when": {"http": {"method": "POST", "path": "/api/books"}}}]}))
+        (spec / "edit.yaml").write_text(yaml.safe_dump({"capability": "books.edit", "cases": [
+            {"given": {"requests": [{"method": "POST", "path": "/api/books"}]},
+             "when": {"http": {"method": "PUT", "path": "/api/books/${id}"}}}]}))
+        create = ticket("BWC-103", ["src/Create.cs", "tests/CreateTests.cs"], capabilities=["books.create"])
+        edit = ticket("BWC-104", ["src/Edit.cs", "tests/EditTests.cs"], capabilities=["books.edit"])
+        self.plan("write", [create, edit])
+        errs = [e for e in self.errors() if "sets up through" in e]
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("BWC-104's spec sets up through POST /api/books, which BWC-103 builds", errs[0])
+        edit["blocked_by"] = ["BWC-103"]
+        self.plan("write", [create, edit])
+        self.assertEqual([e for e in self.errors() if "sets up through" in e], [])
+
     def test_plan_without_tickets_file(self):
         (self.mig / "plan" / "booking.md").write_text("# booking\n")
         self.assertIn("no booking.tickets.yaml", "\n".join(self.errors()))
