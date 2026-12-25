@@ -141,6 +141,21 @@ class HttpAdapter(unittest.TestCase):
         self.assertEqual(ex[0]["response"]["status"], 302)
         self.assertEqual(json.loads(ex[1]["response"]["body"]), ["Clean Code", "Dune"])
 
+    def test_a_property_case_runs_and_records_under_its_own_id(self):
+        """Stand-in re-pin #172: a property case's samples have no id of their own, and recording one raised."""
+        prop = {"title": "Every listed id answers", "rule": ["details"],
+                "forall": {"id": {"one_of": ["1"]}},
+                "when": {"http": {"method": "GET", "path": "/api/books/{id}"}},
+                "then": {"status": 200, "text": ["Clean Code"]}}
+        d = self.repo([prop])
+        env = dict(os.environ, AFS_SPEC_EXCHANGES=str(d / "out/exchanges.json"))
+        env.pop("GITHUB_ACTIONS", None)
+        r = subprocess.run([sys.executable, str(SPEC), "run"], cwd=d, capture_output=True, text=True, env=env,
+                           timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ex = json.loads((d / "out/exchanges.json").read_text())["exchanges"]
+        self.assertTrue(ex and all(e["case"] and e["case"].endswith("#1") for e in ex), ex)
+
     def test_a_wrong_answer_fails_with_the_recorded_and_actual_bodies(self):
         d = self.repo([self.DETAILS])
         (d / "app.py").write_text(TARGET.replace('BOOKS = {"1": "Clean Code"}', 'BOOKS = {"1": "Dirty Code"}')
