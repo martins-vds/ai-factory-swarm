@@ -141,6 +141,20 @@ class SessionRecord(unittest.TestCase):
         self.assertEqual(self.mod.commit_session_records(self.clone, self.opened, 0),
                          ["afs/x already has the session record"])
 
+    def test_the_sessions_journal_and_finish_check_evidence_go_with_its_record(self):
+        # M7: the orchestrator's journal stayed untracked in the clone and blocked the next session's check
+        runs = self.clone / ".migration/evidence/runs"
+        runs.mkdir(parents=True)
+        (runs / "write-merge-handoff-70.md").write_text("journal")
+        fc = self.clone / ".migration/evidence/finish-check"
+        fc.mkdir(parents=True)
+        (fc / "sess-1.json").write_text("[]")
+        lines = self.mod.commit_session_records(self.clone, self.opened, 0)
+        self.assertEqual(len(lines), 1, lines)
+        files = _git("ls-tree", "-r", "--name-only", "afs/x", cwd=self.remote).split()
+        self.assertIn(".migration/evidence/runs/write-merge-handoff-70.md", files)
+        self.assertIn(".migration/evidence/finish-check/sess-1.json", files)
+
     def test_records_from_before_the_session_are_left(self):
         os.utime(self.clone / ".migration/costs/sess-1.json", (1, 1))
         self.assertEqual(self.mod.commit_session_records(self.clone, self.opened, 1000),

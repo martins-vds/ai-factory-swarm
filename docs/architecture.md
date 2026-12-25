@@ -173,6 +173,7 @@ humans, and approved for cutover.
 | 108 | Sessions query the committed graphs with `afs-graph-query` (find, node, file, info; prints the build commit); the skill replaces Understand Anything's query skills, which no session had; Understand Anything stays the workflow-only builder | [0108](adr/0108-sessions-query-the-committed-graphs-with-a-harness-tool.md) |
 | 109 | The file-read gate (ADR-0015) is `afs-read`: line ranges and `--grep` over the pinned, read-only `.source/` checkout, nothing outside it; the Analyst and Migrator name it | [0109](adr/0109-the-file-read-gate-is-afs-read.md) |
 | 110 | Dispatch follows what the machine can run: `afs-orchestrate` detects whether the test services can run here (`AFS_LOCAL_SERVICES`), `afs-where <role>` routes test-running roles to the Copilot cloud agent when they can't, and `afs-gates` skips (and names) the gates that need them; CI never skips | [0110](adr/0110-dispatch-follows-what-the-machine-can-run.md) |
+| 111 | A role's files are what its finish check saw: a passing check records the blobs of the files its role owns, and the return-contract check fails a PR that changed one afterwards without a later check by that role; the orchestrator commits its journals and finish-check evidence | [0111](adr/0111-a-roles-files-are-what-its-finish-check-saw.md) |
 
 ---
 

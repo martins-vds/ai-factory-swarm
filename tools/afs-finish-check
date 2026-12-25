@@ -341,11 +341,29 @@ def names_gate(run, gate):
 OWN_RECORDS = (".migration/evidence/finish-check/", ".migration/costs/")
 
 
-def uncommitted():
-    """Changed or new files git would commit (ignored and excluded ones aren't listed), except the hooks' records."""
-    out = [line[3:].strip().strip('"') for line in git("status", "--porcelain", "--untracked-files=all").splitlines()
-           if line.strip()]
-    return [p for p in out if not p.startswith(OWN_RECORDS)]
+def uncommitted(ticket=None):
+    """Changed or new files git would commit (ignored and excluded ones aren't listed), except the hooks' records,
+    and another session's untracked records: a journal, return or handoff for another ticket left in a shared
+    clone isn't this session's work (M7: the orchestrator's journal blocked the Planner's check)."""
+    out = []
+    for line in git("status", "--porcelain", "--untracked-files=all").splitlines():
+        if not line.strip():
+            continue
+        path = line[3:].strip().strip('"')
+        if path.startswith(OWN_RECORDS):
+            continue
+        if line.startswith("??") and ticket and path.startswith(OTHER_RECORDS) and not mine(path, ticket):
+            continue
+        out.append(path)
+    return out
+
+
+OTHER_RECORDS = (".migration/evidence/runs/", ".migration/returns/", ".migration/handoffs/")
+
+
+def mine(path, ticket):
+    name = pathlib.Path(path).name
+    return name == f"{ticket}.md" or name.startswith(f"{ticket}.")
 
 
 def unpushed():
@@ -493,7 +511,7 @@ def findings(ticket, role, changed, prompt):
                               "afs-run, with the gate's name as a word of the run's name (`--name build`, "
                               "`--name final-build`), and copy the new results into your return."))
 
-    dirty = uncommitted()
+    dirty = uncommitted(ticket)
     if dirty:
         found.append(("mechanical", "uncommitted:" + ",".join(dirty[:5]),
                       f"You have uncommitted work ({len(dirty)} file(s), `git status` lists them): " + ", ".join(dirty[:10])
@@ -712,6 +730,16 @@ def session_prompt(payload):
     return "\n".join(parts), "transcript"
 
 
+def owned_fingerprint(ticket, role, changed):
+    """ADR-0111: the role's own files as this passing check saw them, so a later edit by another role shows."""
+    try:
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import owned_files
+        return owned_files.fingerprint(ticket, role, changed)
+    except Exception:  # noqa: BLE001 — evidence, never a reason to fail the check itself
+        return {}
+
+
 def write_trace(session, trace):
     """Committed evidence that the hook ran and what it decided (picked up by the session's final commit)."""
     try:
@@ -781,7 +809,7 @@ def decide(args, payload, session, prompt, trace):
     print(f"AFS-RESULT gate=finish-check ticket={ticket} role={role} findings={len(found)} "
           f"blocks={state['blocks']} enabled={str(enabled).lower()}", file=sys.stderr)
     if not found:
-        trace.update(decision="allow", why="clean")
+        trace.update(decision="allow", why="clean", owned=owned_fingerprint(ticket, role, changed))
         return None
     if not enabled:
         trace.update(decision="allow", why="self_heal.enabled is off; would have blocked")
@@ -824,6 +852,11 @@ def main():
         print("\n".join(f"  {c}" for c in coupled))
     if block and coupled:
         found.append(coupling_finding(coupled))
+    if not found:
+        write_trace(os.environ.get("COPILOT_SESSION_ID") or f"manual-{ticket}-{role}",
+                    {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "ticket": ticket, "role": role, "decision": "pass", "why": "clean (by hand)",
+                     "owned": owned_fingerprint(ticket, role, changed)})
     for kind, _, msg in found:
         print(f"[{kind}] {msg}")
     print(f"AFS-RESULT gate=finish-check ticket={ticket} role={role} findings={len(found)}")

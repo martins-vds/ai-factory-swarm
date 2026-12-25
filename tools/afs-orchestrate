@@ -203,10 +203,11 @@ def main(argv=None):
     return code
 
 
-COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
+COST_RECORD = re.compile(r"\.migration/(costs/[A-Za-z0-9._-]+\.json|evidence/finish-check/[A-Za-z0-9._-]+\.json"
+                         r"|evidence/runs/[A-Za-z0-9._-]+\.md)")
 
 
-def place_record(src, dest):
+def place_record(src, dest, wt=None):
     """Put the session record `src` in the worktree as a new file, and return its repo path (None if the branch
     already holds this exact snapshot). Records are append-only (ADR-0021). A resumed session (the orchestrator is
     long-lived) already has `<session>.json` on the branch from an earlier PR, so a later snapshot goes to
@@ -214,6 +215,12 @@ def place_record(src, dest):
     data = src.read_bytes()
     folder = dest.parent
     folder.mkdir(parents=True, exist_ok=True)
+    wt = wt or folder.parent.parent
+    if "costs" not in dest.parts:      # a finish check's evidence or a run journal: the session's latest copy
+        if dest.exists() and dest.read_bytes() == data:
+            return None
+        dest.write_bytes(data)
+        return dest.relative_to(wt).as_posix()
     if any(p.read_bytes() == data for p in folder.glob(f"{src.stem}*.json")):
         return None
     if dest.exists():
@@ -225,7 +232,7 @@ def place_record(src, dest):
         stamp = f"{stamp}Z" if len(stamp) == 15 else time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         dest = folder / f"{src.stem}.{stamp}.json"
     dest.write_bytes(data)
-    return dest.relative_to(folder.parent.parent).as_posix()
+    return dest.relative_to(wt).as_posix()
 
 
 def commit_session_records(root, opened, started):
@@ -238,7 +245,10 @@ def commit_session_records(root, opened, started):
         return []
     def git(*a, cwd=root, check=True):
         return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=check)
-    status = git("status", "--porcelain", "--untracked-files=all", "--", ".migration/costs").stdout
+    # the session's records: its cost record, its finish checks' evidence (ADR-0111) and the run journals it wrote,
+    # which otherwise stayed untracked in the clone and blocked the next session's finish check (M7)
+    status = git("status", "--porcelain", "--untracked-files=all", "--", ".migration/costs",
+                 ".migration/evidence/finish-check", ".migration/evidence/runs").stdout
     files = [ln[3:].strip() for ln in status.splitlines() if COST_RECORD.fullmatch(ln[3:].strip())
              and (root / ln[3:].strip()).stat().st_mtime >= started - 1]
     if not files:
@@ -252,7 +262,7 @@ def commit_session_records(root, opened, started):
             try:
                 git("fetch", "-q", "origin", branch)
                 git("worktree", "add", "-q", "--detach", str(wt), "FETCH_HEAD")
-                written = [w for w in (place_record(root / f, wt / f) for f in files) if w]
+                written = [w for w in (place_record(root / f, wt / f, wt) for f in files) if w]
                 if not written:
                     out.append(f"{branch} already has the session record")
                     continue

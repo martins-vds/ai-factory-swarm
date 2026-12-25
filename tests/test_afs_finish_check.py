@@ -578,3 +578,29 @@ class EntryPointsTest(unittest.TestCase):
         self.code, self.out = 1, "::error file=x::endpoint=GET /x is new in this PR"
         self.assertEqual(self.fc.unowned_new_entry_points([".migration/returns/X.yaml"]), [])
         self.assertEqual(self.calls, [])
+
+
+class OtherSessionsRecords(unittest.TestCase):
+    """M7: the orchestrator's untracked journal in the shared clone blocked the Planner's finish check."""
+
+    def test_another_tickets_untracked_journal_isnt_this_sessions_work(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("afs_finish_check_o", str(TOOL))
+        fc = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_finish_check_o", loader))
+        loader.exec_module(fc)
+        d = pathlib.Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+        (d / ".migration/evidence/runs").mkdir(parents=True)
+        (d / ".migration/evidence/runs/write-merge-handoff-70.md").write_text("orchestrator journal")
+        (d / ".migration/evidence/runs/BWC-102.md").write_text("mine")
+        (d / "src.cs").write_text("work")
+        cwd = os.getcwd()
+        os.chdir(d)
+        try:
+            dirty = fc.uncommitted("BWC-102")
+        finally:
+            os.chdir(cwd)
+        self.assertIn(".migration/evidence/runs/BWC-102.md", dirty)
+        self.assertIn("src.cs", dirty)
+        self.assertNotIn(".migration/evidence/runs/write-merge-handoff-70.md", dirty)
