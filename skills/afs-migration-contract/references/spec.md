@@ -41,7 +41,8 @@ Migrator builds the code, and the Migrator can't change it.
      `headers: {Location: "/api/books/${response.id}"}`. A string that's only `${name}` compares the value itself,
      so "unchanged by PUT" is `json: {createdDate: "${created}"}`. Never hard-code a generated id;
    - acts **once** through a public entry point: an HTTP request or a management command;
-   - says what must come back: `status`, a `json` subset, `text` that must appear, `not_text`, `headers`.
+   - says what must come back: `status`, a `json` subset, `text` that must appear, `not_text`, `headers`, or
+     `empty: true` for an answer with no body at all (a ruled "404 with an empty body").
 4. **Replay what was recorded** (ADR-0067). For a tier-A capability, turn its recorded exchanges into replay
    cases instead of copying values: `when: {replay: {recording: <file>, exchange: <name>}}` and
    `then: {replay: {body: text}}`. A recording is a JSON file of (or with `under: <key>`, nesting) `{name: {request: {method, path, form?, json?,

@@ -74,3 +74,7 @@ So:
   registered from the standard library, since jsonschema checks it only with an optional package.
 - **No silent clock.** `send_setup_requests` refuses a request with `clock` when the adapter gives it no way to
   set one, as the HTTP adapter already did for `given.clock`.
+- **An empty body is assertable.** `then.empty: true` passes only when the body is zero bytes. Rulings #89 and
+  #20 say a missing PUT or DELETE answers 404 with an empty body, and nothing could pin that: `text`/`not_text`
+  test substrings, and a status-only case is refused. A case with `status` and `empty` checks a body, so the
+  status-only rule accepts it.

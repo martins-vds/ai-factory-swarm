@@ -459,7 +459,7 @@ def check(spec_dir, ledger_dir, require=False):
             if then_keys == {"status"} and case["then"]["status"] not in STATUS_ONLY_OK and not replay:
                 problems.append(f"{path}: case {i + 1} ({case.get('title')!r}) checks only the status: a status alone "
                                 "doesn't prove the behaviour, so also check what comes back (`text`, `json`, "
-                                "`replay`, ...)")
+                                "`empty`, `replay`, ...)")
             if require and not oracle and not replay and not case.get("ruling"):     # a replay is its own oracle
                 problems.append(f"{path}: case {i + 1} ({case.get('title')!r}) says neither where its expected "
                                 "values come from (`oracle:` a recorded legacy output) nor which quirk ruling "
@@ -727,6 +727,8 @@ def verdict(then, result):
         elif not contains(result["json"], then["json"]):
             failed.append("json: expected it to contain\n" + printer(then["json"]) + "got\n" + printer(result["json"]))
     body = result.get("text") or ""
+    if then.get("empty") and body != "":         # M7: #89 and #20 rule "404 with an empty body"
+        failed.append(f"empty: expected no body, got {len(body)} character(s): {body[:120]!r}")
     for t in then.get("text") or []:
         if str(t) not in body:
             failed.append(f"text: {t!r} not found")
