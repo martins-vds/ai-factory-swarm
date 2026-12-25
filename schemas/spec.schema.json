@@ -240,7 +240,27 @@
             "htmx": {
               "type": "boolean",
               "description": "Send it as an htmx request (`HX-Request: true`)."
+            },
+            "body": {
+              "type": "string",
+              "description": "A raw body, sent exactly as written: how a spec sends malformed JSON or any other body `json` and `form` can't express. Set its `Content-Type` in `headers` (default text/plain). Excludes `json` and `form`."
             }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "body",
+                  "json"
+                ]
+              },
+              {
+                "required": [
+                  "body",
+                  "form"
+                ]
+              }
+            ]
           }
         },
         "command": {
@@ -607,7 +627,27 @@
             "pattern": "^(\\$\\.)?(headers\\.[A-Za-z0-9-]+|[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*)$"
           },
           "description": "Values from this request's answer, used later in the case as `${name}`: `headers.<name>` or a dotted JSON path (afs_spec_capture.py). `${response.<path>}` in `then` reads the case's own answer."
+        },
+        "body": {
+          "type": "string",
+          "description": "A raw body, sent exactly as written: how a spec sends malformed JSON or any other body `json` and `form` can't express. Set its `Content-Type` in `headers` (default text/plain). Excludes `json` and `form`."
         }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "body",
+              "json"
+            ]
+          },
+          {
+            "required": [
+              "body",
+              "form"
+            ]
+          }
+        ]
       }
     }
   }

@@ -149,7 +149,11 @@ class DjangoAdapter:
             headers["HX-Request"] = "true"
         extra = {"HTTP_" + k.upper().replace("-", "_"): v for k, v in headers.items()}
         method = h["method"].lower()
-        if "json" in h:
+        if "body" in h:                  # a raw body, sent as written, with the case's own Content-Type
+            ctype = next((v for k, v in headers.items() if k.lower() == "content-type"), "text/plain; charset=utf-8")
+            extra = {k: v for k, v in extra.items() if k != "HTTP_CONTENT_TYPE"}
+            resp = client.generic(h["method"], h["path"], str(h["body"]), content_type=ctype, **extra)
+        elif "json" in h:
             resp = client.generic(h["method"], h["path"], json.dumps(h["json"]), content_type="application/json", **extra)
         elif method in ("get", "head"):
             resp = getattr(client, method)(h["path"], h.get("form") or {}, **extra)

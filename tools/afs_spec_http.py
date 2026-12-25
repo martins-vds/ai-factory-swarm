@@ -131,7 +131,10 @@ class HttpAdapter:
             headers["HX-Request"] = "true"
         path, data = h["path"], None
         method = h["method"].upper()
-        if "json" in h:
+        if "body" in h:                  # a raw body, sent as written (M7: #89's malformed JSON)
+            data = str(h["body"]).encode()
+            headers.setdefault("Content-Type", "text/plain; charset=utf-8")
+        elif "json" in h:
             data = json.dumps(h["json"]).encode()
             headers.setdefault("Content-Type", "application/json")
         elif h.get("form"):

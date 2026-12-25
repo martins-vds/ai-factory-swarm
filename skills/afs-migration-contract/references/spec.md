@@ -40,7 +40,9 @@ Migrator builds the code, and the Migrator can't change it.
      (a path, a body, `then`). In `then`, `${response.<path>}` reads the case's own answer, as in
      `headers: {Location: "/api/books/${response.id}"}`. A string that's only `${name}` compares the value itself,
      so "unchanged by PUT" is `json: {createdDate: "${created}"}`. Never hard-code a generated id;
-   - acts **once** through a public entry point: an HTTP request or a management command;
+   - acts **once** through a public entry point: an HTTP request or a management command. A request sends
+     `json`, `form`, or `body`: a raw string sent exactly as written, with its `Content-Type` in `headers`, for
+     input `json` can't express, such as malformed JSON;
    - says what must come back: `status`, a `json` subset, `text` that must appear, `not_text`, `headers`, or
      `empty: true` for an answer with no body at all (a ruled "404 with an empty body").
 4. **Replay what was recorded** (ADR-0067). For a tier-A capability, turn its recorded exchanges into replay

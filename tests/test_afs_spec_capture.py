@@ -26,13 +26,21 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def body(self):
         n = int(self.headers.get("Content-Length") or 0); return json.loads(self.rfile.read(n) or b"{}")
+    def raw_post(self):
+        n = int(self.headers.get("Content-Length") or 0); raw = self.rfile.read(n)
+        try:
+            return json.loads(raw), None
+        except ValueError:
+            return None, {"type": "about:blank", "title": "Malformed JSON", "status": 400}
     def do_GET(self):
         if self.path == "/health": return self.reply(200, {})
         book = BOOKS.get(self.path.rsplit("/", 1)[-1])
         return self.reply(200, book) if book else self.reply(404)
     def do_POST(self):
         if self.path == "/reset": BOOKS.clear(); return self.reply(204)
-        b = self.body(); i = str(next(IDS))
+        b, problem = self.raw_post()
+        if problem: return self.reply(400, problem, extra=[("Content-Type", "application/problem+json")])
+        i = str(next(IDS))
         BOOKS[i] = {"id": int(i), "title": b["title"], "createdDate": datetime.datetime.now(datetime.timezone.utc).isoformat()}
         return self.reply(201, BOOKS[i], extra=[("Location", f"/api/books/{i}")])
     def do_PUT(self):
@@ -114,6 +122,22 @@ class Captures(unittest.TestCase):
         r = self.run_spec(self.repo(cases=self.MISSING, flags=" --noisy404"))
         self.assertEqual(r.returncode, 1)
         self.assertIn("empty: expected no body", r.stdout + r.stderr)
+
+
+    MALFORMED = [{"title": "Malformed JSON answers 400 with a problem body", "rule": ["create"],
+                  "when": {"http": {"method": "POST", "path": "/api/books", "body": '{"title": "Dune"',
+                                    "headers": {"Content-Type": "application/json"}}},
+                  "then": {"status": 400, "json": {"title": "Malformed JSON", "status": 400}}}]
+
+    def test_a_raw_body_is_sent_exactly_as_written(self):
+        r = self.run_spec(self.repo(cases=self.MALFORMED))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_body_and_json_together_are_refused_by_the_schema(self):
+        case = json.loads(json.dumps(self.MALFORMED[0]))
+        case["when"]["http"]["json"] = {"title": "x"}
+        r = self.run_spec(self.repo(cases=[case]))
+        self.assertEqual(r.returncode, 1)
 
 
 class Unit(unittest.TestCase):
