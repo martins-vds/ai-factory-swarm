@@ -397,6 +397,13 @@ def main():
     if spec_problem:
         print(f"::error title=Spec changed by the wrong role::{spec_problem}")
         return 1
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import owned_files
+    owned = owned_files.problems(base, head)
+    for problem in owned:
+        print(f"::error title=A role's file changed by another session::{problem}")
+    if owned:
+        return 1
     event = json.loads(pathlib.Path(a.event).read_text(encoding="utf-8"))
     default = ((event.get("repository") or {}).get("default_branch")) or "main"
     if (pr.get("base") or {}).get("ref") not in (None, default):
