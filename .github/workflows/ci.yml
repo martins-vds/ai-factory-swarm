@@ -100,9 +100,17 @@ jobs:
       - name: legacy builds, starts, and its holds behave as designed (the scenario stays here, not in the target)
         working-directory: synthetic/legacy
         run: |
-          mvn -q -B package -DskipTests
+          # Twice this step failed with a bare "exit code 1" and passed on a re-run: a command failed under
+          # `bash -e` without saying so. Name it, show the app's log, and retry the one network step.
+          trap 'echo "::error::line $LINENO failed: $BASH_COMMAND"; echo "--- app log"; cat /tmp/app.log 2>/dev/null || true' ERR
+          for attempt in 1 2 3; do
+            mvn -q -B package -DskipTests && break
+            [ "$attempt" = 3 ] && { echo "::error::mvn package failed 3 times"; exit 1; }
+            echo "::warning::mvn package failed (attempt $attempt); retrying"; sleep 10
+          done
           (PORT=8080 java -cp "target/classes:target/dependency/*" lib.App > /tmp/app.log 2>&1 &)
           for i in $(seq 1 60); do curl -sf localhost:8080/loans >/dev/null && break; sleep 1; done
+          curl -sf localhost:8080/loans >/dev/null || { echo "::error::the legacy app didn't answer within 60s"; cat /tmp/app.log; exit 1; }
           # expect STATUS [TEXT] -- CURL ARGS: fail loudly unless the answer has that status (and contains TEXT)
           expect() { want=$1; shift; text=""; if [ "$1" != -- ]; then text=$1; shift; fi; shift
             got=$(curl -s -o /tmp/body -w '%{http_code}' "$@")
@@ -120,8 +128,8 @@ jobs:
           expect 409 'already on hold' -- -X POST -d member=dee -d isbn=$isbn localhost:8080/holds
           expect 201 -- -X POST -d member=eve -d isbn=$isbn localhost:8080/holds
           [ "$(queue $isbn)" = "dee,eve," ] || { echo "::error::queue order: $(queue $isbn)"; exit 1; }
-          for b in B1 B2 B3; do curl -sf -X POST -d member=fay -d isbn=$b localhost:8080/loans >/dev/null; done
-          for b in B4 B5; do curl -sf -X POST -d member=gus -d isbn=$b localhost:8080/loans >/dev/null; done
+          for b in B1 B2 B3; do expect 201 -- -X POST -d member=fay -d isbn=$b localhost:8080/loans; done
+          for b in B4 B5; do expect 201 -- -X POST -d member=gus -d isbn=$b localhost:8080/loans; done
           for b in B1 B2 B3 B4; do expect 201 -- -X POST -d member=hal -d isbn=$b localhost:8080/holds; done   # 4: the off-by-one
           expect 409 'hold limit reached' -- -X POST -d member=hal -d isbn=B5 localhost:8080/holds
           expect 200 -- -X POST localhost:8080/holds/H2/cancel
