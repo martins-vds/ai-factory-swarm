@@ -118,9 +118,11 @@ class HttpAdapter(unittest.TestCase):
         listing = {"title": "The list after a create", "rule": ["create"],
                    "given": {"requests": [{"method": "POST", "path": "/api/books", "json": {"Title": "Dune"},
                                            "headers": {"x-functions-key": "s3cret"}}]},
-                   "when": {"http": {"method": "GET", "path": "/api/books"}},
+                   "when": {"http": {"method": "GET", "path": "/api/books?code=k3y"}},
                    "then": {"status": 200, "json": ["Clean Code", "Dune"]}}
         d = self.repo([listing])
+        (d / "app.py").write_text(TARGET.replace('if self.path == "/api/books":\n            return self.reply(200',
+                                                 'if self.path.split("?")[0] == "/api/books":\n            return self.reply(200'))
         env = dict(os.environ, AFS_SPEC_EXCHANGES=str(d / "out/exchanges.json"))
         env.pop("GITHUB_ACTIONS", None)
         r = subprocess.run([sys.executable, str(SPEC), "run"], cwd=d, capture_output=True, text=True, env=env,
@@ -134,6 +136,8 @@ class HttpAdapter(unittest.TestCase):
         self.assertEqual(json.loads(ex[0]["request"]["body"]), {"Title": "Dune"})
         self.assertEqual(ex[0]["request"]["headers"]["x-functions-key"], "***")
         self.assertNotIn("s3cret", (d / "out/exchanges.json").read_text())
+        self.assertNotIn("k3y", (d / "out/exchanges.json").read_text())
+        self.assertEqual(ex[1]["request"]["path"], "/api/books?code=%2A%2A%2A")
         self.assertEqual(ex[0]["response"]["status"], 302)
         self.assertEqual(json.loads(ex[1]["response"]["body"]), ["Clean Code", "Dune"])
 

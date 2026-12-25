@@ -64,8 +64,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 SECRET_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-functions-key", "x-api-key"}
 
 
+SECRET_PARAMS = {"code"}    # a Functions key in the query string
+
+
 def masked(headers):
     return {k: ("***" if k.lower() in SECRET_HEADERS else v) for k, v in headers.items()}
+
+
+def masked_path(path):
+    base, sep, query = path.partition("?")
+    if not sep:
+        return path
+    pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
+    return base + "?" + urllib.parse.urlencode([(k, "***" if k.lower() in SECRET_PARAMS else v) for k, v in pairs])
 
 
 def serve_config(root=".", profile=".migration/profile.yaml"):
@@ -178,7 +189,7 @@ class HttpAdapter:
         if self.exchanges is not None:
             self.exchanges.append({
                 "case": self.case_id, "phase": self.phase,
-                "request": {"method": method, "path": path, "headers": masked(headers),
+                "request": {"method": method, "path": masked_path(path), "headers": masked(headers),
                             "body": data.decode(errors="replace") if data is not None else None},
                 "response": {"status": result["status"], "headers": masked(heads), "body": text}})
         return result
