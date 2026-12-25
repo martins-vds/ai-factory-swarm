@@ -21,6 +21,8 @@ backfilled ticket that finished before return files existed is marked `done_befo
     target graph sees the page (synthetic #76);
   * (ADR-0048) a module a ticket `removes` has its importing tests in the ticket's files, or owned by a
     ticket it is blocked by;
+  * a Migrator ticket that changes code owns at least one test file: the mutation gate needs tests that kill
+    its mutants, and a ticket that can't write them can't finish (M7: BWC-102 scored 0.000 and handed off);
   * (ADR-0062) only a Characterizer ticket plans files under `.migration/spec/`: the customer spec is
     written by a role other than the one that builds the code;
   * (ADR-0062) with the profile's `spec.required`, a Migrator ticket that proves a capability is blocked
@@ -73,6 +75,23 @@ SPEC_DIR = ".migration/spec/"
 SPEC_AUTHOR = "afs-characterizer"
 BUILDERS = {"afs-migrator", "afs-specialist-migrator"}
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", ".source", ".migration", "__pycache__"}
+
+
+CODE_SUFFIXES = {".py", ".cs", ".java", ".kt", ".ts", ".tsx", ".js", ".go", ".rb", ".php", ".vb", ".fs"}
+# The mutation gate leaves these out (afs-mutation), so changing only them needs no killing tests.
+NOT_MUTATED = {"Program.cs", "Startup.cs", "__init__.py", "manage.py", "settings.py", "wsgi.py", "asgi.py"}
+TEST_NAME = re.compile(r"(^test_.*\.py$|_test\.(py|go)$|Tests?\.(cs|java|kt|vb|fs)$|\.(test|spec)\.[jt]sx?$|_spec\.rb$)")
+
+
+def is_test(path):
+    parts = pathlib.PurePosixPath(path.rstrip("/")).parts
+    return (any(p.lower() in ("tests", "test", "__tests__", "spec") or p.lower().endswith((".tests", ".test"))
+                for p in parts[:-1] or parts) or bool(TEST_NAME.search(parts[-1] if parts else "")))
+
+
+def is_code(path):
+    p = pathlib.PurePosixPath(path)
+    return (not path.startswith(".migration/") and p.suffix in CODE_SUFFIXES and p.name not in NOT_MUTATED)
 
 
 def same_role(role):
@@ -198,6 +217,12 @@ def check(folder, schemas, errors, sample=False):
                           f"{RETIRED_ROLES[t['role']]}")
         if t["role"] in IMPLEMENTATION and not t["files"]:
             errors.append(f"{where[t['id']]}: {t['id']} ({t['role']}) names no files")
+        if t["role"] in BUILDERS:
+            code = [f for f in t["files"] if is_code(f) and not is_test(f)]
+            if code and not any(is_test(f) for f in t["files"]):
+                errors.append(f"{where[t['id']]}: {t['id']} ({t['role']}) changes {', '.join(code[:3])} but owns no "
+                              "test file: the mutation gate needs tests that kill its mutants. Add the test file "
+                              "it will write to its files")
     deps = reachable(tickets)
 
     for i, a in enumerate(open_tickets):
