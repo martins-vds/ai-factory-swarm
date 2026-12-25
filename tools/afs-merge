@@ -15,7 +15,10 @@ The operator decides that a PR merges; this tool decides how, and refuses the wa
   - any check on its head hasn't finished green, or a workflow run waits for approval (the operator
     approves runs; this tool never does);
   - the verified-merge check (`check_verified_merge.py`, ADR-0040/0045) isn't green.
-  It never calls `merge-async`: that endpoint merged a stacked PR before its stack was verified.
+  It uses `merge-async` only when GitHub refuses the synchronous merge because the PR belongs to a native
+  stack, and then only for the stack's bottom with nothing open above it, so it merges exactly this PR: that
+  endpoint merges every PR up to the one asked for, and once merged a stacked PR before its stack was verified
+  (pilot HR-04C).
 * **verifier** merges an audit Verifier's PR into the work branch it targets, with `git merge --no-ff`, so
   the Verifier's tests and return join the work PR's history. It refuses when the PR targets the default
   branch, or the branch it targets isn't an open PR's head.
@@ -114,8 +117,47 @@ def merge_work(repo, number, dry_run=False):
     checks_green(repo, pr["head"]["sha"])
     if dry_run:
         return f"#{number} would merge into `{default}`"
-    api(f"repos/{repo}/pulls/{number}/merge", "PUT", {"merge_method": "merge", "sha": pr["head"]["sha"]})
+    try:
+        api(f"repos/{repo}/pulls/{number}/merge", "PUT", {"merge_method": "merge", "sha": pr["head"]["sha"]})
+    except RuntimeError as e:
+        if STACKED_REFUSAL not in str(e):
+            raise
+        return merge_stack_bottom(repo, number, pr["head"]["sha"], default)
     return f"#{number} merged into `{default}`"
+
+
+# GitHub's answer when the PR belongs to a native stack (stacked pull requests, 2026): only the async merge API
+# merges one. Seen in M7 on #83 after a continuation PR stacked on it had merged into it.
+STACKED_REFUSAL = "Merging stacked PRs via this endpoint is not supported"
+
+
+def merge_stack_bottom(repo, number, sha, default, poll=5, timeout=300, sleep=None):
+    """Merge a PR GitHub counts as stacked through the async merge API, but only as its stack's bottom.
+
+    ADR-0047 kept merge-async out because it merged a whole stack into the default branch (pilot HR-04C): it merges
+    every PR up to and including the one asked for. merge_work only gets here for a PR that targets the default
+    branch, so nothing in its stack sits below it, and with no open PR stacked on it, nothing above it merges
+    either. The head sha is pinned, so a push after the checks cancels the merge."""
+    import time
+    sleep = sleep or time.sleep
+    out = api(f"repos/{repo}/pulls/{number}/merge-async", "PUT",
+              {"merge_method": "merge", "merge_action": "direct_merge", "sha": sha})
+    if out.get("status") == "merged":
+        return f"#{number} merged into `{default}` (async merge API: GitHub counts it as stacked)"
+    uuid = (out.get("details") or {}).get("uuid") or out.get("uuid")
+    if not uuid:
+        raise RuntimeError(f"the async merge of #{number} returned no request id: {out}")
+    waited = 0
+    while waited <= timeout:
+        got = api(f"repos/{repo}/pulls/{number}/merge-async/{uuid}")
+        state = got.get("status")
+        if state == "merged":
+            return f"#{number} merged into `{default}` (async merge API: GitHub counts it as stacked)"
+        if state in ("failed", "enqueued"):
+            raise Refused(f"the async merge of #{number} ended `{state}`: {(got.get('details') or {}).get('message', '')}")
+        sleep(poll)
+        waited += poll
+    raise Refused(f"the async merge of #{number} was still pending after {timeout}s (request {uuid})")
 
 
 CLOSES = __import__("re").compile(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)")
