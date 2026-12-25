@@ -53,3 +53,35 @@ class CheckInputsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotEveryPathIsAFile(unittest.TestCase):
+    """M7: three Characterizer continuations stopped in a row on tokens that weren't missing files."""
+
+    def setUp(self):
+        self.d = pathlib.Path(tempfile.mkdtemp())
+        g = lambda *a: subprocess.run(["git", *a], cwd=self.d, check=True, capture_output=True)
+        g("init", "-q", "-b", "main")
+        g("config", "user.email", "t@e"); g("config", "user.name", "t")
+        (self.d / ".github/skills/afs-migration-contract/references").mkdir(parents=True)
+        (self.d / ".github/skills/afs-migration-contract/references/spec.md").write_text("x")
+        (self.d / ".migration/handoffs").mkdir(parents=True)
+        (self.d / ".migration/handoffs/97.md").write_text("x")
+        g("add", "."); g("commit", "-qm", "base")
+        g("branch", "copilot/write-spec")
+
+    def run_check(self, text, *args):
+        return subprocess.run([sys.executable, str(ROOT / "tools/check_inputs.py"), "--text", text, *args],
+                              cwd=self.d, capture_output=True, text=True)
+
+    def test_a_branch_and_a_skill_relative_doc_are_found(self):
+        r = self.run_check("Base `copilot/write-spec`; read `references/spec.md`.")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("(branch copilot/write-spec)", r.stdout)
+        self.assertIn("(.github/skills/afs-migration-contract/references/spec.md)", r.stdout)
+
+    def test_a_named_handoff_is_an_input_and_ref_checks_that_commits_tree(self):
+        self.assertEqual(self.run_check("Continue from `.migration/handoffs/97.md`.", "--ref", "main").returncode, 0)
+        r = self.run_check("Continue from `.migration/handoffs/101.md`.", "--ref", "main")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("MISSING .migration/handoffs/101.md", r.stdout)

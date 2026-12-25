@@ -10,18 +10,26 @@ no URL, no placeholder such as <ticket>) and checks it exists, as a file, folder
 matches `docs/adr/0001-some-decision.md`). Paths under
 `.source/` are checked in the source checkout. Exit 1 if any is missing, listing them, so the agent
 stops and hands off instead of concluding an input "is not present" without looking. Standard library only.
+
+Not every path-shaped token is a file (M7: three Characterizer continuations stopped in a row):
+* a **git branch** (`copilot/write-spec`, `afs/recordings-1`) is ok when the clone or `origin` has it;
+* a **skill-relative doc** (`references/spec.md`) is ok when `.github/skills/*/` or the harness has it.
+With `--ref REF` the paths are checked in that commit's tree, not the working tree: afs-dispatch-cloud checks a
+ticket against the branch the agent will start from, before dispatching it.
 """
 import argparse
+import fnmatch
 import glob
 import os
 import re
+import subprocess
 import sys
 
 TOKEN = re.compile(r"`([^`\s]+)`")
 SKIP = re.compile(r"(://|[<>{}$|]|^-|\(|\)|::|=)")
-# Paths the ticket asks the agent to create, by convention.
-OUTPUT_PREFIXES = (".migration/returns/", ".migration/handoffs/", ".migration/quirks/", ".migration/evidence/",
-                   ".migration/runs/")
+# Paths the ticket asks the agent to create, by convention. A handoff isn't one: a ticket that names one names an
+# earlier session's, an input (M7: a continuation named `.migration/handoffs/101.md`, which wasn't on its base).
+OUTPUT_PREFIXES = (".migration/returns/", ".migration/quirks/", ".migration/evidence/", ".migration/runs/")
 
 
 def candidates(text):
@@ -40,22 +48,71 @@ def candidates(text):
     return seen
 
 
-def exists(path):
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def is_branch(name):
+    """A branch the clone or `origin` has, so a ticket naming its base branch isn't a missing file."""
+    if not re.fullmatch(r"[\w./-]+", name):
+        return False
+    for ref in (f"refs/heads/{name}", f"refs/remotes/origin/{name}"):
+        if git("rev-parse", "--verify", "--quiet", ref) is not None:
+            return True
+    out = git("ls-remote", "--heads", "origin", name)
+    return bool(out and out.strip())
+
+
+def tree_paths(ref):
+    out = git("ls-tree", "-r", "--name-only", ref)
+    if out is None:
+        raise SystemExit(f"check_inputs: can't read the tree of {ref} (fetch it first)")
+    names = out.splitlines()
+    dirs = {"/".join(n.split("/")[:i]) for n in names for i in range(1, n.count("/") + 1)}
+    return names, dirs
+
+
+def exists(path, tree=None):
     """A file, folder or glob; or a prefix of one (tickets often say `docs/adr/0001` for `0001-*.md`)."""
     path = path.rstrip("/")
+    if tree is not None:
+        names, dirs = tree
+        return (path in dirs or any(n == path or n.startswith(path) or fnmatch.fnmatch(n, path) for n in names))
     return os.path.exists(path) or bool(glob.glob(path)) or bool(glob.glob(glob.escape(path) + "*"))
 
 
-def main():
+def resolve(path, tree=None):
+    """Where a named path is, or None: the path itself, a skill-relative doc, or a branch."""
+    if exists(path, tree):
+        return path
+    for base in (".github/skills/*/", ".migration/harness/", ".github/"):
+        if tree is not None:
+            names, _ = tree
+            hit = next((n for n in names if fnmatch.fnmatch(n, base + path.lstrip("./"))), None)
+        else:
+            hit = next(iter(glob.glob(base + path.lstrip("./"))), None)
+        if hit:
+            return hit
+    if is_branch(path):
+        return f"branch {path}"
+    return None
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--text", help="ticket body (default: stdin)")
     ap.add_argument("--ignore", action="append", default=[], help="a named path the ticket asks you to create")
-    a = ap.parse_args()
+    ap.add_argument("--ref", help="check the paths in this commit's tree (e.g. origin/<base>), not the working tree")
+    a = ap.parse_args(argv)
     text = a.text if a.text is not None else sys.stdin.read()
-    paths = [p for p in candidates(text) if p not in a.ignore]
-    missing = [p for p in paths if not exists(p)]
+    tree = tree_paths(a.ref) if a.ref else None
+    paths = [p for p in candidates(text) if p not in a.ignore and not any(p.startswith(i) for i in a.ignore)]
+    found = {p: resolve(p, tree) for p in paths}
+    missing = [p for p in paths if not found[p]]
     for p in paths:
-        print(f"{'ok     ' if p not in missing else 'MISSING'} {p}")
+        where = found[p]
+        print(f"ok      {p}" + (f"  ({where})" if where and where != p else "") if where else f"MISSING {p}")
     print(f"{len(paths)} named path(s), {len(missing)} missing")
     if missing:
         print("If the ticket asks you to create a path, re-run with --ignore <path>. Otherwise stop and hand "
