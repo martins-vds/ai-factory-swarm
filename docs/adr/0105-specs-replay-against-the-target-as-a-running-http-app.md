@@ -56,3 +56,21 @@ so adding `reset` meant copying the pack's proven start command into the profile
 file, outside a Migrator's scope. Now the profile's `spec.serve` merges over the pack's `serve` key by key: the
 operator names the `reset` command (the contract the Migrator builds to), and the pack keeps its start command.
 `start` and `ready` are required in the merged result.
+
+## Amendment (M7, write slice): captures, formats, and no silent clock
+The Characterizer couldn't pin #89's write contract over HTTP (stand-in #97/#98):
+- "createdDate is set on create and unchanged by PUT", and "a 201's `Location` names the created book", both
+  need a value only the target knows;
+- `format: date-time` wasn't checked;
+- a setup request's `clock` was dropped silently by the HTTP adapter, contradicting the spec reference.
+
+So:
+- **Captures** (`afs_spec_capture.py`, every adapter). A setup request's `capture: {name: path}` keeps values from
+  its answer: `headers.<name>`, or a dotted JSON path. `${name}` uses them later in the case: in setup requests,
+  `when` and `then`. In `then`, `${response.<path>}` reads the case's own answer. A string that is only `${name}`
+  keeps the value's type. An unknown name is an error. Paths may start with `${…}`, and `examples`'
+  `{column}` placeholders leave `${…}` alone.
+- **Formats are checked.** `then.schema` validates with a format checker, and `date-time` (RFC 3339) is
+  registered from the standard library, since jsonschema checks it only with an optional package.
+- **No silent clock.** `send_setup_requests` refuses a request with `clock` when the adapter gives it no way to
+  set one, as the HTTP adapter already did for `given.clock`.

@@ -33,7 +33,13 @@ Migrator builds the code, and the Migrator can't change it.
      public HTTP interface (each must succeed), or `fixtures` kept under `.migration/spec/<slice>/fixtures/`,
      never in files the build writes; plus setup `commands` and the `clock`. Written before the code exists,
      a spec can't know the target's schema, so a capability not built yet sets up by `requests` only; a
-     request's own `clock` places a record on a past day (ADR-0079);
+     request's own `clock` places a record on a past day (ADR-0079). The HTTP adapter (a target that runs as its
+     own process) can't set any clock and refuses a case that asks;
+   - **captures what the target generates** (ADR-0105): a setup request's `capture: {id: id, created:
+     createdDate, where: headers.location}` keeps values from its answer, and `${id}` uses one later in the case
+     (a path, a body, `then`). In `then`, `${response.<path>}` reads the case's own answer, as in
+     `headers: {Location: "/api/books/${response.id}"}`. A string that's only `${name}` compares the value itself,
+     so "unchanged by PUT" is `json: {createdDate: "${created}"}`. Never hard-code a generated id;
    - acts **once** through a public entry point: an HTTP request or a management command;
    - says what must come back: `status`, a `json` subset, `text` that must appear, `not_text`, `headers`.
 4. **Replay what was recorded** (ADR-0067). For a tier-A capability, turn its recorded exchanges into replay
@@ -52,7 +58,8 @@ Migrator builds the code, and the Migrator can't change it.
    none can be replayed (`no_replay: <why>`, for example a stateful JSF conversation).
 5. **Contracts at the boundary** (ADR-0068). For an `integration` capability:
    - an API whose values can't be fixed (randomized routes, generated ids): `then.schema`, a JSON Schema the
-     body must satisfy, inline or a file such as `.migration/spec/<slice>/<name>.schema.json`;
+     body must satisfy, inline or a file such as `.migration/spec/<slice>/<name>.schema.json`. `format` is
+     checked (`date-time` as RFC 3339), not just noted;
    - a gateway the target calls: `given.gateways: {<name>: {respond: {status, body}}}` puts a real local HTTP
      stub in front of it (or `{unreachable: true}`). The profile's `spec.gateways: {<name>: {env: VAR}}` (or
      `setting:`) says how the target finds it. `then.sent: {<name>: [{method, path, body?}]}` lists exactly

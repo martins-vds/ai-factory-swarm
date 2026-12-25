@@ -72,7 +72,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 SCHEMA = HERE.parent / "schemas" / "spec.schema.json"           # in the harness repository
 if not SCHEMA.exists():
     SCHEMA = HERE / "schemas" / "spec.schema.json"              # installed: .migration/harness/tools/schemas
-PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+PLACEHOLDER = re.compile(r"(?<!\$)\{([a-z_][a-z0-9_]*)\}")   # `${name}` is a capture (afs_spec_capture)
 
 
 class SpecError(Exception):
@@ -782,6 +782,23 @@ def sent_verdict(expected, sent):
     return failed
 
 
+def format_checker(jsonschema):
+    """JSON Schema `format` checked, not just annotated (M7: `format: date-time` proved nothing). jsonschema checks
+    `date-time` only with an optional package installed, so it's registered here from the standard library."""
+    checker = jsonschema.FormatChecker()
+
+    @checker.checks("date-time", raises=ValueError)
+    def _date_time(value):
+        if not isinstance(value, str):
+            return True
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})", value):
+            raise ValueError(f"{value!r} isn't an RFC 3339 date-time")
+        normal = re.sub(r"(\.\d{6})\d+", r"\1", re.sub(r"[Zz]$", "+00:00", value))
+        dt.datetime.fromisoformat(normal)                    # rejects a month 13 or a 25th hour
+        return True
+    return checker
+
+
 def schema_verdict(schema, result):
     if isinstance(schema, str):
         return [f"schema: {schema!r} can't be read as a JSON Schema"]
@@ -792,7 +809,8 @@ def schema_verdict(schema, result):
     body = result.get("json")
     if body is None:
         return ["schema: expected a JSON body, got none"]
-    errs = sorted(jsonschema.Draft202012Validator(schema).iter_errors(body), key=lambda e: list(e.absolute_path))
+    validator = jsonschema.Draft202012Validator(schema, format_checker=format_checker(jsonschema))
+    errs = sorted(validator.iter_errors(body), key=lambda e: list(e.absolute_path))
     return [f"schema: {'/'.join(str(p) for p in e.absolute_path) or '(top)'}: {e.message}" for e in errs[:10]]
 
 
@@ -884,10 +902,12 @@ def run_cases(cases, adapter, pending=()):
 
 
 def run_one(case, adapter):
+    import afs_spec_capture
     try:
-        with adapter.case(case["given"]):
-            result = adapter.act(case["when"])
-        return verdict(case["then"], result)
+        with afs_spec_capture.case() as captures, adapter.case(case["given"]):
+            result = adapter.act(afs_spec_capture.fill(case["when"], captures))
+            then = afs_spec_capture.fill(case["then"], captures, result)
+        return verdict(then, result)
     except Exception as e:                     # a setup or action that raises is a failure, shown as one
         return [f"error: {type(e).__name__}: {e}"]
 
