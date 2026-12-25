@@ -37,7 +37,7 @@ class H(http.server.BaseHTTPRequestHandler):
         return self.reply(201, BOOKS[i], extra=[("Location", f"/api/books/{i}")])
     def do_PUT(self):
         i = self.path.rsplit("/", 1)[-1]
-        if i not in BOOKS: return self.reply(404)
+        if i not in BOOKS: return self.reply(404, {"error": "missing"} if "--noisy404" in sys.argv else None)
         b = self.body(); BOOKS[i]["title"] = b["title"]
         if "--bug" in sys.argv: BOOKS[i]["createdDate"] = "1900-01-01T00:00:00+00:00"
         return self.reply(200, BOOKS[i])
@@ -66,11 +66,11 @@ def free_port():
 
 
 class Captures(unittest.TestCase):
-    def repo(self, bug=False, cases=CASES):
+    def repo(self, bug=False, cases=CASES, flags=""):
         d = pathlib.Path(tempfile.mkdtemp())
         port = free_port()
         (d / "app.py").write_text(TARGET)
-        serve = {"start": f"exec {sys.executable} app.py {{port}}" + (" --bug" if bug else ""), "port": port,
+        serve = {"start": f"exec {sys.executable} app.py {{port}}" + (" --bug" if bug else "") + flags, "port": port,
                  "ready": "/health", "ready_timeout": 20,
                  "reset": f"{sys.executable} -c \"import urllib.request as u; u.urlopen(u.Request('http://localhost:{port}/reset', method='POST'))\""}
         mig = d / ".migration"
@@ -103,6 +103,17 @@ class Captures(unittest.TestCase):
         r = self.run_spec(self.repo(cases=[case]))
         self.assertEqual(r.returncode, 1)
         self.assertIn("sets `clock`, which this adapter can't apply", r.stdout + r.stderr)
+
+
+    MISSING = [{"title": "Updating a missing book answers 404 with an empty body", "rule": ["update"],
+                "when": {"http": {"method": "PUT", "path": "/api/books/999", "json": {"title": "x"}}},
+                "then": {"status": 404, "empty": True}}]
+
+    def test_an_empty_body_is_asserted(self):
+        self.assertEqual(self.run_spec(self.repo(cases=self.MISSING)).returncode, 0)
+        r = self.run_spec(self.repo(cases=self.MISSING, flags=" --noisy404"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("empty: expected no body", r.stdout + r.stderr)
 
 
 class Unit(unittest.TestCase):

@@ -450,6 +450,10 @@
               "type": "number"
             }
           }
+        },
+        "empty": {
+          "const": true,
+          "description": "The body is empty: zero bytes. How a spec pins \"404 with an empty body\" (M7)."
         }
       }
     },
