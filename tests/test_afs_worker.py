@@ -8,6 +8,7 @@ import pathlib
 import shutil
 import signal
 import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -1331,3 +1332,39 @@ class StoppedSessionTest(unittest.TestCase):
         text = (ROOT / "tools/afs-worker").read_text()
         self.assertEqual(text.count("self.procs.stop("), 1, "every stop goes through stop_session")
         self.assertIn('("AFS_SESSION_TOKEN", rec.get("session_token")', text)
+
+
+class FollowsWhatTheMachineCanRun(unittest.TestCase):
+    """ADR-0110 for local workers (M7: a local Planner couldn't start on an ARM machine: setup insisted on SQL
+    Server)."""
+
+    def ws(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        tools = d / ".migration/harness/tools"
+        tools.mkdir(parents=True)
+        (tools / "afs-session-setup").write_text((ROOT / "tools/afs-session-setup").read_text())
+        (tools / "afs-services").write_text((ROOT / "tools/afs-services").read_text())
+        return d
+
+    def test_a_role_that_runs_no_tests_gets_no_services(self):
+        ws = self.ws()
+        self.assertFalse(aw.role_needs_services(ws, "afs-planner"))
+        self.assertTrue(aw.role_needs_services(ws, "afs-migrator"))
+        logs = ws / "logs"
+        logs.mkdir()
+        cmd = aw.session_setup(ws, logs, needs_services=False)["command"]
+        self.assertNotIn("all", cmd)
+        self.assertNotIn("services", cmd)
+        self.assertIn("tools", cmd)
+        self.assertIn("all", aw.session_setup(ws, logs)["command"])
+
+    def test_the_clones_repo_is_read_from_origin_for_the_issue_check(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/dotnet-target.git"], cwd=d, check=True)
+        cwd = os.getcwd()
+        os.chdir(d)
+        try:
+            self.assertEqual(aw.clone_repo(), "o/dotnet-target")
+        finally:
+            os.chdir(cwd)

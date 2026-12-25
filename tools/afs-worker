@@ -575,7 +575,13 @@ def run_session(record_path):
     problem = agent_problem(ws, rec.get("role"))
     if problem:
         return result(problem)
-    setup = session_setup(ws, logs, rec.get("reach", "sockets"))
+    needs = role_needs_services(ws, rec.get("role"))
+    if needs:
+        why = services_unavailable(ws)
+        if why:
+            return result(f"not run here: {rec.get('role')} needs the test services, which can't run on this machine "
+                          f"({why}); dispatch it to the Copilot cloud agent (afs-dispatch-cloud, ADR-0110)")
+    setup = session_setup(ws, logs, rec.get("reach", "sockets"), needs_services=needs)
     if setup is None:
         return result(f"the target has no {SETUP_TOOL}, which prepares a local session (ADR-0085); re-pin its "
                       "harness")
@@ -589,7 +595,8 @@ def run_session(record_path):
         # what the session's own checks compare against (ADR-0096): afs-preflight, afs-gates, the finish check
         env.update({k: v for k, v in (("AFS_BASE_REF", f"origin/{rec['base']}" if rec.get("base") else ""),
                                       ("AFS_TICKET", rec.get("ticket") or ""), ("AFS_ROLE", rec.get("role") or ""),
-                                      ("AFS_SESSION_TOKEN", rec.get("session_token") or ""))
+                                      ("AFS_SESSION_TOKEN", rec.get("session_token") or ""),
+                                      ("AFS_LOCAL_SERVICES", setup.get("services", "")))
                     if v})
         r = subprocess.run(rec["command"], cwd=ws, env=env)
     finally:
@@ -606,10 +613,54 @@ def run_session(record_path):
 SETUP_TOOL = ".migration/harness/tools/afs-session-setup"
 
 
-def session_setup(ws, logs, reach="sockets"):
+def clone_repo():
+    """owner/repo of the clone this was run from (its `origin`), or None outside one."""
+    r = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
+    m = re.search(r"github\.com[:/]([^/]+/[^/.\s]+?)(?:\.git)?\s*$", r.stdout) if r.returncode == 0 else None
+    return m.group(1) if m else None
+
+
+NO_SERVICE_STEPS = ("services", "snapshot")
+
+
+def setup_steps(tool, needs_services):
+    """`all`, or every step of the target's setup but the test services and data snapshot (ADR-0110): a role that
+    runs no tests in its own session doesn't need them (M7: a local Planner couldn't start on an ARM machine
+    because setup insisted on amd64-only SQL Server)."""
+    if needs_services:
+        return ["all"]
+    m = re.search(r"^STEPS = \(([^)]*)\)", pathlib.Path(tool).read_text(encoding="utf-8"), re.M)
+    steps = re.findall(r'"([a-z]+)"', m.group(1)) if m else []
+    return [s for s in steps if s not in NO_SERVICE_STEPS] or ["all"]
+
+
+def role_needs_services(ws, role):
+    """False for a role that runs no tests in its own session (afs-services' NO_LOCAL_TESTS)."""
+    tool = pathlib.Path(ws) / ".migration/harness/tools/afs-services"
+    if not tool.is_file():
+        return True
+    m = re.search(r"^NO_LOCAL_TESTS = \{([^}]*)\}", tool.read_text(encoding="utf-8"), re.M)
+    return not (m and role and role in re.findall(r'"([a-z-]+)"', m.group(1)))
+
+
+def services_unavailable(ws):
+    """Why the profile's test services can't run on this machine (`afs-services platforms`), or None."""
+    tool = pathlib.Path(ws) / ".migration/harness/tools/afs-services"
+    if not tool.is_file() or not (pathlib.Path(ws) / ".migration/profile.yaml").is_file():
+        return None
+    if not shutil.which("docker"):
+        return "docker isn't on the PATH"
+    r = subprocess.run([sys.executable, str(tool), "platforms"], cwd=ws, capture_output=True, text=True)
+    if r.returncode == 0:
+        return None
+    lines = [ln.strip() for ln in (r.stderr + "\n" + r.stdout).splitlines() if ln.strip() and not ln.startswith("AFS-")]
+    return lines[0] if lines else f"afs-services platforms exited {r.returncode}"
+
+
+def session_setup(ws, logs, reach="sockets", needs_services=True):
     """The commands that prepare the clone like a cloud session (ADR-0085): pinned source, RTK and a uv venv under
-    the clone's .afs-local/, and the test services as the session's own compose project. None when the target's
-    harness predates the script."""
+    the clone's .afs-local/, and, for a role that runs tests, the test services as the session's own compose
+    project. None when the target's harness predates the script."""
     ws, logs = pathlib.Path(ws), pathlib.Path(logs)
     tool = ws / SETUP_TOOL
     if not tool.is_file():
@@ -621,8 +672,10 @@ def session_setup(ws, logs, reach="sockets"):
     common = ["--root", str(ws), "--home", str(ws / ".afs-local"), "--isolate", name]
     if reach != "sockets":      # older target harness copies know only sockets (ADR-0087); pass it only when needed
         common += ["--reach", reach]
-    return {"command": [sys.executable, str(tool), "all", *common, "--env-file", str(env), "--path-file", str(path)],
-            "down": [sys.executable, str(tool), "down", *common], "env": env, "path": path}
+    return {"command": [sys.executable, str(tool), *setup_steps(tool, needs_services), *common, "--env-file", str(env),
+                        "--path-file", str(path)],
+            "down": [sys.executable, str(tool), "down", *common], "env": env, "path": path,
+            "services": "ok" if needs_services else "unavailable"}
 
 
 def session_env(base, env_file, path_file):
@@ -1552,6 +1605,14 @@ def main(argv=None):
         cfg["label"] = a.label
     if a.issue:
         cfg["only_issue"] = a.issue
+        here = clone_repo()
+        if here and here.lower() not in {t.lower() for t in cfg["targets"]}:
+            print(f"afs-worker: refused: --issue {a.issue} from a clone of {here}, but this config targets "
+                  f"{', '.join(cfg['targets'])}. Pass --config for a worker that targets {here} (M7: the default "
+                  "config sent an issue number to another repository)", file=sys.stderr)
+            return 1
+        if here:
+            cfg["targets"] = [t for t in cfg["targets"] if t.lower() == here.lower()]
     w = Worker(cfg)
     if a.cmd == "once":
         started = w.once()
