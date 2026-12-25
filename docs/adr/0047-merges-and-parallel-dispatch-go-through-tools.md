@@ -48,3 +48,17 @@ then #87 sat on the Characterizer's #83.
   It also refuses a PR that closes an unrelated issue, or none.
 
 Both merge with `git merge --no-ff`, as `verifier` does.
+
+## Amendment (M7, write slice): GitHub's native stacks
+GitHub now has native stacked PRs, and its async merge API is the only one that merges a PR in a stack. After
+the continuation PR (#87) stacked on #83 merged into it, GitHub still counted #83 as stacked. The synchronous
+merge refused it: "Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint
+instead." (HTTP 403)
+
+`afs-merge work` now falls back to `PUT …/merge-async` on exactly that refusal, with `merge_action:
+direct_merge` and the head `sha` pinned. It polls `GET …/merge-async/{uuid}` until `merged`, and refuses on
+`failed` or `enqueued`, or after 5 minutes.
+
+This doesn't reopen pilot HR-04C. That endpoint merges every PR in the stack up to and including the one asked
+for, but `work` reaches it only for a PR that targets the default branch (the stack's bottom) with no open PR
+stacked on it, and every check green. So it merges exactly that PR.

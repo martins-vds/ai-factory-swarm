@@ -129,5 +129,51 @@ class ContinuationMergeTest(AfsMergeTest):
         self.assertIn("closes no issue", self.run_merge(self.fake("", {}), "continuation")[1])
 
 
+class StackBottomTest(unittest.TestCase):
+    """M7: GitHub refused the synchronous merge of #83 ("Merging stacked PRs via this endpoint is not supported")
+    after a continuation PR stacked on it had merged into it."""
+
+    def fake(self, results):
+        calls = []
+
+        def api(path, method="GET", fields=None):
+            calls.append((method, path, fields))
+            if path == f"repos/{REPO}":
+                return {"default_branch": "main"}
+            if path.endswith("/pulls/5") and method == "GET":
+                return pr()
+            if "/check-runs" in path:
+                return {"check_runs": [{"name": n, "status": "completed", "conclusion": "success"}
+                                       for n in ("Gates", am.VERIFIED)]}
+            if "/actions/runs" in path:
+                return {"workflow_runs": []}
+            if path.endswith("/merge") and method == "PUT":
+                raise RuntimeError("gh api PUT x: gh: " + am.STACKED_REFUSAL + ". Use the asynchronous merge endpoint instead. (HTTP 403)")
+            if path.endswith("/merge-async") and method == "PUT":
+                return {"status": "pending", "details": {"uuid": "u-1"}}
+            if "/merge-async/u-1" in path:
+                return results.pop(0)
+            raise AssertionError(path)
+        am.api, am.paged = api, lambda path: []
+        return calls
+
+    def test_a_refused_stacked_bottom_merges_through_the_async_api_pinned_to_its_head(self):
+        calls = self.fake([{"status": "merged", "details": {"sha": "m"}}])
+        out = am.merge_work(REPO, 5)
+        self.assertIn("merged into `main` (async merge API", out)
+        put = next(c for c in calls if c[1].endswith("/merge-async"))
+        self.assertEqual(put[2], {"merge_method": "merge", "merge_action": "direct_merge", "sha": "abc"})
+
+    def test_it_polls_until_merged(self):
+        self.fake([{"status": "pending"}, {"status": "pending"}, {"status": "merged"}])
+        self.assertIn("merged", am.merge_stack_bottom(REPO, 5, "abc", "main", sleep=lambda s: None))
+
+    def test_a_failed_async_merge_is_refused_with_its_message(self):
+        self.fake([{"status": "failed", "details": {"message": "head moved"}}])
+        with self.assertRaises(am.Refused) as e:
+            am.merge_stack_bottom(REPO, 5, "abc", "main", sleep=lambda s: None)
+        self.assertIn("ended `failed`: head moved", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
