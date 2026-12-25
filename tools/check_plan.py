@@ -273,6 +273,7 @@ def check(folder, schemas, errors, sample=False):
                 errors.append(f"{where[t['id']]}: {t['id']} proves {cap}: add {entry} to its files")
 
     check_spec_owner(folder, tickets, open_tickets, slice_of, where, deps, errors)
+    check_spec_route_deps(folder, open_tickets, where, deps, errors)
     check_anchors(folder, plans, returned, errors)
     if not sample:
         check_target_paths(folder, open_tickets, where, errors)
@@ -293,6 +294,53 @@ def specced_capabilities(folder):
         if isinstance(doc, dict) and doc.get("capability"):
             out.add(doc["capability"])
     return out
+
+
+def route_key(method, path):
+    """`PUT /api/books/{}`: a generated id (`${id}`), a placeholder (`{id}`) or a number is any segment."""
+    segs = [("{}" if re.fullmatch(r"\$\{[^}]+\}|\{[^}]+\}|\d+", s) else s) for s in (path or "").split("?")[0].split("/")]
+    return f"{(method or 'GET').upper()} {'/'.join(segs)}"
+
+
+def spec_routes(folder):
+    """{capability: (routes its cases act on, routes its setup requests use)} from the committed spec."""
+    out = {}
+    for path in sorted((folder / "spec").rglob("*.yaml")):
+        doc = load_yaml(path)
+        if not isinstance(doc, dict) or not doc.get("capability"):
+            continue
+        acts, setup = out.setdefault(doc["capability"], (set(), set()))
+        for case in doc.get("cases") or []:
+            http = (case.get("when") or {}).get("http") or {}
+            if http.get("path"):
+                acts.add(route_key(http.get("method"), http["path"]))
+            for req in (case.get("given") or {}).get("requests") or []:
+                if isinstance(req, dict) and req.get("path"):
+                    setup.add(route_key(req.get("method"), req["path"]))
+    return out
+
+
+def check_spec_route_deps(folder, open_tickets, where, deps, errors):
+    """A builder whose spec sets up through a route another open builder builds must wait for it (M7: BWC-103 and
+    BWC-104 owned disjoint files and ran at once, but BWC-104's edit and delete cases create their book through
+    `POST /api/books`, BWC-103's endpoint, so BWC-104 couldn't pass its spec and handed off)."""
+    routes = spec_routes(folder)
+    builders = [t for t in open_tickets if t["role"] in BUILDERS]
+    owner = {}
+    for t in builders:
+        for cap in t.get("capabilities") or []:
+            for route in routes.get(cap, (set(), set()))[0]:
+                owner.setdefault(route, t["id"])
+    for t in builders:
+        needs = {}
+        for cap in t.get("capabilities") or []:
+            for route in routes.get(cap, (set(), set()))[1]:
+                b = owner.get(route)
+                if b and b != t["id"] and b not in deps[t["id"]]:
+                    needs.setdefault(b, set()).add(route)
+        for b, rs in sorted(needs.items()):
+            errors.append(f"{where[t['id']]}: {t['id']}'s spec sets up through {', '.join(sorted(rs))}, which {b} builds, "
+                          f"but {t['id']} isn't blocked by {b}: add {b} to its blocked_by (they can't run at once)")
 
 
 def check_spec_owner(folder, tickets, open_tickets, slice_of, where, deps, errors):

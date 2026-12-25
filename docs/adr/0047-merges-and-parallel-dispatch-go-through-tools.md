@@ -80,3 +80,9 @@ stacked on it, and every check green. So it merges exactly that PR.
   - Twice the orchestrator re-ran `afs-dispatch-cloud --issue 131` on an issue Copilot already had, and nothing
     started. It now refuses an issue assigned to Copilot, or closed by an open PR, and prints the sub-issue
     command, with `--base` set to that PR's head.
+- **A spec can make tickets depend on each other.** BWC-103 (create) and BWC-104 (edit, delete) owned
+  disjoint files, so the concurrent-work check passed and both ran at once. But BWC-104's spec cases create
+  their book through `POST /api/books`, BWC-103's endpoint, so BWC-104 couldn't pass its spec and handed off.
+  `check_plan.py` now reads the committed spec. A capability's `when` routes belong to the open builder that
+  proves it. A builder whose spec setup (`given.requests`) uses another open builder's route, with no blocking
+  edge between them, is an error naming the route. Generated ids, placeholders and numbers match any segment.
