@@ -64,3 +64,18 @@ So:
 - `afs-dispatch-cloud` runs that check against `origin/<base>` before it opens or assigns anything, and refuses
   with the missing paths. A broken ticket fails at dispatch, not in a paid cloud session that stops at once.
   Paths the agent will create go in `--ignore`.
+
+## Amendment: local workers follow the same rule
+For the Planner's plan amendment (stand-in #143), the orchestrator used `afs-worker` (ADR-0085), not an
+in-session sub-agent. The worker's setup always ran every step, including `services`. On the ARM machine,
+`afs-services up` refused the amd64-only SQL Server, and the session ended before the Planner started, though
+the Planner runs no tests. Separately, `afs-worker once --issue 143` used the default config, which targets
+another repository.
+
+So:
+- A worker session for a role in `NO_LOCAL_TESTS` runs every setup step but `services` and `snapshot`, and its
+  agent gets `AFS_LOCAL_SERVICES=unavailable`, so `afs-gates` skips and names the service gates.
+- For a test-running role, the worker checks `afs-services platforms` before setup. If the services can't run
+  here, the session ends with "not run here: … dispatch it to the Copilot cloud agent", not a setup failure.
+- `afs-worker --issue N` run from a clone uses that clone's repository. It refuses a config that doesn't target
+  that repository, rather than look up N somewhere else.
