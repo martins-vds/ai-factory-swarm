@@ -121,3 +121,20 @@ class LineageTest(unittest.TestCase):
         self.assertEqual(entry["pull_requests"], [162])
         self.assertEqual(entry["number"], 132)
         self.assertNotIn(201, tried, "an issue outside the chain isn't tried")
+
+
+class OwnerPrTest(unittest.TestCase):
+    def test_a_return_naming_another_merged_pr_is_cited_with_it(self):
+        """M7 #185: its return named #182, the PR below it, and landed through #186; the pair (#186, return)
+        failed with "owning PR #182 is missing", and the entry was left for review."""
+        ret = ".migration/returns/issue-185.afs-characterizer.yaml"
+
+        def prove(repo, number, entry, notice=None):
+            return [] if set(entry["pull_requests"]) == {182, 186} else ["owning PR #182 is missing"]
+        with mock.patch.object(re_, "landing_prs", return_value=[186]), \
+                mock.patch.object(re_, "changed_returns", return_value=[ret]), \
+                mock.patch.object(re_, "owning_pr", return_value=182):
+            entry, needs = re_.disposition("o/r", 185, {"state": "closed", "state_reason": "completed"}, prove=prove)
+        self.assertFalse(needs, entry)
+        self.assertEqual(entry["pull_requests"], [182, 186])
+        self.assertEqual(entry["returns"], [ret])
