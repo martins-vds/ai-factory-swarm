@@ -26,6 +26,7 @@ T = ".migration/harness/tools"
 CHECKS = (
     ("state", ["validate.py", ".migration"]),
     ("spec-rulings", ["afs-spec", "rulings"]),
+    ("spec-require", ["afs-spec", "check", "--require"]),
     ("session-records", ["check_pr_hygiene.py", "session-records", "--base", "{base}"]),
     ("recordings", ["check_recordings.py", "--base", "{base}"]),
     ("quirk-drafts", ["check_pr_hygiene.py", "quirk-drafts"]),

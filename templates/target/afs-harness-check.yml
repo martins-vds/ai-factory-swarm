@@ -52,6 +52,11 @@ jobs:
         env:
           GH_TOKEN: ${{{{ github.token }}}}
         run: python .migration/harness/tools/afs-spec rulings --required
+      # ADR-0092: every rule of a specced capability has a case, or a reasoned `no_spec`. M7: a Migrator dropped
+      # three `no_spec` reasons, every PR stayed green, and the next spec author inherited the failure.
+      - name: Every rule of a specced capability has a case or a reason
+        if: "!cancelled()"   # every check reports, not only the first that fails
+        run: python .migration/harness/tools/afs-spec check --require
       # ADR-0096: these checks are tools, so a session runs them too (afs-preflight)
       - name: Session records are append-only
         if: "!cancelled() && github.event_name == 'pull_request'"
