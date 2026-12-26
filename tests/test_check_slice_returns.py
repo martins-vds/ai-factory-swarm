@@ -864,3 +864,55 @@ class ReconciledAttributionTest(unittest.TestCase):
         result, output = self.continuation(closes=False)
         self.assertEqual(result, 1, output)
         self.assertIn("reconciled attribution for o/r#2 blocked", output)
+
+
+class HumanCheckEpicCloseTest(unittest.TestCase):
+    """M7 #70: the epic-close guard reopened the epic because #163, the deferred human check recorded as
+    `human-check` (#413), has no return file, by design."""
+    setUp = HistoricalAttributionTest.setUp
+    git = HistoricalAttributionTest.git
+
+    def run_check(self, assignee="approver", comment_user="User"):
+        (self.root / ".migration").mkdir(exist_ok=True)
+        (self.root / ".migration/profile.yaml").write_text("signoff:\n  approvers: [approver]\n")
+        report = self.root / ".migration/evidence/ticket-reconciliation/99.yaml"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(yaml.safe_dump({"epic": 99, "issues": [
+            {"number": 3, "disposition": "human-check",
+             "comparison": f"https://github.com/{REPO}/issues/3#issuecomment-777",
+             "note": f"{assignee} {comment_user}"}]}))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "reconciliation with a human check")
+        endpoints = {
+            "repos/o/r/issues/99": {"number": 99, "state": "closed", "labels": [{"name": "afs:slice"}]},
+            "repos/o/r/issues/99/sub_issues?per_page=100&page=1": [sub(3)],
+            "repos/o/r/issues/3/sub_issues?per_page=100&page=1": [],
+        }
+
+        def gh(endpoint, *args, **kwargs):
+            return endpoints.get(endpoint, {})
+
+        def tg_gh(endpoint, *args, **kwargs):
+            if endpoint == "repos/o/r/issues/3":
+                return {"number": 3, "state": "closed", "state_reason": "completed",
+                        "assignees": [{"login": assignee}]}
+            if endpoint == "repos/o/r/issues/comments/777":
+                return {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": comment_user}}
+            return {}
+
+        output = io.StringIO()
+        with mock.patch.object(csr.fog_rewalk, "gh", side_effect=gh), \
+                mock.patch.object(ticket_guard, "gh", side_effect=tg_gh), \
+                mock.patch.object(csr, "rule_since", return_value="2026-11-03T00:00:00Z"), \
+                contextlib.redirect_stdout(output):
+            result = csr.main(["--repo", REPO, "--epic", "99"])
+        return result, output.getvalue()
+
+    def test_a_recorded_human_check_needs_no_return_file(self):
+        result, output = self.run_check()
+        self.assertEqual(result, 0, output)
+
+    def test_it_is_held_to_the_same_rule_as_the_reconciliation(self):
+        result, output = self.run_check(assignee="Copilot")
+        self.assertEqual(result, 1, output)
+        self.assertIn("assigned to a sign-off approver", output)
