@@ -112,7 +112,10 @@ class Installed(unittest.TestCase):
     def test_bootstrap_installs_the_workflow_and_the_worker(self):
         text = (ROOT / "tools/bootstrap.py").read_text()
         self.assertIn('"afs-self-hosted.yml"', text)
-        self.assertIn('"afs-worker"]', text)
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        import bootstrap
+        self.assertIn("afs-worker", bootstrap.HARNESS_TOOLS)
 
 
 if __name__ == "__main__":
