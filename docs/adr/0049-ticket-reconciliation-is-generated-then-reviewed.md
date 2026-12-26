@@ -39,3 +39,15 @@ after the merge. The skill said to link every related issue; nothing checked it.
 - `reconcile_epic.py` first links each such issue under the epic, so the right thing is the generator's default.
   `--dry-run` only reports them.
 
+
+## Amendment (M7, BookCatalog write reconciliation)
+- **Continuation chains.** A ticket continued as a sub-issue of a sub-issue (BWC-102: #131 → #139 → #147 → #149;
+  BWC-104: #132 → #156 → #161; #165 → #173) ends with a return that names the deepest issue. Only a parent or a
+  sibling was attributed, so every ticket above the last link was left `needs_review` although each merged
+  through `afs-merge` with green checks. A return naming another issue in the same chain below the slice epic now
+  counts when one is a sub-issue of the other at any depth, every issue on the chain is closed as completed, and a
+  cited PR closes the lower end. Its landing and outcome are checked as before. `reconcile_epic.py` tries each
+  proven entry in an unproven ticket's chain (`with_lineage`).
+- **Ledger-only Characterizer returns.** A Characterizer ticket that only changes ledger entries (#166: UI entries
+  deferred under a ruling) runs no cases. With no suite run, no spec cases, a non-empty `ledger_updated` and no
+  handoff, its outcome passes. The return contract already accepted it.

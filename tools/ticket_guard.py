@@ -172,6 +172,10 @@ def _return_at_head(path, repo, issue_number, cited_prs=None):
     expected = _issue_ref(repo, issue_number)
     if match and f"{match[1]}/{match[2]}#{match[3]}" == expected:
         return doc, []
+    if cited_prs is not None and match and f"{match[1]}/{match[2]}".lower() == repo.lower():
+        lineage = _lineage_attribution(repo, issue_number, int(match[3]), cited_prs)
+        if lineage:
+            return doc, [f"{path}: {lineage}"]
     if cited_prs is not None:
         attributed, relevant, continuation_problems = _parent_ticket_attribution(
             repo, issue_number, path, doc, cited_prs)
@@ -194,6 +198,74 @@ def _return_at_head(path, repo, issue_number, cited_prs=None):
         raise ValueError(f"return evidence {path} does not attribute to issue #{issue_number} "
                          "directly or through same-path ticket/role history")
     return doc, diagnostics
+
+
+LINEAGE_DEPTH = 8
+
+
+def _ancestors(repo, number):
+    """The sub-issue chain above `number`, nearest first, stopping below a slice epic."""
+    chain, seen = [], {number}
+    for _ in range(LINEAGE_DEPTH):
+        parent = _parent_issue_number(repo, number)
+        if parent is None or parent in seen or _issue_is_slice_epic(repo, parent):
+            break
+        chain.append(parent)
+        seen.add(parent)
+        number = parent
+    return chain
+
+
+def _closed_completed(repo, number):
+    issue = gh(f"repos/{repo}/issues/{number}")
+    return isinstance(issue, dict) and issue.get("state") == "closed" and issue.get("state_reason") == "completed"
+
+
+def _lineage_attribution(repo, issue_number, other, cited_prs):
+    """A return naming another issue in the same continuation chain (M7: BWC-102 continued as #131 → #139 → #147 →
+    #149, BWC-104 as #132 → #156 → #161, and #165 as #165 → #173; the final return named the deepest issue, and
+    only the parent-or-sibling cases were attributed). It counts for `issue_number` when one is a sub-issue, at any
+    depth, of the other below the slice epic, every issue on the chain between them and both ends are closed as
+    completed, and a cited PR closes the lower end of the chain. The return's landing and outcome are checked as
+    for any other. A description of the attribution, or None."""
+    try:
+        if other in _ancestors(repo, issue_number):
+            upper, lower = other, issue_number
+        elif issue_number in _ancestors(repo, other):
+            upper, lower = issue_number, other
+        else:
+            return None
+        chain = [lower] + _ancestors(repo, lower)
+        chain = chain[:chain.index(upper) + 1]
+        if not all(_closed_completed(repo, n) for n in chain):
+            return None
+        closers = []
+        for n in cited_prs:
+            if type(n) is not int:
+                continue
+            for closed in _closed_numbers(_pull(repo, n), repo):
+                # the lower end itself, or a closed-as-completed continuation of it (#95 → #120, landed by #124
+                # for #123, a sub-issue of #120)
+                if closed == lower or (lower in _ancestors(repo, closed) and _closed_completed(repo, closed)):
+                    closers.append((n, closed))
+                    break
+            if closers:
+                break
+    except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+        return None
+    if not closers:
+        return None
+    pr, closed = closers[0]
+    return (f"attributed to #{issue_number} through its continuation chain "
+            f"{' → '.join(f'#{n}' for n in reversed(chain))}, closed as completed (PR #{pr} closes #{closed})")
+
+
+def _closed_numbers(pull, repo):
+    """The issue numbers in this repository a PR's body closes (fixes, closes, resolves)."""
+    pattern = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)\s*:?\s+"
+                         r"(?:(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#(?P<n>[1-9][0-9]*)\b")
+    return [int(m.group("n")) for m in pattern.finditer(pull.get("body") or "")
+            if m.group("repo") is None or m.group("repo").lower() == repo.lower()]
 
 
 def _continuation_snapshot(repo, issue_number, path, cited_prs):
@@ -556,6 +628,20 @@ def _spec_only(doc):
             and doc.get("handoff") in (None, "", "none"))
 
 
+def _ledger_only(doc):
+    """A characterizer return that only changed ledger entries: no suite run (`suite` null, or `cases: 0` with a
+    reasoned `passing: "n/a: ..."`), no spec cases, at least one ledger entry updated, no outstanding handoff. The
+    return contract accepted M7 #166's such return; reconciliation refused it."""
+    suite, spec = doc.get("suite"), doc.get("spec")
+    no_suite = suite is None or (isinstance(suite, dict) and suite.get("cases") == 0
+                                 and isinstance(suite.get("passing"), str)
+                                 and re.match(r"^n/a: \S", suite["passing"]) is not None)
+    no_spec = spec is None or (isinstance(spec, dict) and not spec.get("cases"))
+    ledger = doc.get("ledger_updated")
+    return (no_suite and no_spec and isinstance(ledger, list) and len(ledger) > 0
+            and doc.get("handoff") in (None, "", "none"))
+
+
 def _stacked_spec(doc):
     """A characterizer return whose customer spec the built target didn't pass yet, so its cases couldn't all pass:
     the stacked-spec flow (a Migrator ticket stacked on its branch makes the target pass). Spec cases written."""
@@ -620,6 +706,8 @@ def _role_outcome_problem(doc, *, failed=False):
             return "Characterizer return has no explicit failing case evidence"
     elif role == "afs-characterizer" and _spec_only(doc):
         pass   # synthetic LI-02: a spec-only change has no characterization cases of its own to pass
+    elif role == "afs-characterizer" and _ledger_only(doc):
+        pass   # M7 #166: a ledger disposition (deferring UI entries under a ruling) runs no cases
     elif role == "afs-characterizer":
         suite = doc.get("suite")
         if (not isinstance(suite, dict) or type(suite.get("cases")) is not int

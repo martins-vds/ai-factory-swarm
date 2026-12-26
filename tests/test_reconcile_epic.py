@@ -2,6 +2,7 @@
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -94,3 +95,29 @@ class PartnerTest(unittest.TestCase):
                                  "returns": [spec[1], mig["returns"][0]]})
         self.assertIsNone(re_.with_partner("o/r", 34, {}, [], prove=prove, own=[spec]))
         self.assertIsNone(re_.with_partner("o/r", 35, {}, [mig], prove=prove, own=[(44, mig["returns"][0])]))
+
+
+class LineageTest(unittest.TestCase):
+    def test_a_continued_ticket_takes_the_evidence_of_its_chain_only(self):
+        """M7: #132 → #156 → #161; #161's entry is proven, #132's wasn't."""
+        parents = {132: None, 156: 132, 161: 156, 200: None}
+        leaf = {"number": 161, "disposition": "completed", "pull_requests": [162],
+                "returns": [".migration/returns/BWC-104.afs-migrator.yaml"]}
+        stranger = {"number": 200, "disposition": "completed", "pull_requests": [201], "returns": ["x"]}
+        tried = []
+
+        def prove(repo, number, entry, notice=None):
+            tried.append(entry["pull_requests"][0])
+            return [] if entry["pull_requests"] == [162] else ["no"]
+
+        def ancestors(repo, n):
+            out, p = [], parents.get(n)
+            while p:
+                out.append(p)
+                p = parents.get(p)
+            return out
+        with mock.patch.object(re_.tg, "_ancestors", side_effect=ancestors):
+            entry = re_.with_lineage("o/r", 132, [stranger, leaf], prove=prove)
+        self.assertEqual(entry["pull_requests"], [162])
+        self.assertEqual(entry["number"], 132)
+        self.assertNotIn(201, tried, "an issue outside the chain isn't tried")
