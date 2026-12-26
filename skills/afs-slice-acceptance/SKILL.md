@@ -38,6 +38,10 @@ defer on your own.
 Auditor audits that run's commit. No target-graph PR is needed, and later merges don't invalidate it:
 `afs-acceptance verify` checks the run in a worktree of its own commit when only audit outputs, the harness,
 workflows or session records changed since. Any other change since needs a new run.
+**An in-session Auditor works in its own worktree** of that run's commit: make it with
+`afs-worktree add <path> --commit <run commit> [--branch <auditor branch>]`, which links the pinned `.source` into it
+(checked against `source.lock`) so the Auditor's setup passes, and remove it with `afs-worktree remove <path>` when the
+Auditor's PR is open. Never hand-build that worktree.
 Only a stale **source** graph (a re-pinned `source.lock`) needs afs-understand `side=source` and its PR
 first. Remote sessions can't run workflows, so starting the run is the dispatcher's step.
 

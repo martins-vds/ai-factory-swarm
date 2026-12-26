@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""afs-worktree — a dedicated worktree for an in-session agent (the Auditor), with the pinned source in it.
+
+  afs-worktree add PATH --commit SHA [--branch NAME]   a worktree of SHA (detached, or on a new branch NAME)
+  afs-worktree remove PATH                              remove it again
+
+An in-session Auditor (ADR-0106/0107) audits an acceptance run's exact commit in its own worktree, so the
+orchestrator's checkout and its session records stay untouched. A fresh worktree has no `.source`: the pinned legacy
+source is untracked, so `git worktree add` doesn't bring it. M7: one Auditor linked it by hand and passed setup; the
+next one didn't and stopped at `test -d .source` (stand-in run 65). So this tool makes the worktree and links
+`.source` to this clone's read-only pinned source, after checking that the source sits at `source.lock`'s SHA. The
+link is ignored (`/.source`, #410), so the worktree stays clean.
+
+Run it from the clone's root. Exit 0 done, 1 refused (the reason is printed), 2 usage.
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+
+def git(*args, cwd=None, check=True):
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if check and r.returncode:
+        raise SystemExit(f"afs-worktree: git {' '.join(args)}: {(r.stderr or r.stdout).strip()}")
+    return r
+
+
+def lock_sha(root, commit):
+    """The source SHA the worktree's commit pins (its own source.lock, which is what its setup checks)."""
+    text = git("show", f"{commit}:.migration/source.lock", cwd=root, check=False).stdout
+    m = re.search(r"(?m)^sha:\s*['\"]?([0-9a-f]{7,40})", text)
+    return m[1] if m else None
+
+
+def add(root, path, commit, branch=None):
+    src = root / ".source"
+    want = lock_sha(root, commit)
+    if want:
+        if not src.is_dir():
+            print(f"afs-worktree: this clone has no .source; run `afs-session-setup source` first", file=sys.stderr)
+            return 1
+        have = git("-C", str(src), "rev-parse", "HEAD", check=False).stdout.strip()
+        if not have.startswith(want) and not want.startswith(have or "-"):
+            print(f"afs-worktree: .source is at {have[:12] or '?'}, but {commit[:12]}'s source.lock pins "
+                  f"{want[:12]}; run `afs-session-setup source` on that commit first", file=sys.stderr)
+            return 1
+    path = pathlib.Path(path).resolve()
+    if path.exists():
+        print(f"afs-worktree: {path} already exists; pick a new path", file=sys.stderr)
+        return 1
+    args = ["worktree", "add", "-q"] + (["-b", branch] if branch else ["--detach"]) + [str(path), commit]
+    git(*args, cwd=root)
+    if want:
+        (path / ".source").symlink_to(src.resolve(), target_is_directory=True)
+        if git("check-ignore", "-q", ".source", cwd=path, check=False).returncode:
+            git("worktree", "remove", "--force", str(path), cwd=root, check=False)     # leave nothing behind
+            print("afs-worktree: the .source link isn't ignored in the worktree (its .gitignore predates /.source); "
+                  "re-pin the harness", file=sys.stderr)
+            return 1
+    print(f"afs-worktree: {path} at {commit[:12]}" + (f" on {branch}" if branch else " (detached)")
+          + (f", .source linked at {want[:12]}" if want else ", no source.lock"))
+    return 0
+
+
+def remove(root, path):
+    git("worktree", "remove", "--force", str(pathlib.Path(path).resolve()), cwd=root)
+    print(f"afs-worktree: removed {path}")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a_add = sub.add_parser("add")
+    a_add.add_argument("path")
+    a_add.add_argument("--commit", required=True)
+    a_add.add_argument("--branch")
+    a_rm = sub.add_parser("remove")
+    a_rm.add_argument("path")
+    a = ap.parse_args(argv)
+    root = pathlib.Path(git("rev-parse", "--show-toplevel").stdout.strip())
+    if a.cmd == "add":
+        return add(root, a.path, a.commit, a.branch)
+    return remove(root, a.path)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import afs_trace
+    afs_trace.run(main)
