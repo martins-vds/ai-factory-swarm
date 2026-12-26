@@ -206,7 +206,9 @@ class Setup:
         run(["git", "-C", src, "remote", "add", "origin", f"https://github.com/{lock['repo']}.git"])
         run(["git", "-C", src, "remote", "set-url", "--push", "origin", "DISABLED-read-only-source"])
         run(["chmod", "-R", "a-w", src])
-        patterns = [".source/"]
+        # `.source/` matches only a directory; `/.source` also matches a symlink to the source, as a dedicated
+        # worktree (an in-session Auditor's) links it (M7 #187: git saw the link as an untracked file)
+        patterns = [".source/", "/.source"]
         path = lock.get("path", "").strip("/")
         if self.pins and path and path != "." and self.pins.get("in_repo_source"):
             patterns += [f"/{path}/{p}" for p in self.pins.get("source_build_outputs", [])]
