@@ -135,6 +135,8 @@ related work/fix/verifier/bootstrap descendants, with one evidence-backed dispos
   preserved (for example, retain a blocked Bootstrapper return as Bootstrapper evidence);
 - `withdrawn`: closed as not planned by a person's ruling, with no replacement and no failed PR (an acceptance
   gap ruled out, say); `ruling:` is the URL of that person's comment on the issue. Only a person writes it.
+- `human-check`: the deferred human side-by-side check issue (ADR-0036), closed as completed when a person's
+  comparison passed; `comparison:` is the URL of that comment on the issue.
 - `retained-open`: still open, with specific outstanding work and its actual blocker.
 
 ```yaml

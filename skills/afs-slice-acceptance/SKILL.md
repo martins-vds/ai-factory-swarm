@@ -53,7 +53,9 @@ role return(s), `superseded` with a replacement issue plus the closed-unmerged f
 role's own failed return (or, for a session killed before it could write one, `failure.session_run`: its
 own cancelled, timed-out or failed agent run; for a session that stopped and handed off, `failure.handoff`:
 the `.migration/handoffs/<ticket>.md` its PR committed, with blockers; that PR may have merged), `withdrawn`
-(a person's ruling closed it with no replacement: `ruling:` links that comment; never yours to write), or
+(a person's ruling closed it with no replacement: `ruling:` links that comment; never yours to write),
+`human-check` (the deferred human check issue, closed as completed by a person's comparison: `comparison:` links
+that comment; never yours to write), or
 `retained-open` with actual outstanding work and blocker. A completed
 return must identify this issue directly or through same-path, same-ticket/role committed history; its
 owning PR must be cited and contain that return. A continuation child that wrote its parent ticket's

@@ -939,12 +939,23 @@ def _stacked_partner(return_path, repo, landed):
     return (doc, commits) if commits else None
 
 
-def _ruling_problem(repo, number, ruling):
-    """A withdrawn ticket's ruling: the URL of a comment on that issue, written by a person (not a bot)."""
+def _profile_approvers(profile=".migration/profile.yaml"):
+    import yaml
+    try:
+        doc = yaml.safe_load(git("show", f"HEAD:{profile}")) or {}
+    except (ValueError, yaml.YAMLError):
+        return []
+    return [a for a in ((doc.get("signoff") or {}).get("approvers") or []) if a]
+
+
+def _ruling_problem(repo, number, ruling, field="ruling", what="that rules it out"):
+    """A withdrawn ticket's ruling, or a human check's comparison: the URL of a comment on that issue, written by a
+    person (not a bot)."""
     m = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/issues/([1-9][0-9]*)#issuecomment-([1-9][0-9]*)",
                      str(ruling or ""))
     if not m or m[1].lower() != repo.lower() or int(m[2]) != number:
-        return "withdrawn disposition needs `ruling:`, the URL of a comment on this issue that rules it out"
+        kind = "withdrawn" if field == "ruling" else "human-check"
+        return f"{kind} disposition needs `{field}:`, the URL of a comment on this issue {what}"
     try:
         comment = gh(f"repos/{repo}/issues/comments/{m[3]}")
     except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
@@ -953,7 +964,7 @@ def _ruling_problem(repo, number, ruling):
         return f"ruling comment {m[3]} is not on issue #{number}"
     user = comment.get("user") or {}
     if user.get("type") != "User":
-        return f"ruling comment {m[3]} is not a person's (an agent can't withdraw a ticket)"
+        return f"{field} comment {m[3]} is not a person's (an agent can't decide it)"
     return None
 
 
@@ -1091,6 +1102,22 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
                 problem = _ruling_problem(repo, number, item.get("ruling"))
                 if problem:
                     problems.append(f"#{number}: {problem}")
+            elif disposition == "human-check":
+                # M7 #163: the deferred human side-by-side check (ADR-0036), closed when a person's comparison
+                # passed. It has no PR or return of its own; the comparison, a person's comment on it, is the
+                # evidence. (The slice's sign-off is still the approver's review of the acceptance return.)
+                if issue.get("state") != "closed" or issue.get("state_reason") != "completed":
+                    problems.append(f"#{number}: human-check disposition requires closure as completed")
+                # Only the check issue itself: ADR-0036 assigns it to a sign-off approver, so a work ticket (an
+                # agent's) can't skip its PR-and-return proof by being called a human check (WSL review of #413).
+                assigned = {a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict)}
+                if not assigned & set(_profile_approvers()):
+                    problems.append(f"#{number}: human-check disposition needs the issue assigned to a sign-off "
+                                    "approver (the profile's signoff.approvers), as a deferred human check is")
+                problem = _ruling_problem(repo, number, item.get("comparison"), field="comparison",
+                                          what="the comparison that passed it")
+                if problem:
+                    problems.append(f"#{number}: {problem}")
             elif disposition == "retained-open":
                 if issue.get("state") != "open":
                     problems.append(f"#{number}: retained-open disposition requires an open issue")
@@ -1098,7 +1125,8 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
                     if not isinstance(item.get(field), str) or not item[field].strip():
                         problems.append(f"#{number}: retained-open disposition needs actual `{field}` work")
             else:
-                problems.append(f"#{number}: disposition must be completed, superseded, withdrawn or retained-open")
+                problems.append(f"#{number}: disposition must be completed, superseded, withdrawn, human-check or "
+                                "retained-open")
     return len(scope), problems
 
 

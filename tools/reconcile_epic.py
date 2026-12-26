@@ -17,6 +17,8 @@ Run in a clone of the target on its default branch, with full history. For every
   timeline alone, so the entry is written with `needs_review`.
 * **withdrawn** (written by a person, never by this tool): an issue closed as not planned by a person's ruling,
   with no replacement or failed PR; `ruling:` is the URL of that comment on the issue.
+* **human-check** (written by a person): the deferred human side-by-side check, closed as completed when a
+  person's comparison passed; `comparison:` is the URL of that comment on the issue.
 * **retained-open:** an open issue. Its outstanding work and blocker are a person's call, so the entry is
   written with `needs_review`.
 
