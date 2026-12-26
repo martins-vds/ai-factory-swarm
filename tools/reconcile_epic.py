@@ -91,8 +91,14 @@ def disposition(repo, number, issue, prove=None):
         for ret in changed_returns(repo, [pr]):
             pair = {"number": number, "disposition": "completed", "pull_requests": [pr], "returns": [ret]}
             problems = prove(repo, number, pair, notice=lambda _: None)
+            owner = owning_pr(repo, ret) if problems else None
+            if problems and owner not in (None, pr):
+                # The return names another merged PR as its owner (M7 #185: a continuation's return named the PR
+                # below it, #182, and landed through #186); cite both, the check deciding again.
+                pair = dict(pair, pull_requests=sorted({pr, owner}))
+                problems = prove(repo, number, pair, notice=lambda _: None)
             if not problems:
-                proven.append((pr, ret))
+                proven.extend((p, ret) for p in pair["pull_requests"])
             elif first_problems is None:
                 first_problems = problems
     if not proven:
@@ -105,6 +111,16 @@ def disposition(repo, number, issue, prove=None):
         pr, ret = proven[0]
         entry.update(pull_requests=[pr], returns=[ret])
     return entry, False
+
+
+def owning_pr(repo, ret):
+    """The PR a committed return names as its owner, or None."""
+    try:
+        doc = yaml.safe_load(subprocess.run(["git", "show", f"HEAD:{ret}"], capture_output=True, text=True,
+                                            check=True).stdout) or {}
+        return tg._return_pr_number(doc, repo, return_path=ret) if isinstance(doc, dict) else None
+    except (OSError, ValueError, subprocess.SubprocessError, yaml.YAMLError):
+        return None
 
 
 def with_partner(repo, number, entry, proven_entries, prove=None, own=None):
