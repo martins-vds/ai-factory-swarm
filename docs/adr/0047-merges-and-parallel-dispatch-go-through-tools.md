@@ -86,3 +86,10 @@ stacked on it, and every check green. So it merges exactly that PR.
   `check_plan.py` now reads the committed spec. A capability's `when` routes belong to the open builder that
   proves it. A builder whose spec setup (`given.requests`) uses another open builder's route, with no blocking
   edge between them, is an error naming the route. Generated ids, placeholders and numbers match any segment.
+
+## Amendment (M7, BookCatalog write #180)
+`afs-merge work` refused #180 only because it was a draft. Its Characterizer session handed off, and two
+continuations finished the work and merged into its branch (`afs-merge continuation`). Nothing else would mark it
+ready, and the orchestrator may not change another role's PR. Now a draft PR that has merged PRs on its branch is
+marked ready (`gh pr ready`) and merged, once every check on its head is green. The tool says so. A draft with no
+continuations merged into it is still refused.

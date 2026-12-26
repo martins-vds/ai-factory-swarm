@@ -80,6 +80,31 @@ class AfsMergeTest(unittest.TestCase):
         later = runs + [{"id": 2, "name": "AFS harness check", "conclusion": "success", "status": "completed"}]
         self.assertIsNone(self.run_merge(FakeGitHub(pr(), runs=later))[1])
 
+    def test_a_draft_whose_continuations_finished_is_marked_ready_and_merged(self):
+        """M7 #180: its session handed off, two continuations merged into its branch, every check was green, and
+        `afs-merge work` refused only because the PR was still a draft."""
+        class Finished(FakeGitHub):
+            def paged(self, path):
+                if "state=closed" in path:
+                    return [dict(pr(n=7, base="w", head="c"), merged_at="2026-12-26T07:03:09Z"),
+                            dict(pr(n=8, base="w", head="d"), merged_at=None)]         # closed unmerged: no
+                return self.open
+        ready = []
+        real = am.subprocess.run
+        am.subprocess.run = lambda cmd, **k: ready.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
+        try:
+            fake = Finished(pr(draft=True))
+            out, err = self.run_merge(fake)
+            self.assertIsNone(err)
+            self.assertEqual(ready, [["gh", "pr", "ready", "5", "--repo", REPO]])
+            self.assertEqual(fake.merged[0][0], f"repos/{REPO}/pulls/5/merge")
+            ready.clear()
+            out, err = self.run_merge(Finished(pr(draft=True), checks=(("Gates", "failure"),)))
+            self.assertIn("not green", err)
+            self.assertEqual(ready, [], "never marked ready with a red check")
+        finally:
+            am.subprocess.run = real
+
     def test_the_verified_merge_check_must_be_green(self):
         err = self.run_merge(FakeGitHub(pr(), checks=(("Gates", "success"), (am.VERIFIED, "skipped"))))[1]
         self.assertIn("verified", err)

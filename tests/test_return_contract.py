@@ -459,6 +459,21 @@ class SupersededReturnTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("must identify this PR", message)
 
+    def test_a_characterizer_return_that_names_a_pr_must_name_this_one(self):
+        """M7 #186: a Characterizer continuation's return named the PR below it (#182); the role's schema doesn't
+        require `pr`, so it wasn't checked."""
+        char = ("role: afs-characterizer\nticket: TC-02\nissue: martins-vds/ai-factory-pilot-target#22\n"
+                "pr: martins-vds/ai-factory-pilot-target#40\ntier_used: {A: 0, B: 0, C: 0}\n"
+                "suite: {cases: 1, passing: 1}\npredicted_vs_observed: {match: 0, differs: 0}\n"
+                "ledger_updated: []\nquirk_tickets: []\nreview_only_requests: []\nhandoff: null\n")
+        self.PATH = ".migration/returns/TC-02.afs-characterizer.yaml"
+        self.commit(char)
+        ok, message = self.check()
+        self.assertFalse(ok)
+        self.assertIn("must identify this PR", message)
+        self.commit(char.replace("#40", "#38"))                    # this PR: fine
+        self.assertTrue(self.check()[0], self.check()[1])
+
     def test_one_correct_return_does_not_attest_another_new_wrong_pr_return(self):
         self.commit(RETURN)
         other = self.repo / ".migration/returns/TC-03.afs-migrator.yaml"

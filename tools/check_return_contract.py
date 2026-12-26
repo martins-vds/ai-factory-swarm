@@ -308,7 +308,9 @@ def check(body, files, root=".", parent_of=lambda n: None, *, base=None, head="H
         expected = pr_identity(pr_url)
         pr_roles = roles_with_pr()
         for path, doc in current.items():
-            if (doc.get("role") not in pr_roles or
+            # A role whose schema doesn't require `pr` (a Characterizer) is still held to the one it writes
+            # (M7 #186: a Characterizer continuation's return named the PR below it, #182, and passed).
+            if ((doc.get("role") not in pr_roles and not doc.get("pr")) or
                     doc.get("handoff") not in (None, "", "none")):
                 continue
             if not identifies_same_pr(pr_identity(doc.get("pr")), expected):
