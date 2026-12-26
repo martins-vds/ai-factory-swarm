@@ -55,3 +55,7 @@ after the merge. The skill said to link every related issue; nothing checked it.
   as a record (#101, #116), so a merged failure PR is accepted when `failure.handoff` is its evidence. A ticket a
   person ruled out with no replacement (#167, "not measured, not an acceptance gap") is `withdrawn`: closed as
   not planned, with `ruling:` linking a person's comment on that issue, which the check reads.
+- **A closed human-check issue (#163).** The deferred human check (ADR-0036) is a sub-issue of the epic with no PR
+  or return; a person's comparison closes it. `disposition: human-check` needs closure as completed and
+  `comparison:`, a person's comment on that issue. The slice's sign-off is still the approver's review of the
+  acceptance return.

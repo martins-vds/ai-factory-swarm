@@ -874,10 +874,36 @@ open_questions: []
                 ({"comment": {"issue_url": "https://api.github.com/repos/o/r/issues/4", "user": {"type": "User"}}},
                  "not on issue #3"),
                 ({"comment": {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": "Bot"}}},
-                 "not a person's"),
+                 "is not a person's"),
                 ({"state_reason": "completed"}, "requires closure as not planned")):
             with self.subTest(problem=problem):
                 result, output, _ = self.withdrawn(**kwargs)
+                self.assertEqual(result, 1, output)
+                self.assertIn(problem, output)
+
+    def human_check(self, *, state_reason="completed", comparison=None, comment=None):
+        url = "https://github.com/o/r/issues/3#issuecomment-777"
+        comment = comment or {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": "User"}}
+        return self.run_reconciliation(
+            [{"number": 3, "disposition": "human-check"}], {},
+            report_issues=[{"number": 3, "disposition": "human-check",
+                            "comparison": url if comparison is None else comparison,
+                            "note": f"{state_reason} {comparison} {comment}"}],
+            labels=[{"number": 3, "title": "Human comparison", "state": "closed", "state_reason": state_reason,
+                     "labels": []}],
+            issue_details={777: comment})
+
+    def test_a_human_check_closed_by_a_persons_comparison_is_recorded(self):
+        """M7 #163: the deferred human check has no PR or return; a person's comparison closed it."""
+        result, output, _ = self.human_check()
+        self.assertEqual(result, 0, output)
+        for kwargs, problem in (
+                ({"comparison": ""}, "needs `comparison:`"),
+                ({"comment": {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": "Bot"}}},
+                 "is not a person's"),
+                ({"state_reason": "not_planned"}, "requires closure as completed")):
+            with self.subTest(problem=problem):
+                result, output, _ = self.human_check(**kwargs)
                 self.assertEqual(result, 1, output)
                 self.assertIn(problem, output)
 
