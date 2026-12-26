@@ -1084,3 +1084,21 @@ class StaleGraphTest(unittest.TestCase):
         self.assertIn("graph_gate.py --side source --built-without", t)
         self.assertIn("if: needs.need.outputs.build == 'true'", t)
         self.assertIn('if [ -n "$SIDE_INPUT" ]', t)       # the acceptance run's call (its event may be a push) builds
+
+
+class PrefixAliasTest(unittest.TestCase):
+    def test_an_endpoint_restated_without_the_route_prefix_counts_as_owned(self):
+        """M7 run 51934179835: an unchanged tree's graph rebuild added `POST /books` beside the owned
+        `POST /api/books` from the same file, and the ownership gate failed on five phantoms."""
+        import graph_gate
+        f = "src/BookCatalog.Functions/BooksCreateFunctions.cs"
+        owned = [{"id": "a", "type": "endpoint", "name": "POST /api/books", "filePath": f},
+                 {"id": "b", "type": "endpoint", "name": "GET /api/books/{id}", "filePath": "src/Read.cs"}]
+        alias = lambda name, path=f: graph_gate.prefix_alias(
+            {"id": "x", "type": "endpoint", "name": name, "filePath": path}, owned)
+        self.assertIs(alias("POST /books"), owned[0])
+        self.assertIsNone(alias("GET /books"), "another method")
+        self.assertIsNone(alias("POST /books", "src/Other.cs"), "another file")
+        self.assertIsNone(alias("POST /orders"), "another path")
+        self.assertIsNone(alias("POST /api/books/extra"), "not a prefix restatement")
+        self.assertIs(alias("GET /books/{id}", "src/Read.cs"), owned[1])
