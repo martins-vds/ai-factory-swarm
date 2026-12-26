@@ -21,6 +21,7 @@ Uses `gh api`; reconciliation also requires PyYAML and complete Git history.
 """
 import argparse
 import base64
+import copy
 import json
 import math
 import pathlib
@@ -41,12 +42,26 @@ RESEARCH_LABELS = {"wayfinder:map", "wayfinder:research", "wayfinder:prototype",
                    "wayfinder:grilling", "wayfinder:task"}
 
 
+# GET responses this process has fetched, by endpoint (M7: reconciling epic #70 took over an hour, one `gh`
+# process per call, the same issues and PRs fetched again for every candidate pair and chain walk). A write
+# (a method flag, or a body) bypasses it and empties it, so nothing read after a write is stale.
+_GET_CACHE = {}
+
+
 def gh(*args, data=None):
+    key = args[0] if len(args) == 1 and data is None else None
+    if key is not None and key in _GET_CACHE:
+        return copy.deepcopy(_GET_CACHE[key])
+    if key is None:
+        _GET_CACHE.clear()
     cmd = ["gh", "api", *args] + (["--input", "-"] if data is not None else [])
     r = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"gh api {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
-    return json.loads(r.stdout) if r.stdout.strip() else None
+    out = json.loads(r.stdout) if r.stdout.strip() else None
+    if key is not None:
+        _GET_CACHE[key] = copy.deepcopy(out)
+    return out
 
 
 def open_fixers(pulls, number):
