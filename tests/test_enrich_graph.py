@@ -1102,3 +1102,7 @@ class PrefixAliasTest(unittest.TestCase):
         self.assertIsNone(alias("POST /orders"), "another path")
         self.assertIsNone(alias("POST /api/books/extra"), "not a prefix restatement")
         self.assertIs(alias("GET /books/{id}", "src/Read.cs"), owned[1])
+        # M7 run 52006156945: the rebuild named them without a leading slash as well
+        self.assertIs(alias("POST books"), owned[0])
+        self.assertIs(alias("GET books/{id}", "src/Read.cs"), owned[1])
+        self.assertIsNone(alias("GET books"), "still another method")

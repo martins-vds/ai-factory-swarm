@@ -116,8 +116,13 @@ def unowned(nodes, edges):
 
 
 def _method_path(name):
-    m = re.fullmatch(r"([A-Z]+)\s+(/\S*)", str(name or "").strip())
-    return (m[1], m[2]) if m else (None, str(name or "").strip())
+    """(method, path) with the path always starting with `/`: a model-built graph names a route `GET books` as
+    readily as `GET /books` (M7 run 52006156945)."""
+    m = re.fullmatch(r"([A-Z]+)\s+(\S+)", str(name or "").strip())
+    method, path = (m[1], m[2]) if m else (None, str(name or "").strip())
+    if path and not path.startswith("/") and re.match(r"[\w{]", path):
+        path = "/" + path
+    return method, path
 
 
 def prefix_alias(node, owned_entries):
