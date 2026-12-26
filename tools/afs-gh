@@ -15,12 +15,17 @@ operator. So:
   epic the orchestrator closes shows the App in its timeline; never one that assigns (assigning the Copilot coding
   agent needs a person's token). Without that permission they run as the operator, with a notice.
 * Everything else (assigning Copilot, merges, `gh api` calls) runs as the operator's own `gh`, unchanged.
+* An agent doesn't reopen an issue a person closed (`gh issue reopen`, or `gh api` setting `state=open`): a person's
+  close is a decision newer than the session's prompt, so the session reports the conflict instead (M7: run 56
+  reopened #167 an hour after the operator closed it with a ruling, because its prompt predated the ruling).
 
 The App is AFS_APP_CLIENT_ID with the private key file AFS_APP_PRIVATE_KEY_FILE (the operator's own file; see
 docs/operator-setup.md). AFS_REAL_GH is the real gh. The repository is the clone's (`gh repo view`), or --repo.
 """
+import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -82,6 +87,43 @@ def app_token(args, gh, need=None):
         sys.exit(f"afs-gh: couldn't get a token from the AFS GitHub App: {e}")
 
 
+def issue_number(ref):
+    tail = str(ref).rstrip("/").rsplit("/", 1)[-1].lstrip("#")
+    return tail if tail.isdigit() else None
+
+
+def reopen_target(args):
+    """(repository or None, issue number) an agent's command would reopen, or None."""
+    if args[:2] == ["issue", "reopen"] and len(args) > 2:
+        n = issue_number(args[2])
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/\d+", str(args[2]))
+        return (m.group(1) if m else None, n) if n else None
+    if args[:1] == ["api"]:
+        joined = " ".join(args)
+        if re.search(r"\bstate=open\b", joined) or re.search(r'"state"\s*:\s*"open"', joined):
+            for a in args[1:]:
+                m = re.fullmatch(r"/?repos/([^/]+/[^/]+)/issues/(\d+)", a)
+                if m:
+                    return m.group(1), m.group(2)
+    return None
+
+
+def closed_by_person(gh, args, repo, number):
+    """Who closed the issue, when that was a person (not a bot or Copilot); None otherwise or if unknown."""
+    repo = repo or repo_of(args, gh)
+    r = subprocess.run([gh, "api", f"repos/{repo}/issues/{number}"], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    try:
+        issue = json.loads(r.stdout)
+    except ValueError:
+        return None
+    who = issue.get("closed_by") or {}
+    if issue.get("state") != "closed" or not who or who.get("type") == "Bot" or who.get("login") == "Copilot":
+        return None
+    return who.get("login"), issue.get("closed_at")
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args[:1] in (["-h"], ["--help"]) and not os.environ.get("AFS_REAL_GH"):
@@ -89,6 +131,15 @@ def main(argv=None):
         return 0
     gh = real_gh()
     env = dict(os.environ)
+    target = reopen_target(args)
+    if target:
+        repo, number = target
+        person = closed_by_person(gh, args, repo, number)
+        if person:
+            print(f"afs-gh: #{number} was closed by {person[0]} at {person[1]}, a person: that is a decision newer "
+                  f"than this session's instructions, so it isn't reversed here. Report the conflict to the operator "
+                  f"(what you were told, and that #{number} is now closed) and go on with the rest.", file=sys.stderr)
+            return 3
     if is_issue_action(args):
         token, perms = app_token(args, gh, need="issues")
         if token and perms.get("issues") == "write":

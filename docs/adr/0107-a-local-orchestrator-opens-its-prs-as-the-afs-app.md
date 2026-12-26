@@ -76,3 +76,10 @@ through the App.
 
 A snapshot's file name keeps whole seconds only: `<session>.<YYYYMMDDTHHMMSS>Z.json`.
 
+
+## Amendment (M7, run 56)
+`afs-gh` refuses to reopen an issue that a person closed (`gh issue reopen`, or `gh api` setting `state=open`), with
+exit 3 and a message telling the session to report the conflict. Run 56's orchestrator reopened #167 an hour after
+the operator closed it with a ruling, because its prompt predated the ruling. A person's close is the newer
+decision. An issue an agent closed (a bot or Copilot) may still be reopened. The operator reopens outside the
+session.
