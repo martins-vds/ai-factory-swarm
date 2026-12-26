@@ -35,6 +35,7 @@ import collections
 import json
 import os
 import pathlib
+import re
 import sys
 
 try:  # re-run under the pinned venv if this Python lacks this tool's modules (afs_python.py, beside it)
@@ -110,7 +111,32 @@ def unowned(nodes, edges):
         if not hits and not building.get(slice_name):
             stale.append(f"slice {slice_name}: entry_points.target `{a}` matches no node")
     entries = sorted((n for n in nodes if n.get("type") in ENTRY_TYPES), key=lambda n: (n["type"], n["name"]))
-    return [n for n in entries if n["id"] not in owned], stale
+    owned_entries = [n for n in entries if n["id"] in owned]
+    return [n for n in entries if n["id"] not in owned and not prefix_alias(n, owned_entries)], stale
+
+
+def _method_path(name):
+    m = re.fullmatch(r"([A-Z]+)\s+(/\S*)", str(name or "").strip())
+    return (m[1], m[2]) if m else (None, str(name or "").strip())
+
+
+def prefix_alias(node, owned_entries):
+    """An owned endpoint this node merely restates without the host's route prefix: the same file and method, and
+    a path that is the owned one minus one leading segment (M7: a rebuild of the generated target graph, on an
+    unchanged tree, added `POST /books` beside the owned `POST /api/books` from the same Functions file — Azure
+    Functions' default `api/` prefix — and the ownership gate failed on five phantoms)."""
+    if node.get("type") != "endpoint" or not node.get("filePath"):
+        return None
+    method, path = _method_path(node.get("name"))
+    if not path.startswith("/"):
+        return None
+    for other in owned_entries:
+        if other.get("type") != "endpoint" or other.get("filePath") != node.get("filePath"):
+            continue
+        m2, p2 = _method_path(other.get("name"))
+        if m2 == method and re.fullmatch(r"/[^/]+" + re.escape(path), p2):
+            return other
+    return None
 
 
 def main(argv=None):
