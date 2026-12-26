@@ -924,6 +924,24 @@ def _stacked_partner(return_path, repo, landed):
     return (doc, commits) if commits else None
 
 
+def _ruling_problem(repo, number, ruling):
+    """A withdrawn ticket's ruling: the URL of a comment on that issue, written by a person (not a bot)."""
+    m = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/issues/([1-9][0-9]*)#issuecomment-([1-9][0-9]*)",
+                     str(ruling or ""))
+    if not m or m[1].lower() != repo.lower() or int(m[2]) != number:
+        return "withdrawn disposition needs `ruling:`, the URL of a comment on this issue that rules it out"
+    try:
+        comment = gh(f"repos/{repo}/issues/comments/{m[3]}")
+    except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
+        return f"ruling comment {m[3]} is unavailable: {exc}"
+    if not isinstance(comment, dict) or not str(comment.get("issue_url", "")).endswith(f"/issues/{number}"):
+        return f"ruling comment {m[3]} is not on issue #{number}"
+    user = comment.get("user") or {}
+    if user.get("type") != "User":
+        return f"ruling comment {m[3]} is not a person's (an agent can't withdraw a ticket)"
+    return None
+
+
 def reconciliation_problems(repo, epic_number, epic, report_path=None):
     """Validate a committed, explicit disposition for every non-decision descendant of a slice epic."""
     from fog_rewalk import is_slice_epic
@@ -1035,9 +1053,13 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
                     continue
                 try:
                     failed_pull = _pull(repo, failure["pull_request"])
-                    if failed_pull.get("state") != "closed" or (failed_pull.get("merged_at") and not merged_audit):
+                    # A blocker handoff may land too (M7 #101, #116: the session's handoff PR merged as a record),
+                    # as may an Auditor's `gaps-remain` return; any other failure PR must be closed unmerged.
+                    landed_ok = merged_audit or failure.get("handoff") is not None
+                    if failed_pull.get("state") != "closed" or (failed_pull.get("merged_at") and not landed_ok):
                         raise ValueError(f"failure PR #{failure['pull_request']} must be closed unmerged "
-                                         "(only an Auditor's `gaps-remain` return may land as evidence)")
+                                         "(only an Auditor's `gaps-remain` return or a blocker handoff may land "
+                                         "as evidence)")
                     if failure.get("session_run") is not None:
                         _killed_session(repo, failure["session_run"], failed_pull)
                     elif failure.get("handoff") is not None:
@@ -1046,6 +1068,14 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
                         _failed_role_return(repo, number, failure["pull_request"], failure.get("return"), failed_pull)
                 except (ValueError, OSError, subprocess.SubprocessError) as exc:
                     problems.append(f"#{number}: {exc}")
+            elif disposition == "withdrawn":
+                # M7 #167: closed by a person's ruling ("not measured, not an acceptance gap"), with no replacement
+                # and no failed PR: the ruling, a comment on the issue by a person, is the evidence.
+                if issue.get("state") != "closed" or issue.get("state_reason") != "not_planned":
+                    problems.append(f"#{number}: withdrawn disposition requires closure as not planned")
+                problem = _ruling_problem(repo, number, item.get("ruling"))
+                if problem:
+                    problems.append(f"#{number}: {problem}")
             elif disposition == "retained-open":
                 if issue.get("state") != "open":
                     problems.append(f"#{number}: retained-open disposition requires an open issue")
@@ -1053,7 +1083,7 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
                     if not isinstance(item.get(field), str) or not item[field].strip():
                         problems.append(f"#{number}: retained-open disposition needs actual `{field}` work")
             else:
-                problems.append(f"#{number}: disposition must be completed, superseded or retained-open")
+                problems.append(f"#{number}: disposition must be completed, superseded, withdrawn or retained-open")
     return len(scope), problems
 
 

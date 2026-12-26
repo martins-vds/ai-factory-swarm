@@ -807,7 +807,7 @@ open_questions: []
 
     HANDOFF = "# T3\n\n## Handoff\n\n### Blockers\n\n- Copilot's firewall blocks the artifact host.\n"
 
-    def handoff_fixture(self, *, handoff=".migration/handoffs/T3.md", text=HANDOFF, changed=True):
+    def handoff_fixture(self, *, handoff=".migration/handoffs/T3.md", text=HANDOFF, changed=True, merged=False):
         (self.root / "base.txt").write_text("base\n", encoding="utf-8")
         base = self.commit("base")
         self.git("checkout", "-qb", "handed-off")
@@ -821,7 +821,7 @@ open_questions: []
             self.RETURN.replace("ticket: T1", "ticket: T4").replace("issue: o/r#1", "issue: o/r#4")
             .replace("pr: o/r#101", "pr: o/r#104"), encoding="utf-8")
         replacement_head = self.commit("replacement passes")
-        failed_pull = self.pull(103, head=failed_head, body="Fixes #3")
+        failed_pull = self.pull(103, head=failed_head, body="Fixes #3", merged=merged)
         failed_pull["files"] = [{"filename": ".migration/handoffs/T3.md", "status": "added"}] if changed else []
         return self.run_reconciliation(
             [{"number": 3, "disposition": "superseded"}, {"number": 4, "disposition": "completed"}], {
@@ -846,6 +846,40 @@ open_questions: []
     def test_superseded_failure_can_be_evidenced_by_a_committed_handoff(self):
         result, output, _ = self.handoff_fixture()
         self.assertEqual(result, 0, output)
+
+    def test_a_merged_handoff_pr_is_evidence_too(self):
+        """M7 #101, #116: the session's blocker handoff PR merged as a record before the ticket was superseded."""
+        result, output, _ = self.handoff_fixture(merged=True)
+        self.assertEqual(result, 0, output)
+
+    def withdrawn(self, *, state_reason="not_planned", ruling=None, comment=None):
+        url = "https://github.com/o/r/issues/3#issuecomment-555"
+        comment = comment or {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": "User"}}
+        return self.run_reconciliation(
+            [{"number": 3, "disposition": "withdrawn"}], {},
+            report_issues=[{"number": 3, "disposition": "withdrawn", "ruling": url if ruling is None else ruling,
+                            "note": f"{state_reason} {ruling} {comment}"}],    # a fresh commit per subtest
+            labels=[{"number": 3, "title": "gap", "state": "closed", "state_reason": state_reason, "labels": []}],
+            issue_details={555: comment})
+
+    def test_a_ticket_a_person_ruled_out_is_withdrawn(self):
+        """M7 #167: "not measured, not an acceptance gap": no replacement, no failed PR."""
+        result, output, _ = self.withdrawn()
+        self.assertEqual(result, 0, output)
+
+    def test_withdrawn_needs_a_persons_ruling_on_that_issue(self):
+        for kwargs, problem in (
+                ({"ruling": ""}, "needs `ruling:`"),
+                ({"ruling": "https://github.com/o/r/issues/4#issuecomment-555"}, "needs `ruling:`"),
+                ({"comment": {"issue_url": "https://api.github.com/repos/o/r/issues/4", "user": {"type": "User"}}},
+                 "not on issue #3"),
+                ({"comment": {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": "Bot"}}},
+                 "not a person's"),
+                ({"state_reason": "completed"}, "requires closure as not planned")):
+            with self.subTest(problem=problem):
+                result, output, _ = self.withdrawn(**kwargs)
+                self.assertEqual(result, 1, output)
+                self.assertIn(problem, output)
 
     def test_handoff_failure_must_be_a_handoff_file_the_failed_pr_changed(self):
         result, output, _ = self.handoff_fixture(handoff=".migration/returns/T3.afs-verifier.yaml")

@@ -133,6 +133,8 @@ related work/fix/verifier/bootstrap descendants, with one evidence-backed dispos
   need an exact snapshot in a cited landed PR and a passing applicable role outcome. Never retrofit them.
 - `superseded`: closed as not planned, with a replacement issue and the original failed role's PR/return
   preserved (for example, retain a blocked Bootstrapper return as Bootstrapper evidence);
+- `withdrawn`: closed as not planned by a person's ruling, with no replacement and no failed PR (an acceptance
+  gap ruled out, say); `ruling:` is the URL of that person's comment on the issue. Only a person writes it.
 - `retained-open`: still open, with specific outstanding work and its actual blocker.
 
 ```yaml
