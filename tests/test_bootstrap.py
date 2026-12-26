@@ -874,3 +874,31 @@ class InstalledToolsTest(unittest.TestCase):
         names = {p.name for p in (ROOT / "tools").glob("afs-*")}
         missing = sorted(names - set(bootstrap.HARNESS_TOOLS) - bootstrap.HARNESS_ONLY)
         self.assertEqual(missing, [], "add each to HARNESS_TOOLS, or to HARNESS_ONLY if targets never run it")
+
+
+class InstalledImportsTest(unittest.TestCase):
+    def test_every_local_module_an_installed_tool_imports_is_installed(self):
+        """WSL review of #415: the afs-* guard misses a helper module (afs_trace.py, owned_files.py) that an installed
+        tool imports but HARNESS_TOOLS doesn't list."""
+        import ast
+        tools = ROOT / "tools"
+        local = {p.stem for p in tools.glob("*.py")}
+        installed = set(bootstrap.HARNESS_TOOLS)
+        missing = {}
+        for name in installed:
+            path = tools / name
+            if not path.is_file() or path.suffix not in ("", ".py"):
+                continue
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+            except (SyntaxError, UnicodeDecodeError):
+                continue
+            for node in ast.walk(tree):
+                mods = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                    [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else []
+                for mod in mods:
+                    top = mod.split(".")[0]
+                    if top in local and f"{top}.py" not in installed:
+                        missing.setdefault(f"{top}.py", set()).add(name)
+        self.assertEqual({k: sorted(v) for k, v in missing.items()}, {},
+                         "add each module to HARNESS_TOOLS (or stop importing it from an installed tool)")

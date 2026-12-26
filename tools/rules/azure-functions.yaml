@@ -4,8 +4,8 @@
 #   - a method with [Function("Name")] whose parameter has [HttpTrigger(level, "verb", ..., Route = "...")] answers
 #     each listed verb at /api/<Route>; without a Route, at /api/<Name>. Route constraints and optional markers
 #     (`{id:int}`, `{id?}`, `{*rest}`) are dropped from the endpoint name (`{id}`);
-#   - /api is the default route prefix (host.json extensions.http.routePrefix). A host.json that changes it isn't
-#     read here: the endpoints then carry the wrong prefix, and the recorded-exchange recall check shows it;
+#   - /api is the default route prefix; the host.json beside the project changes it (extensions.http.routePrefix),
+#     and `{functions_route_prefix}` reads it (`/api/`, `/<prefix>/`, or `/` when empty);
 #   - an HttpTrigger with no verb listed accepts every verb: that becomes a bare `/api/<route>` endpoint.
 # Data access is the EF Core pack's (stacks/efcore.json), not this one's.
 enricher: azure-functions
@@ -22,7 +22,7 @@ rules:
     where: {construct: '\bRoute\s*='}
     extract: {construct: '\bRoute\s*=\s*"(?P<route>[^"]*)"'}
     emit:
-      - node: {type: endpoint, name: "{verb|unquote|upper} /api/{route|route_params}"}
+      - node: {type: endpoint, name: "{verb|unquote|upper} {functions_route_prefix}{route|route_params}"}
       - edge: {type: routes, from: "{node}", to: "{method}"}
 
   - id: http-trigger-name
@@ -35,7 +35,7 @@ rules:
           (attribute_argument_list (attribute_argument . (string_literal) @verb .)) @construct)))))
     where: {not_construct: '\bRoute\s*='}
     emit:
-      - node: {type: endpoint, name: "{verb|unquote|upper} /api/{fname|unquote}"}
+      - node: {type: endpoint, name: "{verb|unquote|upper} {functions_route_prefix}{fname|unquote}"}
       - edge: {type: routes, from: "{node}", to: "{method}"}
 
   - id: http-trigger-any-verb
@@ -49,7 +49,7 @@ rules:
     where: {not_construct: '"(get|post|put|patch|delete|head|options)"'}
     extract: {construct: '\bRoute\s*=\s*"(?P<route>[^"]*)"'}
     emit:
-      - node: {type: endpoint, name: "/api/{route|route_params|default:}", if: "{route}"}
+      - node: {type: endpoint, name: "{functions_route_prefix}{route|route_params|default:}", if: "{route}"}
       - edge: {type: routes, from: "{node}", to: "{method}", if: "{route}"}
-      - node: {type: endpoint, name: "/api/{fname|unquote}", if: "{route|absent}"}
+      - node: {type: endpoint, name: "{functions_route_prefix}{fname|unquote}", if: "{route|absent}"}
       - edge: {type: routes, from: "{node}", to: "{method}", if: "{route|absent}"}

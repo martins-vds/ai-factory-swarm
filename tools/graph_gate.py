@@ -112,7 +112,14 @@ def unowned(nodes, edges):
             stale.append(f"slice {slice_name}: entry_points.target `{a}` matches no node")
     entries = sorted((n for n in nodes if n.get("type") in ENTRY_TYPES), key=lambda n: (n["type"], n["name"]))
     owned_entries = [n for n in entries if n["id"] in owned]
-    return [n for n in entries if n["id"] not in owned and not prefix_alias(n, owned_entries)], stale
+    prefixes = route_prefixes()
+    return [n for n in entries if n["id"] not in owned and not prefix_alias(n, owned_entries, prefixes)], stale
+
+
+def route_prefixes(root="."):
+    """The route prefixes the target's Azure Functions hosts declare (host.json), or none for other stacks."""
+    import graph_rules
+    return graph_rules.functions_route_prefixes(root)
 
 
 def _method_path(name):
@@ -125,7 +132,7 @@ def _method_path(name):
     return method, path
 
 
-def prefix_alias(node, owned_entries):
+def prefix_alias(node, owned_entries, prefixes=None):
     """An owned endpoint this node merely restates without the host's route prefix: the same file and method, and
     a path that is the owned one minus one leading segment (M7: a rebuild of the generated target graph, on an
     unchanged tree, added `POST /books` beside the owned `POST /api/books` from the same Functions file — Azure
@@ -139,7 +146,10 @@ def prefix_alias(node, owned_entries):
         if other.get("type") != "endpoint" or other.get("filePath") != node.get("filePath"):
             continue
         m2, p2 = _method_path(other.get("name"))
-        if m2 == method and re.fullmatch(r"/[^/]+" + re.escape(path), p2):
+        # only the host's own route prefix (host.json; none for a stack without one), so a real `GET /books` beside
+        # an owned `GET /v2/books` stays unowned (WSL review of #412)
+        lead = "|".join(re.escape(p) for p in (prefixes or ()) if p)
+        if m2 == method and lead and re.fullmatch(rf"/(?:{lead}){re.escape(path)}", p2):
             return other
     return None
 
@@ -236,9 +246,11 @@ def main(argv=None):
                 warnings.append(f"{msg} (not enforced: {', '.join(pending)} still open)")
             else:
                 failures.append(msg)
+    loose_n = 0
     if a.side == "target":
         out.append("\n## Entry points owned by a slice (ADR-0026)\n")
         loose, stale = unowned(nodes, edges)
+        loose_n = len(loose) + len(stale)
         owned_n = sum(1 for n in nodes if n.get("type") in ENTRY_TYPES) - len(loose)
         out.append(f"- {owned_n} owned, {len(loose)} not owned")
         problems = [f"{n['type']}={n['name']} ({n.get('filePath', '?')}) is owned by no slice: reach it from a "
@@ -259,7 +271,14 @@ def main(argv=None):
         if n not in reach:
             out.append(f"  - no path: {n['type']} `{n['name']}`")
     out.append("\n## Gate\n")
-    out.append("\n".join(f"- FAIL: {f}" for f in failures) if failures else "- PASS")
+    if failures:
+        out.append("\n".join(f"- FAIL: {f}" for f in failures))
+    elif a.side == "target" and not (a.acceptance_since or a.enforce_ownership) and loose_n:
+        # M7: this report said PASS while the acceptance step, which enforces ownership, failed on the same graph
+        out.append(f"- PASS (ownership not enforced here: {loose_n} unowned entry point(s) are warnings; acceptance "
+                   "runs with --enforce-ownership and fails on them)")
+    else:
+        out.append("- PASS")
     print("\n".join(out))
     for f in failures:
         print(f"::error::graph gate ({a.side}): {f}" if ci else f"graph gate ({a.side}): {f}", file=sys.stderr)

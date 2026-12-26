@@ -276,3 +276,27 @@ class ProvisionalGateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FunctionsRoutePrefixTest(unittest.TestCase):
+    """The Functions pack read only the default /api prefix; host.json's routePrefix changes it."""
+
+    def test_the_nearest_host_json_sets_the_prefix(self):
+        import tempfile, pathlib as pl
+        with tempfile.TemporaryDirectory() as d:
+            root = pl.Path(d)
+            app = root / "src/App"
+            app.mkdir(parents=True)
+            src = app / "F.cs"
+            src.write_text("")
+            self.assertEqual(graph_rules.functions_route_prefix(src, root), "/api/")
+            (app / "host.json").write_text('{"extensions": {"http": {"routePrefix": ""}}}')
+            self.assertEqual(graph_rules.functions_route_prefix(src, root), "/")
+            (app / "host.json").write_text('{"extensions": {"http": {"routePrefix": "/v1/"}}}')
+            self.assertEqual(graph_rules.functions_route_prefix(src, root), "/v1/")
+            (app / "host.json").write_text('{"version": "2.0"}')
+            self.assertEqual(graph_rules.functions_route_prefix(src, root), "/api/")
+            self.assertEqual(graph_rules.functions_route_prefixes(root), {"api"})
+            (root / ".source").mkdir()
+            (root / ".source/host.json").write_text('{"extensions": {"http": {"routePrefix": "legacy"}}}')
+            self.assertEqual(graph_rules.functions_route_prefixes(root), {"api"}, "the legacy source isn't read")

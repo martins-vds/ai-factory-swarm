@@ -93,6 +93,49 @@ class Graph:
         self.added[f"edge:{etype}"] += 1
 
 
+def _route(name):
+    """(VERB or None, path starting with /) of an endpoint name: `GET /api/books`, `GET books`, `/api/x`."""
+    m = re.fullmatch(r"([A-Z]+)\s+(\S+)", str(name or "").strip())
+    verb, path = (m[1], m[2]) if m else (None, str(name or "").strip())
+    return verb, path if path.startswith("/") else "/" + path
+
+
+def drop_restated_endpoints(g):
+    """Remove model-made endpoint nodes that restate a rule pack's endpoint from the same file: the same route, or
+    the same route without its first segment (the host's route prefix). M7: Understand Anything, a model, added
+    `GET books` and `GET /books` beside the Functions pack's `GET /api/books`, differently from build to build of an
+    identical tree, and the ownership gate failed on them. The rule pack reads the code; its node is the endpoint.
+    A dropped node's edges move to the rule's node, so nothing it reached is lost. Returns how many were dropped."""
+    nodes = g.doc.get("nodes") or []
+    ruled = collections.defaultdict(dict)       # file -> {(verb, path): node id}
+    for n in nodes:
+        if n.get("type") == "endpoint" and TAG in (n.get("tags") or []) and n.get("filePath"):
+            ruled[n["filePath"]][_route(n.get("name"))] = n["id"]
+    replace = {}
+    for n in nodes:
+        if n.get("type") != "endpoint" or TAG in (n.get("tags") or []) or n.get("filePath") not in ruled:
+            continue
+        verb, path = _route(n.get("name"))
+        for (rverb, rpath), rid in ruled[n["filePath"]].items():
+            if rverb == verb and (rpath == path or re.fullmatch(r"/[^/]+" + re.escape(path), rpath)):
+                replace[n["id"]] = rid
+                break
+    if not replace:
+        return 0
+    g.doc["nodes"] = [n for n in nodes if n["id"] not in replace]
+    g.nodes = {n["id"]: n for n in g.doc["nodes"]}
+    edges, keys = [], set()
+    for e in g.doc.get("edges") or []:
+        e = dict(e, source=replace.get(e["source"], e["source"]), target=replace.get(e["target"], e["target"]))
+        key = (e["source"], e["target"], e["type"])
+        if e["source"] != e["target"] and key not in keys:
+            keys.add(key)
+            edges.append(e)
+    g.doc["edges"] = edges
+    g.edge_keys = keys
+    return len(replace)
+
+
 def rel(path, root):
     return path.relative_to(root).as_posix()
 
@@ -1332,6 +1375,9 @@ def main(argv=None):
         for p in pending:
             print(f"::notice::graph rule pack {name}: {p['key']} has no current resolution (ADR-0102); "
                   "graph_rules.py --ask records one")
+    dropped = drop_restated_endpoints(g)
+    if dropped:
+        print(f"restated-endpoints: -{dropped} (model endpoints that repeat a rule pack's, edges kept)")
     before = sum(g.added.values())
     razor_links(g, root)
     print(f"razor-links: +{sum(g.added.values()) - before}")

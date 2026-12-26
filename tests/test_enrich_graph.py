@@ -755,6 +755,7 @@ class GraphGateTest(unittest.TestCase):
             r2 = self.gate(d, "--side", "target")
             self.assertEqual(r2.returncode, 0, "outside acceptance, ownership problems are warnings")
             self.assertIn("matches no node", r2.stderr)
+            self.assertIn("PASS (ownership not enforced here", r2.stdout, "the report says why it passes")
 
     def test_a_slice_still_being_built_is_not_held_to_its_entry_points(self):
         """Synthetic LL-ACCEPT: accepting the catalog slice failed on the about and circulation slices' entry
@@ -1094,8 +1095,8 @@ class PrefixAliasTest(unittest.TestCase):
         f = "src/BookCatalog.Functions/BooksCreateFunctions.cs"
         owned = [{"id": "a", "type": "endpoint", "name": "POST /api/books", "filePath": f},
                  {"id": "b", "type": "endpoint", "name": "GET /api/books/{id}", "filePath": "src/Read.cs"}]
-        alias = lambda name, path=f: graph_gate.prefix_alias(
-            {"id": "x", "type": "endpoint", "name": name, "filePath": path}, owned)
+        alias = lambda name, path=f, prefixes=("api",): graph_gate.prefix_alias(
+            {"id": "x", "type": "endpoint", "name": name, "filePath": path}, owned, prefixes)
         self.assertIs(alias("POST /books"), owned[0])
         self.assertIsNone(alias("GET /books"), "another method")
         self.assertIsNone(alias("POST /books", "src/Other.cs"), "another file")
@@ -1106,3 +1107,27 @@ class PrefixAliasTest(unittest.TestCase):
         self.assertIs(alias("POST books"), owned[0])
         self.assertIs(alias("GET books/{id}", "src/Read.cs"), owned[1])
         self.assertIsNone(alias("GET books"), "still another method")
+        # only the host's own prefix (WSL review): none declared, or another one, aliases nothing
+        self.assertIsNone(alias("POST /books", prefixes=()), "no Functions host: no alias")
+        self.assertIsNone(alias("POST /books", prefixes=("v2",)), "the host's prefix is v2, not api")
+
+    def test_model_endpoints_restating_a_rule_packs_are_dropped_and_their_edges_kept(self):
+        """M7: the model added `GET books` / `GET /books` beside the Functions pack's `GET /api/books`."""
+        import enrich_graph as eg
+        f = "src/Books.cs"
+        tag = [eg.TAG, "azure-functions/http-trigger-route"]
+        doc = {"nodes": [
+            {"id": "r", "type": "endpoint", "name": "GET /api/books", "filePath": f, "tags": tag},
+            {"id": "m1", "type": "endpoint", "name": "GET books", "filePath": f, "tags": []},
+            {"id": "m2", "type": "endpoint", "name": "GET /api/books", "filePath": f, "tags": []},
+            {"id": "m3", "type": "endpoint", "name": "POST books", "filePath": f, "tags": []},
+            {"id": "m4", "type": "endpoint", "name": "GET books", "filePath": "src/Other.cs", "tags": []},
+            {"id": "t", "type": "table", "name": "Books", "filePath": "db", "tags": []}],
+            "edges": [{"source": "m1", "target": "t", "type": "reads_from"},
+                      {"source": "r", "target": "t", "type": "reads_from"}]}
+        g = eg.Graph(doc)
+        self.assertEqual(eg.drop_restated_endpoints(g), 2)
+        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["m3", "m4", "r", "t"],
+                         "another verb or another file stays")
+        self.assertEqual(g.doc["edges"], [{"source": "r", "target": "t", "type": "reads_from"}],
+                         "the dropped node's edge moves to the rule's node, once")

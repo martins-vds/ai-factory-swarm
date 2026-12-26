@@ -38,7 +38,9 @@ Templates: `{capture}` is the captured text (the first capture of that name), `{
 is there: for an `if:` that says "no [HttpPost]"). `{=id}` is a literal `{id}` (a route parameter). Built in: `{file}` (the file, relative to the analysed folder), `{line}`, `{node}`
 (the last node this match added), `{class}` / `{class_name}` and `{method}` / `{method_name}` (the enclosing
 type and method: the graph's own node when Graphify made one, else a new one), `{project_dir}` (the nearest
-folder at or above the file with a *.csproj, *.fsproj, *.vbproj, pyproject.toml, package.json or pom.xml).
+folder at or above the file with a *.csproj, *.fsproj, *.vbproj, pyproject.toml, package.json or pom.xml), and
+`{functions_route_prefix}` (`/api/`, or the nearest host.json's `extensions.http.routePrefix` as `/<prefix>/`, `/`
+when empty).
 
 A step whose template can't be filled (a missing capture, an undefined name) is skipped, and counted as
 unresolved, never guessed. A step's `if:` template is a condition: when it can't be filled the step is skipped
@@ -103,7 +105,8 @@ RESOLUTION_SCHEMA = {
 }
 
 
-BUILT_INS = {"file", "line", "node", "class", "class_name", "method", "method_name", "project_dir"}
+BUILT_INS = {"file", "line", "node", "class", "class_name", "method", "method_name", "project_dir",
+             "functions_route_prefix"}
 
 
 class RulePackError(Exception):
@@ -169,6 +172,38 @@ def ancestor(node, types):
 def name_of(node):
     child = node.child_by_field_name("name") if node is not None else None
     return child.text.decode() if child is not None else None
+
+
+def host_route_prefix(host_json):
+    """An Azure Functions host.json's HTTP route prefix: `extensions.http.routePrefix`, default `api`."""
+    try:
+        doc = json.loads(pathlib.Path(host_json).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return "api"
+    value = ((doc.get("extensions") or {}).get("http") or {}).get("routePrefix") if isinstance(doc, dict) else None
+    return "api" if value is None else str(value).strip("/")
+
+
+def functions_route_prefix(path, root):
+    """`/api/`, or `/<routePrefix>/`, or `/` for an empty prefix: from the host.json nearest above the file (a
+    Functions project keeps one beside its .csproj), `api` when there is none."""
+    d, root = pathlib.Path(path).parent, pathlib.Path(root)
+    while True:
+        if (d / "host.json").is_file():
+            prefix = host_route_prefix(d / "host.json")
+            return f"/{prefix}/" if prefix else "/"
+        if d == root or root not in d.parents:
+            return "/api/"
+        d = d.parent
+
+
+def functions_route_prefixes(root, skip=(".source", ".git", "node_modules", "bin", "obj")):
+    """Every route prefix the target's Functions hosts declare (graph_gate: an endpoint restated without one)."""
+    out = set()
+    for h in pathlib.Path(root).rglob("host.json"):
+        if not any(part in skip for part in h.relative_to(root).parts):
+            out.add(host_route_prefix(h))
+    return out
 
 
 def project_dir(path, root):
@@ -238,6 +273,8 @@ class Match:
             return self.node_id
         if name == "project_dir":
             return project_dir(self.path, engine.root)
+        if name == "functions_route_prefix":
+            return functions_route_prefix(self.path, engine.root)
         meth_or_anchor = ancestor(self.anchor, METHOD_TYPES) if self.anchor else None
         cls = ancestor(meth_or_anchor or self.anchor, CLASS_TYPES) if self.anchor else None
         if name == "class_name":
