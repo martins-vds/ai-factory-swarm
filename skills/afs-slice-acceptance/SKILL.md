@@ -52,7 +52,9 @@ entry, fill in each `needs_review` one, remove that key, then commit. Each issue
 role return(s), `superseded` with a replacement issue plus the closed-unmerged failure PR and that
 role's own failed return (or, for a session killed before it could write one, `failure.session_run`: its
 own cancelled, timed-out or failed agent run; for a session that stopped and handed off, `failure.handoff`:
-the `.migration/handoffs/<ticket>.md` its PR committed, with blockers), or `retained-open` with actual outstanding work and blocker. A completed
+the `.migration/handoffs/<ticket>.md` its PR committed, with blockers; that PR may have merged), `withdrawn`
+(a person's ruling closed it with no replacement: `ruling:` links that comment; never yours to write), or
+`retained-open` with actual outstanding work and blocker. A completed
 return must identify this issue directly or through same-path, same-ticket/role committed history; its
 owning PR must be cited and contain that return. A continuation child that wrote its parent ticket's
 return cites its own landing PR; the snapshot that PR landed is its evidence. A stacked spec (a Characterizer's spec

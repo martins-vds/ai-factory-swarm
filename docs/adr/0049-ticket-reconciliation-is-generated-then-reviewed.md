@@ -51,3 +51,7 @@ after the merge. The skill said to link every related issue; nothing checked it.
 - **Ledger-only Characterizer returns.** A Characterizer ticket that only changes ledger entries (#166: UI entries
   deferred under a ruling) runs no cases. With no suite run, no spec cases, a non-empty `ledger_updated` and no
   handoff, its outcome passes. The return contract already accepted it.
+- **A landed handoff and a withdrawn ticket (same review).** A superseded ticket's blocker handoff may have merged
+  as a record (#101, #116), so a merged failure PR is accepted when `failure.handoff` is its evidence. A ticket a
+  person ruled out with no replacement (#167, "not measured, not an acceptance gap") is `withdrawn`: closed as
+  not planned, with `ruling:` linking a person's comment on that issue, which the check reads.

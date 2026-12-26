@@ -15,6 +15,8 @@ Run in a clone of the target on its default branch, with full history. For every
   sub-issues (#132 → #156 → #161) is tried with each proven entry in its chain (`with_lineage`).
 * **superseded:** an issue closed as not planned. The replacement and the failed PR can't be proven from the
   timeline alone, so the entry is written with `needs_review`.
+* **withdrawn** (written by a person, never by this tool): an issue closed as not planned by a person's ruling,
+  with no replacement or failed PR; `ruling:` is the URL of that comment on the issue.
 * **retained-open:** an open issue. Its outstanding work and blocker are a person's call, so the entry is
   written with `needs_review`.
 
@@ -80,7 +82,9 @@ def disposition(repo, number, issue, prove=None):
         return {"number": number, "disposition": "superseded", "replacement": None,
                 "failure": {"pull_request": None},
                 "needs_review": "closed as not planned: name the replacement issue and the failed PR, "
-                                "with its return, handoff or killed session run"}, True
+                                "with its return, handoff or killed session run; or, if a person ruled it out with "
+                                "no replacement, make it `disposition: withdrawn` with `ruling:` (that comment's "
+                                "URL)"}, True
     proven, first_problems = [], None
     for pr in landing_prs(repo, number):              # the check is the oracle: keep each pair it accepts
         for ret in changed_returns(repo, [pr]):
