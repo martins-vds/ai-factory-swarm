@@ -83,3 +83,10 @@ exit 3 and a message telling the session to report the conflict. Run 56's orches
 the operator closed it with a ruling, because its prompt predated the ruling. A person's close is the newer
 decision. An issue an agent closed (a bot or Copilot) may still be reopened. The operator reopens outside the
 session.
+
+## Amendment (M7, write-slice runs 64–65)
+An in-session Auditor audits in a dedicated worktree, and a fresh worktree has no `.source`, the untracked pinned
+source. Run 64's Auditor linked it by hand. Run 65's didn't, and stopped at setup. `afs-worktree add PATH --commit
+SHA` now makes the worktree and links `.source` after checking that its HEAD is that commit's `source.lock` SHA.
+It refuses if the link wouldn't be ignored (a pin before #410). `afs-worktree remove PATH` removes it. The
+slice-acceptance skill says to use it.
