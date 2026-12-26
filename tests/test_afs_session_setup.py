@@ -472,6 +472,7 @@ class SourceTest(Base):
         self.assertEqual((self.root / ".source/App.java").stat().st_mode & 0o222, 0, "no write bits")
         excluded = (self.root / ".git/info/exclude").read_text().splitlines()
         self.assertIn(".source/", excluded)
+        self.assertIn("/.source", excluded, "a symlinked .source (a dedicated worktree's) is ignored too")
         self.assertIn("/legacy/target/", excluded, "an in-repo source's build output stays out (ADR-0057)")
         push = subprocess.run(["git", "-C", str(self.root / ".source"), "remote", "get-url", "--push", "origin"],
                               capture_output=True, text=True).stdout.strip()

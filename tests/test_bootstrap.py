@@ -290,7 +290,7 @@ class BootstrapTest(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         lock_text = (self.target / ".migration/source.lock").read_text()
         self.assertIn("sha: c2df7607e3b6a997dd27eb2917bc33e4ec0f6692", lock_text)
-        self.assertEqual((self.target / ".gitignore").read_text(), ".source/\n.migration/runs/\n.migration/data/snapshot/\n.migration/data/target-export/\n__pycache__/\n")
+        self.assertEqual((self.target / ".gitignore").read_text(), ".source/\n/.source\n.migration/runs/\n.migration/data/snapshot/\n.migration/data/target-export/\n__pycache__/\n")
 
     def test_domain_coverage_dispatch_is_optional_and_wired_to_the_graph_gate(self):
         self.run_bootstrap()
@@ -852,3 +852,16 @@ class DotnetPackTest(unittest.TestCase):
         errors = check_lock.pack_shape_errors(pack)
         self.assertTrue(any("nuget needs package_id and version" in e for e in errors), errors)
         self.assertTrue(any("40-char commit" in e for e in errors), errors)
+
+
+class SourceSymlinkIgnoreTest(unittest.TestCase):
+    def test_a_symlinked_source_is_ignored_too(self):
+        """M7 #187: an Auditor's dedicated worktree linked .source; `.source/` matches only a directory."""
+        import subprocess as _sp
+        import tempfile as _tf
+        d = pathlib.Path(_tf.mkdtemp())
+        _sp.run(["git", "init", "-q", str(d)], check=True)
+        bootstrap.merge_gitignore(d)
+        (d / "real").mkdir()
+        (d / ".source").symlink_to(d / "real")
+        self.assertEqual(_sp.run(["git", "-C", str(d), "check-ignore", "-q", ".source"]).returncode, 0)
