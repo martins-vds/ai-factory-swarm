@@ -939,6 +939,25 @@ def _stacked_partner(return_path, repo, landed):
     return (doc, commits) if commits else None
 
 
+def human_check_disposition_problems(repo, number, item, issue):
+    """M7 #163: the deferred human side-by-side check (ADR-0036), closed when a person's comparison passed. It has no
+    PR or return of its own; the comparison, a person's comment on it, is the evidence. Only the check issue itself:
+    ADR-0036 assigns it to a sign-off approver, so a work ticket (an agent's) can't skip its PR-and-return proof by
+    being called a human check. One rule for the reconciliation check and the epic-close return check."""
+    out = []
+    if issue.get("state") != "closed" or issue.get("state_reason") != "completed":
+        out.append("human-check disposition requires closure as completed")
+    assigned = {a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict)}
+    if not assigned & set(_profile_approvers()):
+        out.append("human-check disposition needs the issue assigned to a sign-off approver (the profile's "
+                   "signoff.approvers), as a deferred human check is")
+    problem = _ruling_problem(repo, number, item.get("comparison"), field="comparison",
+                              what="the comparison that passed it")
+    if problem:
+        out.append(problem)
+    return out
+
+
 def _profile_approvers(profile=".migration/profile.yaml"):
     import yaml
     try:
@@ -1103,21 +1122,7 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
                 if problem:
                     problems.append(f"#{number}: {problem}")
             elif disposition == "human-check":
-                # M7 #163: the deferred human side-by-side check (ADR-0036), closed when a person's comparison
-                # passed. It has no PR or return of its own; the comparison, a person's comment on it, is the
-                # evidence. (The slice's sign-off is still the approver's review of the acceptance return.)
-                if issue.get("state") != "closed" or issue.get("state_reason") != "completed":
-                    problems.append(f"#{number}: human-check disposition requires closure as completed")
-                # Only the check issue itself: ADR-0036 assigns it to a sign-off approver, so a work ticket (an
-                # agent's) can't skip its PR-and-return proof by being called a human check (WSL review of #413).
-                assigned = {a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict)}
-                if not assigned & set(_profile_approvers()):
-                    problems.append(f"#{number}: human-check disposition needs the issue assigned to a sign-off "
-                                    "approver (the profile's signoff.approvers), as a deferred human check is")
-                problem = _ruling_problem(repo, number, item.get("comparison"), field="comparison",
-                                          what="the comparison that passed it")
-                if problem:
-                    problems.append(f"#{number}: {problem}")
+                problems += [f"#{number}: {p}" for p in human_check_disposition_problems(repo, number, item, issue)]
             elif disposition == "retained-open":
                 if issue.get("state") != "open":
                     problems.append(f"#{number}: retained-open disposition requires an open issue")

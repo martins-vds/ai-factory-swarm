@@ -65,3 +65,9 @@ moment to count.
 - Issue #70, selected from harness coverage #42, repairs attribution after legitimate supersession;
   it does not change PR-attribution rules or authorize a harness merge or pilot rollout. Installation
   remains a separately reviewed, pinned normal bootstrap.
+
+## Amendment (M7, write-slice epic #70)
+The deferred human check issue (ADR-0036) has no return file by design. When the committed reconciliation records
+it as `human-check` (ADR-0049 amendment, #413), the epic-close check accepts it under the same rule the
+reconciliation check applies: closed as completed, assigned to a sign-off approver, and a person's comparison
+comment. Before this, closing epic #70 was reopened at once for #163's missing return.

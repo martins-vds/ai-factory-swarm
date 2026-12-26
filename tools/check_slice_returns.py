@@ -198,7 +198,7 @@ def reconciled_attribution(repo, epic, required):
     """ADR-0024 amendment: a ticket the committed reconciliation report records as `completed` is attributed
     when its evidence passes ticket_guard's completed-evidence rule, the same rule the reconciliation check
     applies (ADR-0030). One rule, so the epic's two closing checks agree. Only committed reports count."""
-    from ticket_guard import RECONCILIATION_DIR, completed_evidence_problems
+    from ticket_guard import RECONCILIATION_DIR, completed_evidence_problems, gh, human_check_disposition_problems
     if not required:
         return set(), []
     path = (RECONCILIATION_DIR / f"{epic}.yaml").as_posix()
@@ -211,12 +211,18 @@ def reconciled_attribution(repo, epic, required):
         return set(), [f"{path} is not valid YAML; no reconciled attribution"]
     found, diagnostics = set(), []
     for item in report.get("issues") or []:
-        if not isinstance(item, dict) or item.get("disposition") != "completed" or type(item.get("number")) is not int:
+        if not isinstance(item, dict) or item.get("disposition") not in ("completed", "human-check") \
+                or type(item.get("number")) is not int:
             continue
         ref = f"{repo}#{item['number']}"
         if ref not in required:
             continue
-        problems = completed_evidence_problems(repo, item["number"], item, notice=diagnostics.append)
+        if item["disposition"] == "human-check":
+            # M7 #163: the human check has no return by design; its evidence is a person's comparison (#413)
+            problems = human_check_disposition_problems(repo, item["number"], item,
+                                                        gh(f"repos/{repo}/issues/{item['number']}") or {})
+        else:
+            problems = completed_evidence_problems(repo, item["number"], item, notice=diagnostics.append)
         if problems:
             diagnostics.append(f"reconciled attribution for {ref} blocked: {'; '.join(problems)}")
         else:
