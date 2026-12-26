@@ -215,9 +215,13 @@ def unspecced_rules(ledger_dir, capability):
     """Rules the ledger says no case can prove (`no_spec: <why>`)."""
     path = pathlib.Path(ledger_dir) / f"{capability}.yaml"
     doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
-    # an interface rule's only proof is a spec case (ADR-0092), so `no_spec` doesn't excuse one
+    # an interface rule's proof is a spec case (ADR-0092), so `no_spec` alone doesn't excuse one. A fact the host or
+    # platform enforces that replay can't exercise (M7: the Functions host's key check; replay runs it without keys)
+    # may carry `no_spec` with `no_spec_ruling:`, the decided ruling that names its other proof; `afs-spec rulings`
+    # checks that ruling like a case's.
     return {r.get("id") for r in doc.get("rules") or []
-            if isinstance(r, dict) and r.get("no_spec") and r.get("kind") != "interface"}
+            if isinstance(r, dict) and r.get("no_spec")
+            and (r.get("kind") != "interface" or RULING.match(str(r.get("no_spec_ruling") or "")))}
 
 
 def interface_rules(ledger_dir, capability):
@@ -303,9 +307,17 @@ NO_ACCESS = re.compile(r"HTTP 40[13]|Resource not accessible|rate limit|Could no
                        r"not logged in|authentication|command not found|No such file or directory", re.I)
 
 
-def spec_rulings(spec_dir):
-    """{ruling: [where it's cited]} for every case that names one."""
+def spec_rulings(spec_dir, ledger_dir=".migration/ledger"):
+    """{ruling: [where it's cited]} for every case that names one, and every ledger rule's `no_spec_ruling`."""
     out = {}
+    for path in sorted(pathlib.Path(ledger_dir).glob("*.yaml")) if pathlib.Path(ledger_dir).is_dir() else []:
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        for r in doc.get("rules") or [] if isinstance(doc, dict) else []:
+            if isinstance(r, dict) and r.get("no_spec_ruling"):
+                out.setdefault(str(r["no_spec_ruling"]), []).append(f"{path}: rule {r.get('id')}")
     for path in spec_files(spec_dir):
         try:
             doc = load(path)
@@ -499,7 +511,9 @@ def check(spec_dir, ledger_dir, require=False):
             interface = interface_rules(ledger_dir, cap)
             for rule in sorted((known or set()) - proved.get(cap, set()) - unspecced_rules(ledger_dir, cap)):
                 problems.append(f"{path}: rule {rule!r} of {cap} has no case; add one that proves it" + (
-                    " (an interface rule's only proof is a spec case, ADR-0092)" if rule in interface else
+                    " (an interface rule's proof is a spec case, ADR-0092; if the host or platform enforces it "
+                    "and replay can't exercise it, give `no_spec` and `no_spec_ruling:`, the ruling naming its "
+                    "other proof)" if rule in interface else
                     ", or a `no_spec` reason on the rule in the ledger"))
     return problems
 
@@ -1070,7 +1084,7 @@ def main(argv=None):
             p.add_argument("--out")
     a = ap.parse_args(argv)
     if a.cmd == "rulings":
-        rulings = spec_rulings(a.spec)
+        rulings = spec_rulings(a.spec, a.ledger)
         unchecked = []
         problems = ruling_problems(rulings, github_fetch, required=a.required, unchecked=unchecked)
         for p in problems:

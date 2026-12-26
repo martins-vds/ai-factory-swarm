@@ -164,6 +164,11 @@
             "minLength": 1,
             "description": "Why no spec case proves this rule (ADR-0061), e.g. it is enforced by the database schema and has no observable behaviour of its own."
           },
+          "no_spec_ruling": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$",
+            "description": "ADR-0092 amendment: for an interface rule the host or platform enforces and spec replay can't exercise, the decided ruling (owner/repo#N) that names its other proof; with no_spec, it excuses the rule from needing a case. afs-spec rulings checks it."
+          },
           "kind": {
             "enum": [
               "business",

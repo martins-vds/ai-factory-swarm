@@ -33,3 +33,15 @@ handed off rather than invent proofs. Removing the rules would have broken the s
   use-case tests, and its spec still proves every rule.
 - Calling a rule `interface` claims that no use case decides it. A reviewer checks that claim like any other
   ledger change. A rule that refuses input stays `business`.
+
+## Amendment (M7, BookCatalog write acceptance)
+Some interface facts are enforced by the host or platform, not by the target's code, and spec replay can't
+exercise them. The .NET stand-in's `function-key` rule says the Functions host refuses a request without a key,
+but replay runs the host without keys. Its proof is a host test (with `--enableAuth` on and off) under an operator
+ruling, plus platform behaviour for accepting a valid key. Until now `afs-spec check --require` failed such a rule
+whatever it carried, from the day it was written.
+
+Such a rule may carry `no_spec` together with `no_spec_ruling: owner/repo#N`: a decided ruling that names its
+other proof. With both fields, the rule needs no case. `afs-spec rulings` checks a `no_spec_ruling` the same way it
+checks a case's `ruling`: a closed-as-completed issue with a `**Ruling` comment. Without a ruling, an interface rule
+still needs a spec case.
