@@ -93,6 +93,26 @@ class CostHookTest(unittest.TestCase):
         rec = self.record("sess-1")
         self.assertEqual((rec["event"], rec["models"]["m"]["output"]), ("sessionEnd", 12), "the last snapshot wins")
 
+    def test_a_resumed_session_never_rewrites_its_committed_record(self):
+        """M7 run 57: the orchestrator's resumed session rewrote its committed record, and the modified record on its
+        handoff branch failed afs-preflight's append-only check (ADR-0021)."""
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.dir, check=True, capture_output=True)
+        git("init", "-q")
+        git("-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
+        t = log(self.dir / "session-state/sess-1/events.jsonl", [
+            {"type": "assistant.message", "data": {"outputTokens": 5, "model": "m"}}])
+        run(self.dir, {"sessionId": "sess-1", "transcriptPath": str(t)}, event="agentStop")
+        git("add", ".migration")
+        git("-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "record")
+        committed = (self.dir / ".migration/costs/sess-1.json").read_text()
+        for n in (7, 9):                                   # two more stops in the resumed session
+            log(t, [{"type": "assistant.message", "data": {"outputTokens": n, "model": "m"}}])
+            run(self.dir, {"sessionId": "sess-1", "transcriptPath": str(t)}, event="agentStop")
+        self.assertEqual((self.dir / ".migration/costs/sess-1.json").read_text(), committed)
+        extra = sorted((self.dir / ".migration/costs").glob("sess-1.*.json"))
+        self.assertEqual(len(extra), 1, "one untracked snapshot for the rest of the session")
+        self.assertEqual(json.loads(extra[0].read_text())["models"]["m"]["output"], 9)
+
     def test_record_lists_the_harness_tools_the_session_ran(self):
         t = log(self.dir / "t/events.jsonl", [
             {"type": "tool.execution_complete", "data": {"result": {"content": "ok\nAFS-TOOL validate.py exit=0\n"}}},

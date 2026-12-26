@@ -11,7 +11,8 @@ Run in a clone of the target on its default branch, with full history. For every
   with each `.migration/returns/` file it changed, and `ticket_guard.completed_evidence_problems` (the function
   the reconciliation check runs) decides which pairs are this issue's evidence. So the writer and the check
   can't disagree. A spec ticket no single pair proves (a stacked or sequential spec) is tried with each proven
-  entry of the epic, a Migrator's return being its partner, the check deciding again.
+  entry of the epic, a Migrator's return being its partner, the check deciding again. A ticket continued as
+  sub-issues (#132 → #156 → #161) is tried with each proven entry in its chain (`with_lineage`).
 * **superseded:** an issue closed as not planned. The replacement and the failed PR can't be proven from the
   timeline alone, so the entry is written with `needs_review`.
 * **retained-open:** an open issue. Its outstanding work and blocker are a person's call, so the entry is
@@ -120,6 +121,29 @@ def with_partner(repo, number, entry, proven_entries, prove=None, own=None):
     return None
 
 
+def with_lineage(repo, number, proven_entries, prove=None):
+    """A ticket continued through sub-issues (M7: #132 → #156 → #161) is proven by the evidence of another issue in
+    its chain: try each proven entry with this issue's number, the check deciding (ticket_guard's lineage rule)."""
+    prove = prove or tg.completed_evidence_problems
+    try:
+        above = set(tg._ancestors(repo, number))
+    except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+        return None
+    for other in proven_entries:
+        if other["number"] == number:
+            continue
+        try:
+            if other["number"] not in above and number not in tg._ancestors(repo, other["number"]):
+                continue                                   # not in this issue's chain
+        except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+            continue
+        candidate = {"number": number, "disposition": "completed",
+                     "pull_requests": list(other["pull_requests"]), "returns": list(other["returns"])}
+        if not prove(repo, number, candidate, notice=lambda _: None):
+            return candidate
+    return None
+
+
 def link_unlinked(repo, epic, gh=None, dry_run=False):
     """Link each work issue that names the epic but isn't under it (ticket_guard.unlinked_work) as a sub-issue
     of the epic, so its disposition is reconciled with the rest. Returns the numbers linked (or, dry, found)."""
@@ -144,6 +168,16 @@ def build(repo, epic, gh=None):
             paired = with_partner(repo, e["number"], e, proven)
             if paired:
                 entries[i] = paired
+    for _ in range(tg.LINEAGE_DEPTH):     # a chain proves upward one link per pass at most
+        proven = [e for e in entries if e["disposition"] == "completed" and not e.get("needs_review")]
+        changed = False
+        for i, e in enumerate(entries):
+            if e["disposition"] == "completed" and e.get("needs_review"):
+                found = with_lineage(repo, e["number"], proven)
+                if found:
+                    entries[i], changed = found, True
+        if not changed:
+            break
     review = sum(1 for e in entries if e.get("needs_review"))
     return {"epic": epic, "scope": "slice-epic-descendants", "generated_by": "reconcile_epic.py (ADR-0049)",
             "issues": entries}, review

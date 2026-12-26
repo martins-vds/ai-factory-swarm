@@ -1592,3 +1592,82 @@ class SignoffLandingTest(unittest.TestCase):
                 self.assertFalse(ticket_guard._return_in_commit(path, other, landed))
         finally:
             _os.chdir(cwd)
+
+
+class ContinuationLineageTest(unittest.TestCase):
+    """M7, the .NET stand-in: tickets continued as sub-issues of sub-issues (#165 → #173, #132 → #156 → #161). The
+    final return names the deepest issue, and reconciliation attributed only a parent or sibling."""
+
+    RET = ("role: afs-migrator\nticket: '173'\nissue: o/r#173\npr: '#174'\nhandoff: none\n"
+           "gates: {build: 0, behavior: 0, idiom: 0, regression: 0, crap: 1.0, mutation_changed: 'n/a: none'}\n")
+    PARENTS = {165: 70, 173: 165, 180: 70, 132: 70, 156: 132, 161: 156, 95: 70, 120: 95, 123: 120}
+
+    def evidence(self, issue=165, states=None, closes=(173,), ret=None):
+        import os as _os
+        import subprocess as _sp
+        import tempfile as _tf
+        import yaml as _yaml
+        d = pathlib.Path(_tf.mkdtemp())
+        g = lambda *a: _sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True,
+                               capture_output=True, text=True).stdout.strip()
+        g("init", "-q")
+        (d / ".migration/returns").mkdir(parents=True)
+        (d / ".migration/returns/173.afs-migrator.yaml").write_text(ret or self.RET)
+        g("add", "-A")
+        g("commit", "-qm", "173 (#174)")
+        landing = g("rev-parse", "HEAD")
+        states = states or {}
+
+        def gh(path, *a, **k):
+            last = path.rsplit("/", 1)[1]
+            if "/issues/" in path and last.isdigit():
+                n = int(last)
+                parent = self.PARENTS.get(n)
+                state, reason = states.get(n, ("closed", "completed"))
+                return {"number": n, "state": state, "state_reason": reason,
+                        "parent_issue_url": f"https://api.github.com/repos/o/r/issues/{parent}" if parent else None}
+            if "/pulls/" in path and last.isdigit():
+                return {"number": int(last), "body": " ".join(f"Fixes #{c}" for c in closes)}
+            return []
+        cwd = _os.getcwd()
+        _os.chdir(d)
+        try:
+            with mock.patch.object(ticket_guard, "gh", side_effect=gh), \
+                    mock.patch.object(ticket_guard, "_issue_is_slice_epic", side_effect=lambda repo, n: n == 70), \
+                    mock.patch.object(ticket_guard, "_landed_pull", side_effect=lambda repo, n: landing), \
+                    mock.patch.object(ticket_guard, "_valid_return", side_effect=lambda text, path: _yaml.safe_load(text)):
+                return ticket_guard.completed_evidence_problems(
+                    "o/r", issue, {"pull_requests": [174], "returns": [".migration/returns/173.afs-migrator.yaml"]},
+                    notice=lambda m: None)
+        finally:
+            _os.chdir(cwd)
+
+    def test_a_ticket_is_proven_by_its_continuations_passing_return(self):
+        self.assertEqual(self.evidence(), [])
+
+    def test_two_levels_down_counts_too(self):
+        ret = self.RET.replace("o/r#173", "o/r#161")
+        self.assertEqual(self.evidence(issue=132, closes=(161,), ret=ret), [])
+
+    def test_a_pr_closing_a_continuation_below_the_lower_end_counts(self):
+        """#95 → #120 (the return names #120), landed by PR #124, which closes #123, a sub-issue of #120."""
+        ret = self.RET.replace("o/r#173", "o/r#120")
+        self.assertEqual(self.evidence(issue=95, closes=(123,), ret=ret), [])
+        self.assertTrue(self.evidence(issue=95, closes=(123,), ret=ret, states={123: ("closed", "not_planned")}))
+
+    def test_an_open_link_in_the_chain_breaks_it(self):
+        self.assertTrue(self.evidence(states={173: ("open", None)}))
+
+    def test_the_pr_must_close_the_continuation(self):
+        self.assertTrue(self.evidence(closes=(999,)))
+
+    def test_an_unrelated_ticket_is_not_proven(self):
+        self.assertTrue(self.evidence(issue=180))
+
+    def test_a_ledger_only_characterizer_return_passes(self):
+        doc = {"role": "afs-characterizer", "ticket": "166", "suite": None, "ledger_updated": ["books.create.get"],
+               "quirk_tickets": []}
+        self.assertIsNone(ticket_guard._role_outcome_problem(doc))
+        self.assertIsNotNone(ticket_guard._role_outcome_problem(dict(doc, ledger_updated=[])))
+        self.assertIsNotNone(ticket_guard._role_outcome_problem(dict(doc, handoff=".migration/handoffs/166.md")))
+        self.assertIsNotNone(ticket_guard._role_outcome_problem(dict(doc, suite={"cases": 3, "passing": 1})))

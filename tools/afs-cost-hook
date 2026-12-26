@@ -309,9 +309,28 @@ def main(argv=None):
                                                    "count": 1})
     out = pathlib.Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    path = out / f"{sid}.json"
+    path = record_path(out, sid)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return 0
+
+
+def tracked(path):
+    return subprocess.run(["git", "ls-files", "--error-unmatch", str(path)], capture_output=True).returncode == 0
+
+
+def record_path(out, sid):
+    """`<session>.json`, unless an earlier PR committed it (a resumed long-lived session: the local orchestrator).
+    Records are append-only (ADR-0021), and rewriting a committed one put a modified record on the orchestrator's
+    handoff branch, which afs-preflight refused (M7 run 57). Then the resumed session's snapshot goes to an untracked
+    `<session>.<UTC>.json`, the same one for the rest of the session."""
+    path = out / f"{sid}.json"
+    try:
+        if not tracked(path):
+            return path
+        mine = [p for p in sorted(out.glob(f"{sid}.*.json")) if not tracked(p)]
+        return mine[-1] if mine else out / f"{sid}.{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.json"
+    except OSError:                  # no git: the plain record
+        return path
 
 
 if __name__ == "__main__":
