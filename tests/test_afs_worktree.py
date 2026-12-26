@@ -61,3 +61,4 @@ class WorktreeTest(unittest.TestCase):
         r = self.run_tool("add", str(self.tmp / "audit3"), "--commit", git(self.repo, "rev-parse", "HEAD"))
         self.assertEqual(r.returncode, 1)
         self.assertIn("isn't ignored", r.stderr)
+        self.assertFalse((self.tmp / "audit3").exists(), "the refused worktree is removed (WSL review)")

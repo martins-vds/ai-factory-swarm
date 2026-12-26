@@ -55,6 +55,7 @@ def add(root, path, commit, branch=None):
     if want:
         (path / ".source").symlink_to(src.resolve(), target_is_directory=True)
         if git("check-ignore", "-q", ".source", cwd=path, check=False).returncode:
+            git("worktree", "remove", "--force", str(path), cwd=root, check=False)     # leave nothing behind
             print("afs-worktree: the .source link isn't ignored in the worktree (its .gitignore predates /.source); "
                   "re-pin the harness", file=sys.stderr)
             return 1
