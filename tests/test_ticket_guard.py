@@ -1705,3 +1705,24 @@ class ContinuationLineageTest(unittest.TestCase):
         self.assertIsNotNone(ticket_guard._role_outcome_problem(dict(doc, ledger_updated=[])))
         self.assertIsNotNone(ticket_guard._role_outcome_problem(dict(doc, handoff=".migration/handoffs/166.md")))
         self.assertIsNotNone(ticket_guard._role_outcome_problem(dict(doc, suite={"cases": 3, "passing": 1})))
+
+
+class GhCacheTest(unittest.TestCase):
+    """M7: reconcile_epic fetched the same issues and PRs thousands of times, one gh process each."""
+
+    def test_a_get_is_fetched_once_and_a_write_empties_the_cache(self):
+        calls = []
+
+        def run(cmd, input=None, capture_output=True, text=True):
+            calls.append(cmd)
+            return mock.Mock(returncode=0, stdout='{"number": 1, "labels": []}', stderr="")
+        ticket_guard._GET_CACHE.clear()
+        with mock.patch.object(ticket_guard.subprocess, "run", side_effect=run):
+            first = ticket_guard.gh("repos/o/r/issues/1")
+            first["labels"].append("mutated by a caller")
+            self.assertEqual(ticket_guard.gh("repos/o/r/issues/1"), {"number": 1, "labels": []})
+            self.assertEqual(len(calls), 1, "the second GET is served from the cache, unmutated")
+            ticket_guard.gh("repos/o/r/issues/1", "-X", "PATCH", data={"state": "open"})
+            ticket_guard.gh("repos/o/r/issues/1")
+            self.assertEqual(len(calls), 3, "a write empties the cache, so the next GET is fresh")
+        ticket_guard._GET_CACHE.clear()

@@ -26,7 +26,8 @@ fails while any remain unlinked.
 
 An entry the writer couldn't prove carries `needs_review: <why>`, and its missing fields are left empty, so
 `ticket_guard.py --reconcile-epic` fails until a person reviews and fills them in. Nothing is guessed. Review
-the file, then commit it. Exit 0 when every entry is proven, 1 when any needs review, 2 on a usage or API error.
+the file, then commit it: the check reads it from HEAD, not the working tree (until it's committed it reports
+"missing explicit disposition" for every ticket). Exit 0 when every entry is proven, 1 when any needs review, 2 on a usage or API error.
 """
 import argparse
 import pathlib
