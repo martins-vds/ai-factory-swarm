@@ -939,6 +939,15 @@ def _stacked_partner(return_path, repo, landed):
     return (doc, commits) if commits else None
 
 
+def _profile_approvers(profile=".migration/profile.yaml"):
+    import yaml
+    try:
+        doc = yaml.safe_load(git("show", f"HEAD:{profile}")) or {}
+    except (ValueError, yaml.YAMLError):
+        return []
+    return [a for a in ((doc.get("signoff") or {}).get("approvers") or []) if a]
+
+
 def _ruling_problem(repo, number, ruling, field="ruling", what="that rules it out"):
     """A withdrawn ticket's ruling, or a human check's comparison: the URL of a comment on that issue, written by a
     person (not a bot)."""
@@ -1099,6 +1108,12 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
                 # evidence. (The slice's sign-off is still the approver's review of the acceptance return.)
                 if issue.get("state") != "closed" or issue.get("state_reason") != "completed":
                     problems.append(f"#{number}: human-check disposition requires closure as completed")
+                # Only the check issue itself: ADR-0036 assigns it to a sign-off approver, so a work ticket (an
+                # agent's) can't skip its PR-and-return proof by being called a human check (WSL review of #413).
+                assigned = {a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict)}
+                if not assigned & set(_profile_approvers()):
+                    problems.append(f"#{number}: human-check disposition needs the issue assigned to a sign-off "
+                                    "approver (the profile's signoff.approvers), as a deferred human check is")
                 problem = _ruling_problem(repo, number, item.get("comparison"), field="comparison",
                                           what="the comparison that passed it")
                 if problem:

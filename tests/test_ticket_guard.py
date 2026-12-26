@@ -881,16 +881,19 @@ open_questions: []
                 self.assertEqual(result, 1, output)
                 self.assertIn(problem, output)
 
-    def human_check(self, *, state_reason="completed", comparison=None, comment=None):
+    def human_check(self, *, state_reason="completed", comparison=None, comment=None, assignee="approver"):
         url = "https://github.com/o/r/issues/3#issuecomment-777"
+        profile = self.root / ".migration/profile.yaml"
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        profile.write_text("signoff:\n  approvers: [approver]\n", encoding="utf-8")
         comment = comment or {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": "User"}}
         return self.run_reconciliation(
             [{"number": 3, "disposition": "human-check"}], {},
             report_issues=[{"number": 3, "disposition": "human-check",
                             "comparison": url if comparison is None else comparison,
-                            "note": f"{state_reason} {comparison} {comment}"}],
+                            "note": f"{state_reason} {comparison} {comment} {assignee}"}],
             labels=[{"number": 3, "title": "Human comparison", "state": "closed", "state_reason": state_reason,
-                     "labels": []}],
+                     "labels": [], "assignees": [{"login": assignee}]}],
             issue_details={777: comment})
 
     def test_a_human_check_closed_by_a_persons_comparison_is_recorded(self):
@@ -901,7 +904,8 @@ open_questions: []
                 ({"comparison": ""}, "needs `comparison:`"),
                 ({"comment": {"issue_url": "https://api.github.com/repos/o/r/issues/3", "user": {"type": "Bot"}}},
                  "is not a person's"),
-                ({"state_reason": "not_planned"}, "requires closure as completed")):
+                ({"state_reason": "not_planned"}, "requires closure as completed"),
+                ({"assignee": "Copilot"}, "assigned to a sign-off approver")):
             with self.subTest(problem=problem):
                 result, output, _ = self.human_check(**kwargs)
                 self.assertEqual(result, 1, output)
