@@ -1122,12 +1122,14 @@ class PrefixAliasTest(unittest.TestCase):
             {"id": "m2", "type": "endpoint", "name": "GET /api/books", "filePath": f, "tags": []},
             {"id": "m3", "type": "endpoint", "name": "POST books", "filePath": f, "tags": []},
             {"id": "m4", "type": "endpoint", "name": "GET books", "filePath": "src/Other.cs", "tags": []},
+            {"id": "r2", "type": "endpoint", "name": "GET /books", "filePath": f, "tags": tag},
             {"id": "t", "type": "table", "name": "Books", "filePath": "db", "tags": []}],
             "edges": [{"source": "m1", "target": "t", "type": "reads_from"},
                       {"source": "r", "target": "t", "type": "reads_from"}]}
         g = eg.Graph(doc)
         self.assertEqual(eg.drop_restated_endpoints(g), 2)
-        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["m3", "m4", "r", "t"],
+        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["m3", "m4", "r", "r2", "t"],
                          "another verb or another file stays")
-        self.assertEqual(g.doc["edges"], [{"source": "r", "target": "t", "type": "reads_from"}],
-                         "the dropped node's edge moves to the rule's node, once")
+        self.assertEqual(g.doc["edges"], [{"source": "r", "target": "t", "type": "reads_from"},
+                                          {"source": "r2", "target": "t", "type": "reads_from"}],
+                         "`GET books` restates `GET /books` exactly, so its edge moves there, not to /api/books")

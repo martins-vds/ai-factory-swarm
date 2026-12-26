@@ -197,13 +197,17 @@ def functions_route_prefix(path, root):
         d = d.parent
 
 
-def functions_route_prefixes(root, skip=(".source", ".git", "node_modules", "bin", "obj")):
-    """Every route prefix the target's Functions hosts declare (graph_gate: an endpoint restated without one)."""
-    out = set()
-    for h in pathlib.Path(root).rglob("host.json"):
-        if not any(part in skip for part in h.relative_to(root).parts):
-            out.add(host_route_prefix(h))
-    return out
+def functions_route_prefixes(root, skip=(".source", ".git", "node_modules", "bin", "obj", ".afs-local", "runs")):
+    """Every route prefix the target's Functions hosts declare (graph_gate: an endpoint restated without one). The
+    tracked host.json files when the target is a git checkout (WSL review of #418), else a walk that skips the
+    legacy source, build output and session folders."""
+    root = pathlib.Path(root)
+    import subprocess
+    r = subprocess.run(["git", "-C", str(root), "ls-files", "--", "host.json", "**/host.json"],
+                       capture_output=True, text=True)
+    found = [root / f for f in r.stdout.split()] if r.returncode == 0 else \
+        [h for h in root.rglob("host.json") if not any(part in skip for part in h.relative_to(root).parts)]
+    return {host_route_prefix(h) for h in found if h.is_file()}
 
 
 def project_dir(path, root):

@@ -116,21 +116,28 @@ def drop_restated_endpoints(g):
         if n.get("type") != "endpoint" or TAG in (n.get("tags") or []) or n.get("filePath") not in ruled:
             continue
         verb, path = _route(n.get("name"))
-        for (rverb, rpath), rid in ruled[n["filePath"]].items():
-            if rverb == verb and (rpath == path or re.fullmatch(r"/[^/]+" + re.escape(path), rpath)):
+        candidates = ruled[n["filePath"]]
+        exact = candidates.get((verb, path))                # an exact restatement first (WSL review of #418)
+        if exact:
+            replace[n["id"]] = exact
+            continue
+        for (rverb, rpath), rid in candidates.items():
+            if rverb == verb and re.fullmatch(r"/[^/]+" + re.escape(path), rpath):
                 replace[n["id"]] = rid
                 break
     if not replace:
         return 0
     g.doc["nodes"] = [n for n in nodes if n["id"] not in replace]
     g.nodes = {n["id"]: n for n in g.doc["nodes"]}
-    edges, keys = [], set()
-    for e in g.doc.get("edges") or []:
-        e = dict(e, source=replace.get(e["source"], e["source"]), target=replace.get(e["target"], e["target"]))
-        key = (e["source"], e["target"], e["type"])
-        if e["source"] != e["target"] and key not in keys:
-            keys.add(key)
-            edges.append(e)
+    edges = [e for e in g.doc.get("edges") or [] if e["source"] not in replace and e["target"] not in replace]
+    keys = {(e["source"], e["target"], e["type"]) for e in edges}
+    for e in g.doc.get("edges") or []:              # only the moved edges are de-duplicated (WSL review of #418)
+        if e["source"] in replace or e["target"] in replace:
+            e = dict(e, source=replace.get(e["source"], e["source"]), target=replace.get(e["target"], e["target"]))
+            key = (e["source"], e["target"], e["type"])
+            if e["source"] != e["target"] and key not in keys:
+                keys.add(key)
+                edges.append(e)
     g.doc["edges"] = edges
     g.edge_keys = keys
     return len(replace)
