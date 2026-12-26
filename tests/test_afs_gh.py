@@ -49,6 +49,27 @@ class Wrapper(unittest.TestCase):
         self.assertIn("token=none", r.stdout)
         self.assertIn("no Issues: Read and write permission", r.stderr)
 
+    def test_an_issue_a_person_closed_isnt_reopened_by_the_session(self):
+        """M7 run 56: the orchestrator reopened #167, which the operator had closed with a ruling after the prompt."""
+        fake = self.d / "gh"
+        fake.write_text('#!/bin/sh\nif [ "$1" = api ] && [ "$2" = repos/o/r/issues/167 ]; then echo "$FAKE_ISSUE"; '
+                        'exit 0; fi\necho "gh $* token=${GH_TOKEN:-none}"\n')
+        person = json.dumps({"state": "closed", "closed_at": "2026-12-25T22:20:52Z",
+                             "closed_by": {"login": "martins-vds", "type": "User"}})
+        for args in (("issue", "reopen", "167", "--repo", "o/r"),
+                     ("issue", "reopen", "https://github.com/o/r/issues/167", "--repo", "o/r"),
+                     ("api", "-X", "PATCH", "repos/o/r/issues/167", "-f", "state=open")):
+            r = self.run_gh(*args, FAKE_ISSUE=person)
+            self.assertEqual(r.returncode, 3, args)
+            self.assertIn("closed by martins-vds", r.stderr)
+            self.assertNotIn("token=", r.stdout, args)                   # never forwarded
+        bot = json.dumps({"state": "closed", "closed_by": {"login": "agent-factory-swarm[bot]", "type": "Bot"}})
+        r = self.run_gh("issue", "reopen", "167", "--repo", "o/r", FAKE_ISSUE=bot)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("gh issue reopen 167", r.stdout)                   # an agent's own close may be undone
+        r = self.run_gh("api", "-X", "PATCH", "repos/o/r/issues/167", "-f", "title=x", FAKE_ISSUE=person)
+        self.assertIn("token=none", r.stdout)                            # not a reopen
+
     def test_pr_create_without_the_app_is_refused_with_the_reason(self):
         r = self.run_gh("pr", "create", "--repo", "o/r")
         self.assertNotEqual(r.returncode, 0)
