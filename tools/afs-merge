@@ -9,7 +9,9 @@
 The operator decides that a PR merges; this tool decides how, and refuses the ways that went wrong:
 
 * **work** merges a work PR into the default branch through the merge API. It refuses when:
-  - the PR is a draft, closed, or targets another branch (a stacked PR: merge the one below it first);
+  - the PR is a draft, closed, or targets another branch (a stacked PR: merge the one below it first). A draft
+    whose session handed off and whose continuations have merged into its branch is marked ready instead, once
+    every check is green (M7 #180);
   - another open PR is stacked on it (merge or close that first; merging the bottom of a stack while PRs
     sit on it left them on a moved base, synthetic #123);
   - any check on its head hasn't finished green, or a workflow run waits for approval (the operator
@@ -104,6 +106,13 @@ def checks_green(repo, sha):
         raise Refused(f"'{VERIFIED}' isn't green")
 
 
+def continued_into(repo, head_ref):
+    """Merged continuation PRs into this branch (`afs-merge continuation` merges them with git, so GitHub shows
+    them merged into it): the sign that a handed-off session's work was finished by its sub-issues."""
+    return sorted(p["number"] for p in paged(f"repos/{repo}/pulls?state=closed&base={head_ref}&per_page=100")
+                  if p.get("merged_at") and p["base"]["ref"] == head_ref)
+
+
 def stacked_on(repo, head_ref, number):
     return [p["number"] for p in paged(f"repos/{repo}/pulls?state=open&per_page=100")
             if p["base"]["ref"] == head_ref and p["number"] != number]
@@ -114,8 +123,11 @@ def merge_work(repo, number, dry_run=False):
     default = api(f"repos/{repo}")["default_branch"]
     if pr.get("state") != "open":
         raise Refused(f"#{number} is {pr.get('state')}")
+    finished = []
     if pr.get("draft"):
-        raise Refused(f"#{number} is a draft; mark it ready for review first")
+        finished = continued_into(repo, pr["head"]["ref"])
+        if not finished:
+            raise Refused(f"#{number} is a draft; mark it ready for review first")
     if pr["base"]["ref"] != default:
         if pr["head"]["ref"].startswith("afs/recordings-"):
             raise Refused(f"#{number} is the record workflow's PR on `{pr['base']['ref']}`: merge it into that "
@@ -127,6 +139,16 @@ def merge_work(repo, number, dry_run=False):
         raise Refused(f"open PRs are stacked on #{number}: {', '.join(f'#{n}' for n in above)}. Merge "
                       f"(`afs-merge verifier`, `recordings` or `continuation`) or close them first")
     checks_green(repo, pr["head"]["sha"])
+    if finished:
+        # M7 #180: its session handed off, continuations finished the work into its branch, and the draft flag
+        # was all that stopped the merge. With every check green, lift it (and say so) rather than refuse.
+        note = (f"#{number} is a draft whose work continuations finished ({', '.join(f'#{n}' for n in finished)} "
+                f"merged into its branch) and every check is green")
+        if dry_run:
+            return f"{note}: it would be marked ready and merge into `{default}`"
+        subprocess.run(["gh", "pr", "ready", str(number), "--repo", repo], capture_output=True, text=True,
+                       check=True)
+        print(f"afs-merge: {note}; marked it ready for review")
     if dry_run:
         return f"#{number} would merge into `{default}`"
     try:
