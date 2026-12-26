@@ -894,6 +894,8 @@ class HumanCheckEpicCloseTest(unittest.TestCase):
 
         def tg_gh(endpoint, *args, **kwargs):
             if endpoint == "repos/o/r/issues/3":
+                if assignee is None:
+                    return {}                                   # the fetch came back empty
                 return {"number": 3, "state": "closed", "state_reason": "completed",
                         "assignees": [{"login": assignee}]}
             if endpoint == "repos/o/r/issues/comments/777":
@@ -916,3 +918,10 @@ class HumanCheckEpicCloseTest(unittest.TestCase):
         result, output = self.run_check(assignee="Copilot")
         self.assertEqual(result, 1, output)
         self.assertIn("assigned to a sign-off approver", output)
+
+    def test_a_failed_issue_fetch_says_so(self):
+        """WSL review of #416: an empty fetch read as "requires closure as completed"."""
+        result, output = self.run_check(assignee=None)
+        self.assertEqual(result, 1, output)
+        self.assertIn("couldn't be read", output)
+        self.assertNotIn("requires closure as completed", output)

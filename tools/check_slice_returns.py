@@ -219,8 +219,16 @@ def reconciled_attribution(repo, epic, required):
             continue
         if item["disposition"] == "human-check":
             # M7 #163: the human check has no return by design; its evidence is a person's comparison (#413)
-            problems = human_check_disposition_problems(repo, item["number"], item,
-                                                        gh(f"repos/{repo}/issues/{item['number']}") or {})
+            try:
+                issue = gh(f"repos/{repo}/issues/{item['number']}")
+            except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
+                issue, why = None, str(exc)
+            else:
+                why = "GitHub returned no issue"
+            if not isinstance(issue, dict) or issue.get("number") != item["number"]:
+                problems = [f"issue #{item['number']} couldn't be read ({why}), so its human check isn't verified"]
+            else:
+                problems = human_check_disposition_problems(repo, item["number"], item, issue)
         else:
             problems = completed_evidence_problems(repo, item["number"], item, notice=diagnostics.append)
         if problems:

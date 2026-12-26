@@ -102,6 +102,12 @@ What the M7 probe on ubuntu-latest showed:
   `FUNCTIONS_WORKER_RUNTIME: dotnet-isolated`.
 - `dotnet run` launches the host through Core Tools, so it needs them too (AZFW0100 without).
 - A route constraint like `{id:int}` answers 404 for a non-number (`/api/books/abc`) before the function runs.
-- **A local host doesn't enforce function keys.** A call with no key to an `AuthorizationLevel.Function` route got
-  200. So "a call without its key is refused" can't be a local spec case; check the `AuthorizationLevel` in review,
-  or in a deployed environment's smoke test.
+- **A local host doesn't enforce function keys** unless started with `func start --enableAuth`. A call with no key
+  to an `AuthorizationLevel.Function` route got 200 without it, so "a call without its key is refused" can't be a
+  spec case (replay runs the host without keys). The M7 stand-in proved it with a real-host test instead, with
+  `--enableAuth` on (401, nothing saved) and off (the normal answer), under an operator ruling. The ledger rule then
+  carries `no_spec` with `no_spec_ruling:` (ADR-0092 amendment). Accepting a valid key stays the platform's job.
+- **Real-host tests wait for the host.** A test that starts `func start` must wait until the host is listening and a
+  probe route answers before its first request. Without that wait, the first test to run failed on about one CI run in
+  three with a socket error about 5 s after start (M7 stand-in #201: a shared readiness helper). Give the wait a
+  deadline, and report the host's output when it times out.

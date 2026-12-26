@@ -54,3 +54,14 @@ allows it. A customer's code, names or schema never go into a fixture, a rule or
 per-rule counts on the source instead. `tools/stack_onboard.py` drafts the pack, its rule pack and fixtures in a
 harness clone, and checks every pack's rules against its fixtures in harness CI; the `afs-stack-onboarding` skill
 is the procedure.
+
+## Amendment (M7 follow-ups)
+- **Route prefix.** The Azure Functions pack reads the host's route prefix through a new built-in,
+  `{functions_route_prefix}`: `/api/`, or the nearest host.json's `extensions.http.routePrefix`, or `/` when that is
+  empty. Before, `/api` was hard-coded.
+- **A model's restated endpoints.** Understand Anything (a model) added copies of the pack's endpoints without the
+  prefix (`GET /books`, `GET books`), and differently on each build of an identical tree. The ownership gate failed
+  on them twice (stand-in runs 51934179835 and 52006156945). `enrich_graph` now drops a model endpoint that restates
+  a rule pack's endpoint from the same file (the same verb and route, or the route without its first segment), and
+  moves its edges to the rule's node. On run 52006156945's graph, 5 were dropped, leaving 5 owned and 0 unowned.
+  `graph_gate.prefix_alias` stays as a second net, now limited to the prefixes the target's host.json files declare.
