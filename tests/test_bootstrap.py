@@ -865,3 +865,12 @@ class SourceSymlinkIgnoreTest(unittest.TestCase):
         (d / "real").mkdir()
         (d / ".source").symlink_to(d / "real")
         self.assertEqual(_sp.run(["git", "-C", str(d), "check-ignore", "-q", ".source"]).returncode, 0)
+
+
+class InstalledToolsTest(unittest.TestCase):
+    def test_every_afs_tool_is_installed_or_declared_harness_only(self):
+        """M7 #195: afs-worktree was added to tools/ and named in a skill, but HARNESS_TOOLS didn't list it, so the
+        re-pin didn't install it and the next session would have looked for a missing tool."""
+        names = {p.name for p in (ROOT / "tools").glob("afs-*")}
+        missing = sorted(names - set(bootstrap.HARNESS_TOOLS) - bootstrap.HARNESS_ONLY)
+        self.assertEqual(missing, [], "add each to HARNESS_TOOLS, or to HARNESS_ONLY if targets never run it")
