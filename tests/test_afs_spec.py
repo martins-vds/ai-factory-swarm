@@ -138,7 +138,20 @@ class SpecTest(unittest.TestCase):
         (self.root / "ledger/fees.calculation.yaml").write_text(yaml.safe_dump(ledger))
         problems = [p for p in self.check(require=True) if "fee-25-cents-a-day" in p]
         self.assertEqual(len(problems), 1)
-        self.assertIn("only proof is a spec case", problems[0])
+        self.assertIn("an interface rule's proof is a spec case", problems[0])
+        # M7: the Functions host's key check is enforced by the host and replay runs it without keys; a ruling
+        # naming its other proof (a host test) excuses it, and `afs-spec rulings` checks that ruling.
+        for r in ledger["rules"]:
+            if r["id"] == "fee-25-cents-a-day":
+                r["no_spec_ruling"] = "o/r#165"
+        (self.root / "ledger/fees.calculation.yaml").write_text(yaml.safe_dump(ledger))
+        self.assertFalse(any("fee-25-cents-a-day" in p for p in self.check(require=True)), "ruled: excused")
+        self.assertIn("o/r#165", sp.spec_rulings(str(self.root / "spec"), str(self.root / "ledger")))
+        for r in ledger["rules"]:
+            if r["id"] == "fee-25-cents-a-day":
+                r["no_spec_ruling"] = "see the host test"                 # not a ruling reference
+        (self.root / "ledger/fees.calculation.yaml").write_text(yaml.safe_dump(ledger))
+        self.assertTrue(any("fee-25-cents-a-day" in p for p in self.check(require=True)))
 
     def test_examples_expand_with_the_background_and_run_through_the_adapter(self):
         cases = sp.expand(yaml.safe_load(self.path.read_text()), "late-fees.yaml")
