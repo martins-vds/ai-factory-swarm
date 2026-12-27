@@ -285,6 +285,17 @@ class SchemaTest(AdoptedTarget):
         self.assertEqual(cols["Title"]["attributes"], ["[Required]", "[StringLength(200)]"])
         self.assertEqual(cols["CreatedDate"]["type"], "DateTime")
 
+    def test_a_baseline_with_empty_data_files_still_finds_the_schema(self):
+        """WSL on #428: adopt's baseline (written before this fix) has `data.files: []`; the schema is found from
+        the adoption commit by its tables alone."""
+        self.assertEqual(self.adopt().returncode, 0)
+        doc = adoption.load()
+        doc["data"]["files"] = []
+        t = adoption.schema(".", None, doc)["tables"][0]
+        self.assertEqual([f["path"] for f in t["files"]], ["src/App/Book.cs", "src/App/CatalogContext.cs"])
+        self.assertTrue(all(f["blob"] for f in t["files"]))
+        self.assertEqual([c["name"] for c in t["columns"]], ["Id", "Title", "CreatedDate"])
+
     def test_changes_since_adoption_are_listed(self):
         self.assertEqual(self.adopt().returncode, 0)
         git(self.d, "add", "-A")
