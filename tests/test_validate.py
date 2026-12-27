@@ -82,6 +82,34 @@ class ThresholdTest(unittest.TestCase):
         self.assertEqual(errs, [])
 
 
+class TierAUsedTest(unittest.TestCase):
+    """ADR-0005, M7 adopt#16: with tier A available, a Characterizer return at tier B says why."""
+    def errs(self, tier, **doc):
+        import tempfile
+        d = pathlib.Path(tempfile.mkdtemp())
+        if tier:
+            (d / "capabilities.yaml").write_text(f"characterization: {{tier: {tier}}}\n")
+        out = []
+        validate_mod.check_tier_a_used(d, d / "returns/x.yaml",
+                                       {"role": "afs-characterizer", "tier_used": {"A": 0, "B": 2, "C": 0}, **doc}, out)
+        return out
+
+    def test_tier_b_when_the_migration_has_a_is_rejected(self):
+        out = self.errs("A")
+        self.assertEqual(len(out), 1)
+        self.assertIn("tier_a_skipped", out[0])
+        self.assertTrue(self.errs("A", tier_a_skipped="  "))
+
+    def test_a_reason_tier_a_used_or_no_tier_a_passes(self):
+        self.assertEqual(self.errs("A", tier_a_skipped="no HTTP boundary: a batch job with no input file"), [])
+        self.assertEqual(self.errs("A", tier_used={"A": 3, "B": 0, "C": 0}), [])
+        self.assertEqual(self.errs("B"), [])
+        self.assertEqual(self.errs(None), [])
+        out = []
+        validate_mod.check_tier_a_used(pathlib.Path("."), "r.yaml", {"role": "afs-migrator"}, out)
+        self.assertEqual(out, [])
+
+
 class TierAttemptTest(unittest.TestCase):
     """ADR-0005 amendment: tier C only after the tier-B recipe was tried (SY-01B rated a source C from a failed
     `mvn package` alone, though its tested code compiles from source)."""
