@@ -515,6 +515,34 @@ def check(spec_dir, ledger_dir, require=False):
                     "and replay can't exercise it, give `no_spec` and `no_spec_ruling:`, the ruling naming its "
                     "other proof)" if rule in interface else
                     ", or a `no_spec` reason on the rule in the ledger"))
+    return problems + divergence_problems(spec_dir, ledger_dir)
+
+
+def divergence_problems(spec_dir, ledger_dir):
+    """Each ledger `divergences` entry names a case that exists, in its own capability, and, when it gives `title`,
+    the case at that position still has it. Case ids are positional, so an entry left behind after cases moved could
+    otherwise mask a different real failure (WSL on #434)."""
+    titles = {}
+    for path in spec_files(spec_dir):
+        try:
+            for c in expand(load(path), path, pathlib.Path(spec_dir).resolve().parent.parent):
+                titles.setdefault(c["id"], (c["capability"], c["title"]))
+        except (SpecError, ValueError, KeyError, TypeError):
+            continue
+    problems = []
+    for f in sorted(pathlib.Path(ledger_dir).glob("*.yaml")):
+        doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        cap = str(doc.get("id") or f.stem)
+        for d in doc.get("divergences") or []:
+            ref = str((d or {}).get("case") if isinstance(d, dict) else d)
+            hits = [i for i in titles if i == ref or i.endswith("/" + ref)]
+            if not hits:
+                problems.append(f"{f}: divergence {ref} names no case in the spec; fix the id or remove the entry")
+            elif titles[hits[0]][0] != cap:
+                problems.append(f"{f}: divergence {ref} is a case of {titles[hits[0]][0]}, not {cap}")
+            elif isinstance(d, dict) and d.get("title") and d["title"] != titles[hits[0]][1]:
+                problems.append(f"{f}: divergence {ref} says {d['title']!r}, but that case is now "
+                                f"{titles[hits[0]][1]!r}: the cases moved; point it at the right one")
     return problems
 
 
@@ -901,9 +929,27 @@ def adapter_for(name, gateways=None):
     raise SpecError(f"no spec adapter {name!r} (the stack pack's profile names one under spec.adapter)")
 
 
-def run_cases(cases, adapter, pending=(), fail_fast=False):
+def diverged_ids(cases, ledger_dir):
+    """Case ids an adopted capability's ledger lists as known divergences (`divergences: [{case: <file>#<n>, reason,
+    ruling}]`): a Characterizer found the adopted code doesn't do what the case says, and the next Migrator ticket
+    fixes it (M7, adopt#35). Only while the capability is `adopted`; `validate.py` refuses divergences on `migrated`."""
+    out = set()
+    for c in cases:
+        if ledger_status(ledger_dir, c["capability"]) != "adopted":
+            continue
+        for d in ledger_field(ledger_dir, c["capability"], "divergences") or []:
+            ref = str((d or {}).get("case") if isinstance(d, dict) else d)
+            title = d.get("title") if isinstance(d, dict) else None
+            if (c["id"] == ref or c["id"].endswith("/" + ref)) and (not title or title == c["title"]):
+                out.add(c["id"])          # a title that no longer matches masks nothing (divergence_problems says so)
+    return out
+
+
+def run_cases(cases, adapter, pending=(), fail_fast=False, diverged=()):
     """Run each case; a case whose capability is in `pending` is recorded as pending, not run. With `fail_fast`, stop
-    at the first failing case (a spec mutant is killed by one: C# spec mutation, ADR-0063 amendment)."""
+    at the first failing case (a spec mutant is killed by one: C# spec mutation, ADR-0063 amendment). A case in
+    `diverged` still runs: failing, it is recorded as diverged (not failed, and no fail-fast stop); passing, it is a
+    failure, since the divergence was fixed and the ledger must drop it."""
     results = [{"id": c["id"], "title": c["title"], "capability": c["capability"], "rules": c["rules"],
                 "passed": None, "pending": True, "failures": []} for c in cases if c["capability"] in pending]
     cases = [c for c in cases if c["capability"] not in pending]
@@ -914,9 +960,16 @@ def run_cases(cases, adapter, pending=(), fail_fast=False):
         stack.callback(adapter.teardown)
         for case in cases:
             failed = run_property(case, adapter) if case.get("property") else run_one(case, adapter)
-            results.append({"id": case["id"], "title": case["title"], "capability": case["capability"],
-                            "rules": case["rules"], "passed": not failed, "failures": failed})
-            if failed and fail_fast:
+            row = {"id": case["id"], "title": case["title"], "capability": case["capability"],
+                   "rules": case["rules"], "passed": not failed, "failures": failed}
+            if case["id"] in diverged:
+                if failed:
+                    row.update(passed=None, diverged=True)
+                else:
+                    row.update(passed=False, failures=["divergence fixed: the case passes now; remove it from the "
+                                                       "capability's ledger `divergences`"])
+            results.append(row)
+            if row["passed"] is False and fail_fast:
                 break
     return results
 
@@ -1022,6 +1075,8 @@ def mark(result):
         return "not run yet"
     if result.get("pending"):
         return "⏳ not built yet"
+    if result.get("diverged"):
+        return "⚠️ known divergence in the adopted code (ledger `divergences`)"
     return "✅ passed" if result["passed"] else "❌ failed"
 
 
@@ -1136,7 +1191,8 @@ def main(argv=None):
             print(f"afs-spec: the {type(adapter).__name__} doesn't record exchanges; --exchanges is ignored")
         if recording:
             adapter.exchanges = []
-        results = run_cases(cases, adapter, pending, fail_fast=a.fail_fast)
+        diverged = diverged_ids(runnable, a.ledger)
+        results = run_cases(cases, adapter, pending, fail_fast=a.fail_fast, diverged=diverged)
         if recording:
             ex = pathlib.Path(a.exchanges)
             ex.parent.mkdir(parents=True, exist_ok=True)
@@ -1149,7 +1205,8 @@ def main(argv=None):
         for r in results:
             if r.get("pending"):
                 continue
-            print(f"{'PASS' if r['passed'] else 'FAIL'} {r['id']}: {r['title']}")
+            print(f"{'DIVG' if r.get('diverged') else 'PASS' if r['passed'] else 'FAIL'} {r['id']}: {r['title']}"
+                  + (" (a known divergence in adopted code: the ledger's `divergences`)" if r.get("diverged") else ""))
             for f in r["failures"]:
                 print("    " + f.replace("\n", "\n    "))
         out = pathlib.Path(a.results)
@@ -1158,7 +1215,10 @@ def main(argv=None):
                                    "results": results}, indent=1) + "\n", encoding="utf-8")
         failed = sum(r["passed"] is False for r in results)
         waiting = sum(bool(r.get("pending")) for r in results)
+        divg = sum(bool(r.get("diverged")) for r in results)
         line = f"AFS-RESULT gate=spec cases={len(results) - waiting} failed={failed} pending={waiting}"
+        if divg:
+            line += f" diverged={divg}"
         if pending:                                    # validate.py: a ticket's own capability can't be pending
             line += " pending_caps=" + ",".join(sorted(pending))
         print(line)

@@ -37,6 +37,9 @@ approval: { by: <human>, ref: org/repo#131, reason: … }   # required for defer
 
 ## Rules (enforced by the schema)
 - `migrated` needs `target.components` and at least one `evidence` item, and verification ≠ `pending`.
+- `divergences` (only on `adopted`): spec cases the adopted code fails, `{case: <file>.yaml#<n>, reason, ruling}`.
+  The Characterizer adds them; the Migrator that fixes one removes it in the same PR (afs-migration-contract →
+  references/adoption.md).
 - `deferred`, `replaced`, `dropped` and `review-only` need a human `approval`. Never fill it yourself:
   link the ticket where a human decided.
 - `characterized` / `spec-derived` need `characterization_tier`.

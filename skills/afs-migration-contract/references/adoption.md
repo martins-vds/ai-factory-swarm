@@ -22,7 +22,10 @@ from it: `afs-adopt status` lists the unowned adopted entry points, the unmeasur
   - a Characterizer ticket: record the legacy behaviour and write the customer spec. The target already exists, so
     run the spec against it (`afs-spec run`) before finishing, as the PR check will. Each case starts from the
     profile's `spec.serve.reset` state, which may seed rows (adopt#16: list cases that assumed an empty database
-    failed on CI). A case that fails against the adopted code is a finding, not a spec to bend;
+    failed on CI). A case that fails against the adopted code is a finding, not a spec to bend: list it in the
+    capability's ledger `divergences: [{case: <file>.yaml#<n>, reason, ruling}]`. `afs-spec run` then reports it as
+    diverged, not failed, while the capability is `adopted`; the Migrator ticket fixes it and removes the entry in
+    the same PR (a listed case that passes fails the run), and `migrated` with divergences is refused (adopt#35);
   - one Migrator ticket per capability group, in `mode: adopt`: run the spec, the tests and the gates against the
     existing code, and fix only what fails;
   - the Verifier, then acceptance.
