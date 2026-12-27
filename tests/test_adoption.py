@@ -237,3 +237,77 @@ class FollowupTest(AdoptedTarget):
         r = self.status(env=dict(os.environ, AFS_GRAPH_TARGET_DIR=str(empty)))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("AFS-RESULT gate=adoption", r.stdout)
+
+
+ENTITY = """using System.ComponentModel.DataAnnotations;
+namespace App;
+public sealed class Book
+{
+    public int Id { get; set; }
+    [Required]
+    [StringLength(200)]
+    public string Title { get; set; } = null!;
+    public DateTime CreatedDate { get; set; }
+}
+"""
+CONTEXT = """using Microsoft.EntityFrameworkCore;
+namespace App;
+public class CatalogContext : DbContext
+{
+    public DbSet<Book> Books { get; set; } = null!;
+}
+"""
+
+
+class SchemaTest(AdoptedTarget):
+    """WSL on adopt#25: the app created its schema at runtime (a DbContext and an entity, no migrations), so
+    `data.files` was empty and the Migrator had nothing to check the ported schema against."""
+
+    def setUp(self):
+        super().setUp()
+        (self.d / "src/App/Data/Migrations/20240101_Init.cs").unlink()
+        (self.d / "src/App/Book.cs").write_text(ENTITY)
+        (self.d / "src/App/CatalogContext.cs").write_text(CONTEXT)
+        (self.d / ".migration/profile.yaml").write_text(
+            yaml.safe_dump({"graph": {"enrich": {"target": ["azure-functions", "efcore"]}}}))
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-qm", "runtime schema")
+
+    def test_the_entity_and_context_are_inventoried_and_their_columns_printed(self):
+        self.assertEqual(self.adopt().returncode, 0, self.adopt().stderr)
+        doc = adoption.load()
+        self.assertEqual(doc["data"]["tables"], ["Book"])
+        self.assertEqual(doc["data"]["files"], ["src/App/Book.cs", "src/App/CatalogContext.cs"])
+        s = adoption.schema(".", None, doc)
+        self.assertEqual(s["rev"], doc["adopted_at"])
+        cols = {c["name"]: c for c in s["tables"][0]["columns"]}
+        self.assertEqual(list(cols), ["Id", "Title", "CreatedDate"])
+        self.assertEqual(cols["Title"]["attributes"], ["[Required]", "[StringLength(200)]"])
+        self.assertEqual(cols["CreatedDate"]["type"], "DateTime")
+
+    def test_a_baseline_with_empty_data_files_still_finds_the_schema(self):
+        """WSL on #428: adopt's baseline (written before this fix) has `data.files: []`; the schema is found from
+        the adoption commit by its tables alone."""
+        self.assertEqual(self.adopt().returncode, 0)
+        doc = adoption.load()
+        doc["data"]["files"] = []
+        t = adoption.schema(".", None, doc)["tables"][0]
+        self.assertEqual([f["path"] for f in t["files"]], ["src/App/Book.cs", "src/App/CatalogContext.cs"])
+        self.assertTrue(all(f["blob"] for f in t["files"]))
+        self.assertEqual([c["name"] for c in t["columns"]], ["Id", "Title", "CreatedDate"])
+
+    def test_changes_since_adoption_are_listed(self):
+        self.assertEqual(self.adopt().returncode, 0)
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-qm", "setup")
+        doc = adoption.load()
+        (self.d / "src/App/Book.cs").write_text(ENTITY.replace("200", "100").replace(
+            "    public DateTime CreatedDate { get; set; }\n", "    public bool IsActive { get; set; }\n"))
+        git(self.d, "commit", "-qam", "port")
+        changes = adoption.schema_changes(adoption.schema(".", None, doc), adoption.schema(".", "HEAD", doc))
+        self.assertEqual(changes, ["Book.CreatedDate: removed", "Book.IsActive: added (bool)",
+                                   "Book.Title: string ['[Required]', '[StringLength(200)]'] -> "
+                                   "string ['[Required]', '[StringLength(100)]']"])
+        out = subprocess.run([sys.executable, str(ROOT / "tools/afs-adopt"), "schema", "--against", "HEAD"],
+                             cwd=self.d, capture_output=True, text=True).stdout
+        self.assertIn("AFS-RESULT gate=adoption-schema tables=1 changes=3", out)

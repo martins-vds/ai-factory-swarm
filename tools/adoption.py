@@ -118,8 +118,9 @@ def claimed_files(plan_dir=".migration/plan"):
     return out
 
 
-def blob_at(rev, path):
-    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}:{path}"], capture_output=True, text=True)
+def blob_at(rev, path, root=None):
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}:{path}"], capture_output=True, text=True,
+                       cwd=root)
     return r.stdout.strip() if r.returncode == 0 else None
 
 
@@ -146,6 +147,107 @@ def _tracked(rev, root="."):
         if len(parts) == 3 and parts[1] == "blob" and not path.startswith(NOT_TARGET):
             out.append((path, parts[2]))
     return out
+
+
+SOURCE_EXT = (".cs", ".vb", ".fs", ".java", ".kt", ".py", ".ts", ".js", ".rb", ".go", ".php")
+
+
+def _git(root, *args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=root)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def schema_files(root, rev, tables):
+    """Files at `rev` that define each table: the file declaring the entity type (`class|record|struct <T>`) and,
+    for EF, the context exposing it (`DbSet<T>`). Inventoried as data files, so the baseline names its schema
+    even when the app has no migrations or SQL (M7, WSL on adopt#25: `data.files` was empty; the schema was a
+    DbContext and an entity class, created at runtime)."""
+    out = {}
+    for t in tables:
+        found = set()
+        for pattern in (rf"\b(class|record|struct)\s+{re.escape(t)}\b", rf"DbSet<\s*{re.escape(t)}\s*>"):
+            for line in _git(root, "grep", "-l", "-E", pattern, rev, "--").splitlines():
+                path = line.split(":", 1)[1] if ":" in line else line
+                if path.endswith(SOURCE_EXT) and not path.startswith(NOT_TARGET):
+                    found.add(path)
+        out[t] = sorted(found)
+    return out
+
+
+def columns(text, entity):
+    """The entity's properties in C#: name, type and attributes (tree-sitter), or None for another language."""
+    try:
+        import tree_sitter
+        import tree_sitter_c_sharp
+    except ImportError:
+        return None
+    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_c_sharp.language()))
+    src = text.encode("utf-8")
+    tree = parser.parse(src)
+    cols = []
+
+    def walk(node):
+        if node.type in ("class_declaration", "record_declaration", "struct_declaration"):
+            name = node.child_by_field_name("name")
+            if name is not None and src[name.start_byte:name.end_byte].decode() == entity:
+                body = node.child_by_field_name("body")
+                for m in (body.named_children if body is not None else []):
+                    if m.type != "property_declaration":
+                        continue
+                    typ, nm = m.child_by_field_name("type"), m.child_by_field_name("name")
+                    attrs = [" ".join(src[a.start_byte:a.end_byte].decode().split())
+                             for a in m.named_children if a.type == "attribute_list"]
+                    cols.append({"name": src[nm.start_byte:nm.end_byte].decode(),
+                                 "type": src[typ.start_byte:typ.end_byte].decode(), "attributes": attrs})
+                return
+        for c in node.named_children:
+            walk(c)
+    walk(tree.root_node)
+    return cols
+
+
+def schema(root=".", rev=None, doc=None):
+    """The schema as the code at `rev` (default: the adoption commit) defines it, for each inventoried table:
+    its defining files with their blobs, and the entity's columns where the language is parsed (C#). What a fluent
+    configuration (`OnModelCreating`) sets shows only as the context file's blob."""
+    doc = doc or load(pathlib.Path(root) / ADOPTION) or {}
+    rev = rev or doc.get("adopted_at")
+    tables = (doc.get("data") or {}).get("tables") or []
+    out = []
+    for t, files in schema_files(root, rev, tables).items():
+        cols, cols_from = None, None
+        entries = []
+        for f in files:
+            entries.append({"path": f, "blob": blob_at(rev, f, root)})
+            if f.endswith(".cs") and cols is None:
+                found = columns(_git(root, "show", f"{rev}:{f}"), t)
+                if found:
+                    cols, cols_from = found, f
+        out.append({"table": t, "files": entries, "columns": cols, "columns_from": cols_from})
+    return {"rev": rev, "tables": out}
+
+
+def schema_changes(before, after):
+    """Column differences between two `schema()` results: added, removed and changed (type or attributes)."""
+    changes = []
+    old = {t["table"]: t for t in before["tables"]}
+    for t in after["tables"]:
+        o = old.get(t["table"]) or {"columns": [], "files": []}
+        oc = {c["name"]: c for c in o.get("columns") or []}
+        nc = {c["name"]: c for c in t.get("columns") or []}
+        for n in sorted(set(oc) - set(nc)):
+            changes.append(f"{t['table']}.{n}: removed")
+        for n in sorted(set(nc) - set(oc)):
+            changes.append(f"{t['table']}.{n}: added ({nc[n]['type']})")
+        for n in sorted(set(oc) & set(nc)):
+            if (oc[n]["type"], oc[n]["attributes"]) != (nc[n]["type"], nc[n]["attributes"]):
+                changes.append(f"{t['table']}.{n}: {oc[n]['type']} {oc[n]['attributes']} -> "
+                               f"{nc[n]['type']} {nc[n]['attributes']}")
+        ob = {f["path"]: f["blob"] for f in o.get("files") or []}
+        for f in t.get("files") or []:
+            if f["path"] in ob and ob[f["path"]] != f["blob"] and f["path"] != t.get("columns_from"):
+                changes.append(f"{f['path']}: changed (fluent configuration is not parsed; read the diff)")
+    return changes
 
 
 def inventory(root=".", rev="HEAD", packs=(), harness_commit=None, rules_dir=None, today=None):
@@ -178,6 +280,9 @@ def inventory(root=".", rev="HEAD", packs=(), harness_commit=None, rules_dir=Non
         "date": (today or datetime.date.today()).isoformat(),
         "entry_points": [{"verb": v or None, "route": r, "file": f} for v, r, f in sorted(entries)],
         "files": [{"path": p, "blob": b} for p, b in files],
-        "data": {"files": [p for p, _ in files if DATA.search(p)], "tables": sorted(t for t in tables if t)},
+        "data": {"files": sorted({p for p, _ in files if DATA.search(p)}
+                                 | {f for fs in schema_files(root, commit, sorted(t for t in tables if t)).values()
+                                    for f in fs}),
+                 "tables": sorted(t for t in tables if t)},
         "tests": [p for p, _ in files if TEST.search(p)],
     }

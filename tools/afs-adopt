@@ -3,6 +3,7 @@
 
   afs-adopt inventory [--profile .migration/profile.yaml] [--force-dirty]   (at the checked-out commit)
   afs-adopt status    [--profile .migration/profile.yaml]
+  afs-adopt schema    [--rev REV] [--against REV2]
 
 `inventory` writes `.migration/adoption.yaml`, the baseline, once, in the setup PR (bootstrap.py --adopt runs it).
 - **Entry points:** from the target's graph rule packs (the profile's `graph.enrich.target` entries that are rule
@@ -15,6 +16,12 @@ tree has uncommitted target changes (the baseline must be a commit).
 `status` lists what is still unverified: inventoried entry points no slice owns, and inventoried files still exactly
 as adopted and in no plan ticket. Ledger entries the Analyst gives status `adopted` are listed too. Run it to see how
 much adoption is left; it changes nothing.
+
+`schema` prints the schema as the adopted code defines it, for each inventoried table: the files that define it
+(the entity's declaration, and an EF context's `DbSet<T>`) with their blobs, and the entity's columns (C#: name, type,
+attributes). `--rev` defaults to the adoption commit. `--against HEAD` lists the column changes since, which is
+what an adoption Migrator checks the ported schema against (references/adoption.md). A fluent configuration shows only
+as its file's blob: a changed blob means read the diff.
 
 Exit 0 done, 1 refused (the reason is printed), 2 usage.
 """
@@ -135,6 +142,32 @@ def cmd_status(a):
     return 0
 
 
+def cmd_schema(a):
+    import adoption
+    doc = adoption.load()
+    if not doc:
+        print("afs-adopt: no adoption baseline; this migration was started by the harness")
+        return 1
+    base = adoption.schema(".", a.rev, doc)
+    for t in base["tables"]:
+        print(f"{t['table']} (at {base['rev'][:12]})")
+        for f in t["files"]:
+            print(f"  defined in {f['path']} ({(f['blob'] or 'missing')[:12]})")
+        if t["columns"] is None:
+            print("  columns: not parsed for this language; read the files above")
+        for c in t["columns"] or []:
+            print(f"  - {c['name']}: {c['type']}" + (f"  {' '.join(c['attributes'])}" if c["attributes"] else ""))
+    if not a.against:
+        print(f"AFS-RESULT gate=adoption-schema tables={len(base['tables'])}")
+        return 0
+    changes = adoption.schema_changes(base, adoption.schema(".", a.against, doc))
+    print(f"changes {base['rev'][:12]} -> {a.against}: {len(changes)}")
+    for c in changes:
+        print(f"  - {c}")
+    print(f"AFS-RESULT gate=adoption-schema tables={len(base['tables'])} changes={len(changes)}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -143,8 +176,11 @@ def main(argv=None):
     inv.add_argument("--force-dirty", action="store_true", help="inventory despite uncommitted target changes")
     st = sub.add_parser("status")
     st.add_argument("--profile", default=".migration/profile.yaml")
+    sc = sub.add_parser("schema")
+    sc.add_argument("--rev", help="default: the adoption commit")
+    sc.add_argument("--against", help="list column changes from --rev to this commit, e.g. HEAD")
     a = ap.parse_args(argv)
-    return cmd_inventory(a) if a.cmd == "inventory" else cmd_status(a)
+    return {"inventory": cmd_inventory, "status": cmd_status, "schema": cmd_schema}[a.cmd](a)
 
 
 if __name__ == "__main__":
