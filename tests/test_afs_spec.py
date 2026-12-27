@@ -868,3 +868,50 @@ class RenderEveryAssertionTest(unittest.TestCase):
         keys = {k for t in read for k in t if k}
         self.assertTrue(keys)
         self.assertLessEqual(keys, sp.DESCRIBED_THEN)
+
+
+class DivergenceTest(unittest.TestCase):
+    """M7 (adopt#35): a Characterizer's case failed against adopted code; the next Migrator ticket fixes it."""
+
+    def setUp(self):
+        import tempfile
+        self.d = pathlib.Path(tempfile.mkdtemp())
+        self.cases = [{"id": ".migration/spec/s/fees.yaml#1", "title": "L1", "capability": "fees", "rules": ["r"],
+                       "given": {}, "when": {"http": {"method": "GET", "path": "/fees/L1"}},
+                       "then": {"status": 200, "json": {"fee": "10.00"}}},
+                      {"id": ".migration/spec/s/fees.yaml#2", "title": "L3", "capability": "fees", "rules": ["r"],
+                       "given": {}, "when": {"http": {"method": "GET", "path": "/fees/L3"}},
+                       "then": {"status": 200, "json": {"fee": "4.75"}}}]
+
+    def ledger(self, status, divergences):
+        (self.d / "fees.yaml").write_text(yaml.safe_dump({"id": "fees", "status": status, "divergences": divergences}))
+
+    def test_a_listed_failing_case_is_diverged_and_does_not_stop_fail_fast(self):
+        self.ledger("adopted", [{"case": "fees.yaml#1", "reason": "the adopted code rounds"}])
+        diverged = sp.diverged_ids(self.cases, self.d)
+        self.assertEqual(diverged, {".migration/spec/s/fees.yaml#1"})
+        out = sp.run_cases(self.cases, FakeAdapter(wrong={"L1": "9.99"}), fail_fast=True, diverged=diverged)
+        self.assertEqual([(r["passed"], r.get("diverged")) for r in out], [(None, True), (True, None)])
+
+    def test_a_listed_case_that_passes_fails_until_the_ledger_drops_it(self):
+        self.ledger("adopted", [{"case": "fees.yaml#1", "reason": "fixed by the Migrator"}])
+        out = sp.run_cases(self.cases, FakeAdapter(), diverged=sp.diverged_ids(self.cases, self.d))
+        self.assertIs(out[0]["passed"], False)
+        self.assertIn("divergence fixed", out[0]["failures"][0])
+
+    def test_only_an_adopted_capability_has_divergences(self):
+        self.ledger("migrated", [{"case": "fees.yaml#1", "reason": "x"}])
+        self.assertEqual(sp.diverged_ids(self.cases, self.d), set())
+        self.assertEqual(sp.mark({"passed": None, "diverged": True}),
+                         "⚠️ known divergence in the adopted code (ledger `divergences`)")
+
+    def test_the_schema_refuses_divergences_unless_adopted(self):
+        import jsonschema
+        schema = json.loads((ROOT / "schemas/ledger-entry.schema.json").read_text())
+        base = {"id": "fees", "kind": "behavioral", "title": "Fees", "status": "adopted",
+                "divergences": [{"case": "book.create.yaml#9", "reason": "model binding message", "ruling": "o/r#38"}]}
+        errors = lambda doc: list(jsonschema.Draft202012Validator(schema).iter_errors(doc))
+        self.assertFalse([e for e in errors(base) if "divergences" in str(e.path) or "maxItems" in e.message])
+        self.assertTrue([e for e in errors({**base, "status": "migrated"}) if "divergences" in list(e.path)])
+        self.assertTrue([e for e in errors({**base, "divergences": [{"case": "no-number", "reason": "x"}]})
+                         if "divergences" in list(e.path)])
