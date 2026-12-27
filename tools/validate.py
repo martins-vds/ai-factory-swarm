@@ -48,6 +48,7 @@ VERIFIER_VERDICT_RULE_V1 = "VERIFIER_VERDICT_RULE_V1"  # Phase 3e: returns commi
 VERIFIER_RULES_RULE_V1 = "VERIFIER_RULES_RULE_V1"  # Phase 3e (rules checked): earlier returns are exempt.
 LEDGER_RULES_RULE_V1 = "LEDGER_RULES_RULE_V1"  # Phase 3e (rules in the ledger): earlier returns are exempt.
 MIGRATOR_SELF_VERIFY_RULE_V1 = "MIGRATOR_SELF_VERIFY_RULE_V1"
+TIER_A_USED_RULE_V1 = "TIER_A_USED_RULE_V1"   # M7 adopt#16: earlier Characterizer returns are exempt
 SPEC_GATE_RULE_V1 = "SPEC_GATE_RULE_V1"  # ADR-0063: Migrator returns committed before the spec gate are exempt.
 ACCEPTANCE_BLOCK_RULE_V1 = "ACCEPTANCE_BLOCK_RULE_V1"  # ADR-0059: earlier orchestrator returns are exempt.
 PLAN_ANCHORS_RULE_V1 = "PLAN_ANCHORS_RULE_V1"  # ADR-0048 (builds: for target anchors): earlier plans are exempt.  # ADR-0045: earlier Migrator returns are exempt.
@@ -655,6 +656,24 @@ def check_tier_attempt(path, doc, errors):
                       f"(afs-migration-contract -> references/characterization.md)")
 
 
+def check_tier_a_used(folder, path, doc, errors):
+    """ADR-0005: the deepest tier available. When the migration records tier A (`capabilities.yaml` →
+    `characterization.tier: A`: the legacy app runs, e.g. afs-record on windows-latest), a Characterizer return that
+    recorded nothing at tier A says why (`tier_a_skipped: "<why>"`). M7, adopt#16: a tier-B seam was used though the
+    same legacy commit had been recorded at tier A on the stand-in, and nothing asked why. `tier_a_skipped` is an
+    extra key of the Characterizer's return (the generated schema allows extra keys; references/characterization.md names it)."""
+    if doc.get("role") != "afs-characterizer" or (doc.get("tier_used") or {}).get("A"):
+        return
+    caps = load_yaml(folder / "capabilities.yaml") if (folder / "capabilities.yaml").is_file() else {}
+    if ((caps or {}).get("characterization") or {}).get("tier") != "A":
+        return
+    if str(doc.get("tier_a_skipped") or "").strip():
+        return
+    errors.append(f"{path}: the migration's characterization tier is A (capabilities.yaml), but `tier_used.A` is 0. "
+                  f"Record the legacy app (afs-record) and replay it, or say why not with `tier_a_skipped: \"<why>\"` "
+                  f"(ADR-0005: the deepest tier available)")
+
+
 UNCOMMITTED = (".migration/runs/",)   # gitignored: raw logs vanish with the session (ADR-0018)
 PREFIXED = re.compile(r"^(?P<kind>[a-z][a-z-]*): (?P<ref>.+)$")
 
@@ -899,6 +918,8 @@ def main():
             if isinstance(doc, dict) and doc.get("ticket") and path.name not in legacy:
                 check_return_evidence(folder, path, doc, profile, pr_roles, errors)
                 check_tier_attempt(path, doc, errors)
+                if not predates_rule(path, folder, TIER_A_USED_RULE_V1):
+                    check_tier_a_used(folder, path, doc, errors)
                 if not predates_rule(path, folder, VERIFIER_VERDICT_RULE_V1):
                     check_verifier_return(folder, path, doc, errors)
                 marker = MIGRATOR_SELF_VERIFY_RULE_V1 if doc.get("role") == "afs-migrator" else VERIFIER_RULES_RULE_V1

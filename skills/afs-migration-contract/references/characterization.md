@@ -22,6 +22,11 @@ is for when that attempt fails too, or there is no code at all. A tier-C `capabi
 `characterization.tier_b_attempt` (`ran: …` or `no code: …`); `validate.py` rejects one without it
 (ADR-0046; a retired Bootstrapper's return is checked the same way).
 
+**Use tier A when the migration has it.** When `capabilities.yaml` says `characterization.tier: A`, record the
+legacy app (the request files below) and replay it. A Characterizer return with `tier_used.A: 0` then needs
+`tier_a_skipped: "<why>"` (e.g. the capability has no HTTP boundary to record); `validate.py` rejects one without it
+(ADR-0005: the deepest tier available).
+
 ## Tier A on another runner: request files (ADR-0104)
 When `.migration/harness/recorder.json` exists, the legacy app runs on the runner it names (for ASP.NET MVC 5,
 `windows-latest`), not in your session. You still characterize at tier A: write what to send, and the AFS record
