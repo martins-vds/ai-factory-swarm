@@ -48,7 +48,9 @@ Usage (run it through afs-run so the run lands in the journal):
   reporter and a scratch output folder, with Stryker's own thresholds off. Its report follows the
   mutation-testing report schema (Stryker.NET, StrykerJS and Stryker4s write it), scored by the same rule:
   Killed and Timeout are kills, Survived and NoCoverage survive, mutants that never ran (CompileError,
-  RuntimeError, Ignored) stay out. Python and C# files changed together give one score. --spec has no C# runner.
+  RuntimeError, Ignored) stay out. Python and C# files changed together give one score. With --spec, C# files get
+  their own mutants instead (cs_spec_mutation.py: each runs `afs-spec run`, which builds and starts the host), at
+  most --max-mutants of them (default 40), evenly spread in a fixed order.
 * Survivors are evidence (ADR-0018): run for a ticket (`AFS_TICKET`, which `afs-run` sets) in a repo with
   `.migration/`, it also writes **every** surviving mutant to `.migration/evidence/mutants/<ticket>.md`
   (overwritten each run), so the next session or a handoff can act on them without re-running the gate.
@@ -485,6 +487,8 @@ def main():
     ap.add_argument("--runner", help="test command for each mutant (default: narrowed pytest)")
     ap.add_argument("--spec", action="store_true",
                     help="kill mutants with the customer spec only (afs-spec run); report, never fail")
+    ap.add_argument("--max-mutants", type=int, default=int(os.environ.get("AFS_SPEC_MAX_MUTANTS", "40")),
+                    help="with --spec, C# mutants to run, evenly spread (each builds and starts the host; default 40)")
     a = ap.parse_args()
     if a.spec and a.runner:
         ap.error("--spec picks the runner itself; drop --runner")
@@ -510,7 +514,13 @@ def main():
     cs = None                                   # (killed, survived, skipped, locations, diffs) for the C# files
     if cs_paths:
         if a.spec:
-            print(f"afs-mutation: --spec has no C# runner yet; {len(cs_paths)} C# file(s) left out", file=sys.stderr)
+            # ADR-0063 amendment: the spec runs against a started host, which Stryker.NET can't drive, so the
+            # C# spec mutants are made and run here (cs_spec_mutation.py)
+            sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+            import cs_spec_mutation
+            defaults, _ = services_env(a.profile)
+            cs = cs_spec_mutation.run(cs_paths, [sys.executable, str(SPEC_TOOL), "run"], a.max_mutants,
+                                      env={**defaults, **os.environ})
         else:
             defaults, _ = services_env(a.profile)
             cs_env = {**defaults, **os.environ}
@@ -531,6 +541,10 @@ def main():
         print(f"AFS-RESULT gate={gate} score=n/a reason=no-runner-for-language files={len(cs_paths)} base={base}")
         return 0
     if not paths:
+        if a.spec:
+            return finish(a, gate, cs, threshold, cs_paths, base, 1,
+                          f"--spec (C# source mutants, at most {a.max_mutants}, cs_spec_mutation.py)",
+                          shlex.join([sys.executable, str(SPEC_TOOL), "run"]))
         return finish(a, gate, cs, threshold, cs_paths, base, 1,
                       "Stryker.NET (the target's stryker-config.json)", "dotnet stryker")
     if shutil.which("mutmut") is None:
