@@ -137,3 +137,10 @@ class TimeoutTest(unittest.TestCase):
     def test_a_long_concatenation_is_left_alone(self):
         found = m.mutants(b'class A { string F(int b, int c) => "a" + b + c; }')
         self.assertFalse(any(x[4] == "Arithmetic" for x in found), '("a" + b) + c is still a concatenation')
+
+
+class IgnoreTest(unittest.TestCase):
+    def test_bootstrap_ignores_the_spec_mutation_backup(self):
+        """A crashed run's `<file>.afs-spec-mutation` original must never be committed (WSL, #420 nit)."""
+        src = (pathlib.Path(__file__).resolve().parents[1] / "tools/bootstrap.py").read_text()
+        self.assertIn('"*.afs-spec-mutation"', src)

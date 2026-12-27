@@ -18,7 +18,7 @@ and open it as the setup PR. What it writes:
   .github/copilot-instructions.md                                      harness block, then RTK block (upserted)
   .github/workflows/copilot-setup-steps.yml, afs-harness-check.yml,
                     afs-understand.yml, afs-acceptance.yml             generated workflows
-  .gitignore                                                           .source/ and /.source, .migration/runs/, __pycache__/
+  .gitignore                                                           .source/ and /.source, .migration/runs/, __pycache__/, *.afs-spec-mutation
 
 Gap capabilities whose `ticket` is `new` become operator issues on the target repo
 (`--create-gap-issues`, uses the `gh api` REST calls; set AFS_GH to use another executable). Without the flag, bootstrap
@@ -643,7 +643,7 @@ def merge_gitignore(target, packs=None, src=None):
     src = (src or "").strip().strip("/")
     built = [f"/{src}/{p}" for p in build_outputs(packs)] if src and src != "." else []
     for entry in (".source/", "/.source", ".migration/runs/", ".migration/data/snapshot/", ".migration/data/target-export/",   # ADR-0032: data never committed
-                  "__pycache__/", *built):   # synthetic SY-01: a session committed the harness tools' bytecode
+                  "__pycache__/", "*.afs-spec-mutation", *built):   # synthetic SY-01: a session committed the harness tools' bytecode
         if entry not in lines:
             lines.append(entry)
     write(gi, "\n".join(lines) + "\n")
