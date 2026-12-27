@@ -1166,5 +1166,9 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.path.insert(0, str(HERE))
+    import signal
+    # a stop (a spec mutant's timeout, a cancel) sends TERM: exit through the adapter's teardown, which stops the host
+    # it started in its own session, instead of leaving it on the port for the next run (WSL review of #420)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     import afs_trace
     afs_trace.run(main)

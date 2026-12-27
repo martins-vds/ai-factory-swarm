@@ -521,8 +521,13 @@ def main():
             sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
             import cs_spec_mutation
             defaults, _ = services_env(a.profile)
-            cs = cs_spec_mutation.run(cs_paths, [sys.executable, str(SPEC_TOOL), "run", "--fail-fast"],
-                                      a.max_mutants, env={**defaults, **os.environ})
+            try:
+                cs = cs_spec_mutation.run(cs_paths, [sys.executable, str(SPEC_TOOL), "run", "--fail-fast"],
+                                          a.max_mutants, env={**defaults, **os.environ})
+            except cs_spec_mutation.SpecError as e:
+                print(f"afs-mutation: {e}", file=sys.stderr)
+                print(f"AFS-RESULT gate={gate} score=n/a error=spec-baseline files={len(cs_paths)} base={base}")
+                return 2
         else:
             defaults, _ = services_env(a.profile)
             cs_env = {**defaults, **os.environ}

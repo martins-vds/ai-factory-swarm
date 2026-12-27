@@ -11,16 +11,22 @@ Mutators (a subset of Stryker.NET's, with its names):
   Boolean       true <-> false      Negation    !x -> x
   String        "text" -> ""  (never inside an attribute: a route or function name, which only breaks the wiring)
 
-A mutant is **killed** when the spec run fails (a case fails), **survived** when it passes, and **skipped** when the
-target doesn't build or the host doesn't start with it (no spec result: a compile error, as Stryker counts it). The
-file is restored after every mutant, whatever happens.
+First the unmutated spec runs once: it must pass, and its time sets each mutant's timeout (3x, at least 10 minutes).
+A mutant is **killed** when the spec run fails (a case fails) or times out, **survived** when it passes, and
+**skipped** when the target doesn't build or the host doesn't start with it (no spec result: a compile error, as
+Stryker counts it). Each spec run is its own process group; on a timeout the group is killed, the host included,
+and the port must be free before the next mutant. The file is restored after every mutant; a run killed outright
+leaves the original beside it (`<file>.afs-spec-mutation`), and the next run restores it first.
 
 Each mutant builds the target and starts the host (tens of seconds), so a run takes `max_mutants` evenly spread over
 the mutants found, in a fixed order: the same code gives the same sample. The score is a report, never a gate.
 """
+import json
 import os
 import pathlib
 import re
+import signal
+import socket
 import subprocess
 import sys
 import time
@@ -80,10 +86,18 @@ def mutants(source: bytes, path="?"):
 
 
 def _string_concat(node, op, source):
-    """`"a" + b`: Arithmetic on a string concatenation only makes a compile error; leave it out."""
+    """`"a" + b + c`: Arithmetic on a string concatenation only makes a compile error; leave it out. The chain
+    parses left-nested (`("a" + b) + c`), so walk down the left operands (WSL review of #420)."""
     if op.type != "+":
         return False
-    return any(c.type in ("string_literal", "interpolated_string_expression") for c in node.children)
+    n = node
+    while n is not None and n.type == "binary_expression":
+        if any(c.type in ("string_literal", "interpolated_string_expression") for c in n.children):
+            return True
+        left = n.child_by_field_name("left")
+        lop = left.child_by_field_name("operator") if left is not None and left.type == "binary_expression" else None
+        n = left if lop is not None and lop.type == "+" else None
+    return False
 
 
 def sample(items, limit):
@@ -102,30 +116,120 @@ def classify(code, output):
     return "killed" if int(m[2]) > 0 or code != 0 else "survived"
 
 
-def run(paths, command, max_mutants=20, env=None, timeout=900, out=sys.stdout):
-    """(killed, survived, skipped, locations, diffs) over the sampled mutants of `paths` (repo-relative .cs)."""
+class SpecError(Exception):
+    pass
+
+
+def serve_port(conf_path=".migration/harness/serve.json"):
+    try:
+        return int(json.loads(pathlib.Path(conf_path).read_text(encoding="utf-8")).get("port") or 0) or None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def port_free(port, wait=60):
+    """Wait until nothing listens on `port` (the last run's host is gone); False if it never frees."""
+    if not port:
+        return True
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        with socket.socket() as sock:
+            sock.settimeout(1)
+            if sock.connect_ex(("127.0.0.1", port)) != 0:
+                return True
+        time.sleep(1)
+    return False
+
+
+def spec_run(command, env, timeout, port):
+    """(exit code or None on timeout, output). The run is its own process group, and on a timeout the whole group is
+    killed, the host included (afs_serve starts it in a new session, and a killed afs-spec never reaches its teardown):
+    a leftover host on the port would answer the next mutant's spec run (WSL review of #420)."""
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                            start_new_session=True)
+    try:
+        output, _ = proc.communicate(timeout=timeout)
+        code = proc.returncode
+    except subprocess.TimeoutExpired:
+        with _quiet():
+            os.killpg(proc.pid, signal.SIGTERM)
+        time.sleep(5)
+        with _quiet():
+            os.killpg(proc.pid, signal.SIGKILL)
+        output, _ = proc.communicate()
+        code = None
+    _kill_port_holders(port)
+    if not port_free(port):
+        raise SpecError(f"port {port} is still in use after a spec run; stopping rather than test against a stale host")
+    return code, output
+
+
+class _quiet:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return exc[0] in (ProcessLookupError, PermissionError)
+
+
+def _kill_port_holders(port):
+    """A host that left its own session behind (Core Tools' worker): stop whatever still listens on the port."""
+    if not port or port_free(port, wait=2):
+        return
+    if _has("fuser"):
+        subprocess.run(["fuser", "-k", f"{port}/tcp"], capture_output=True, text=True)
+
+
+def _has(tool):
+    from shutil import which
+    return which(tool) is not None
+
+
+MARK = ".afs-spec-mutation"
+
+
+def run(paths, command, max_mutants=20, env=None, timeout=None, out=sys.stdout):
+    """(killed, survived, skipped, locations, diffs) over the sampled mutants of `paths` (repo-relative .cs).
+    First the unmutated spec runs once: it must pass (no score against a failing spec), and its time sets each
+    mutant's timeout (3x, at least 10 minutes) unless `timeout` is given."""
+    for p in paths:                       # a run killed mid-mutant (SIGKILL: no `finally`) leaves its original here
+        orig = pathlib.Path(f"{p}{MARK}")
+        if orig.exists():
+            pathlib.Path(p).write_bytes(orig.read_bytes())
+            orig.unlink()
+            print(f"afs-mutation: restored {p}, left mutated by an interrupted run", file=out, flush=True)
     found = []
     for p in paths:
         src = pathlib.Path(p).read_bytes()
         found += [(p, *m) for m in mutants(src, p)]
     chosen = sample(found, max_mutants)
-    print(f"afs-mutation: {len(found)} C# mutant(s) in {len(paths)} file(s); running {len(chosen)} against the spec",
-          file=out, flush=True)
+    port = serve_port()
+    t0 = time.time()
+    code, output = spec_run(command, env, timeout or 7200, port)
+    baseline = time.time() - t0
+    if classify(code if code is not None else 1, output) != "survived":
+        raise SpecError("the unmutated spec doesn't pass, so its mutants can't be scored:\n"
+                        + "\n".join((output or "").splitlines()[-15:]))
+    timeout = timeout or max(600, int(3 * baseline))
+    print(f"afs-mutation: {len(found)} C# mutant(s) in {len(paths)} file(s); running {len(chosen)} against the spec. "
+          f"The unmutated spec passed in {baseline:.0f}s, so each mutant's timeout is {timeout}s, and a run whose "
+          f"mutants all survive takes about {len(chosen) * baseline / 60:.0f} minutes", file=out, flush=True)
     killed = survived = skipped = 0
     locations, diffs = [], {}
     for i, (p, start, end, rep, line, mutator, original) in enumerate(chosen, 1):
         path = pathlib.Path(p)
         original_bytes = path.read_bytes()
+        mark = pathlib.Path(f"{p}{MARK}")
         t0 = time.time()
         try:
+            mark.write_bytes(original_bytes)
             path.write_bytes(original_bytes[:start] + rep + original_bytes[end:])
-            try:
-                r = subprocess.run(command, capture_output=True, text=True, env=env, timeout=timeout)
-                verdict = classify(r.returncode, r.stdout + r.stderr)
-            except subprocess.TimeoutExpired:
-                verdict = "killed"            # a hung host is a behaviour the spec noticed (Stryker: Timeout)
+            code, output = spec_run(command, env, timeout, port)
+            # a hung run is a behaviour the spec noticed (Stryker: Timeout); its host was stopped with it
+            verdict = "killed" if code is None else classify(code, output)
         finally:
             path.write_bytes(original_bytes)
+            mark.unlink(missing_ok=True)
         loc = f"{p}:{line} {mutator}"
         print(f"  [{i}/{len(chosen)}] {verdict:8} {loc}: {original!r} -> {rep.decode(errors='replace')!r} "
               f"({time.time() - t0:.0f}s)", file=out, flush=True)

@@ -69,3 +69,57 @@ class RunTest(unittest.TestCase):
             self.assertEqual(survived, len(m.mutants(SRC)) - 2)
             self.assertTrue(all(loc.startswith(str(f)) for loc in locations))
             self.assertTrue(any("- " in diffs[loc] and "+ " in diffs[loc] for loc in locations))
+
+
+class TimeoutTest(unittest.TestCase):
+    """WSL review of #420: a timed-out spec run left its host (own session) on the port, and the next mutant's run
+    could answer from the previous mutant's code."""
+
+    def test_a_timed_out_run_takes_its_host_with_it(self):
+        import os
+        import socket
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            with socket.socket() as sk:
+                sk.bind(("127.0.0.1", 0))
+                port = sk.getsockname()[1]
+            # like afs-spec: start a "host" in its own session on the port, then hang; no TERM handler at all,
+            # so only the port sweep can stop the host
+            fake = pathlib.Path(d, "spec.py")
+            fake.write_text(
+                "import subprocess,sys,time\n"
+                f"subprocess.Popen([sys.executable,'-m','http.server','{port}','--bind','127.0.0.1'],"
+                "start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
+                "time.sleep(600)\n")
+            t0 = __import__("time").time()
+            code, _ = m.spec_run([sys.executable, str(fake)], dict(os.environ), timeout=3, port=port)
+            self.assertIsNone(code, "timed out")
+            self.assertTrue(m.port_free(port, wait=1), "the host on the port is gone before the next mutant")
+            self.assertLess(__import__("time").time() - t0, 60)
+
+    def test_an_unmutated_spec_that_fails_stops_the_run(self):
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d, "Books.cs")
+            f.write_bytes(SRC)
+            fake = pathlib.Path(d, "spec.py")
+            fake.write_text("print('AFS-RESULT gate=spec cases=3 failed=1'); raise SystemExit(1)\n")
+            with self.assertRaises(m.SpecError):
+                m.run([str(f)], [sys.executable, str(fake)], out=io.StringIO())
+
+    def test_an_interrupted_runs_file_is_restored_first(self):
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d, "Books.cs")
+            f.write_bytes(b"mutated")
+            pathlib.Path(f"{f}{m.MARK}").write_bytes(SRC)
+            fake = pathlib.Path(d, "spec.py")
+            fake.write_text("print('AFS-RESULT gate=spec cases=1 failed=1'); raise SystemExit(1)\n")
+            with self.assertRaises(m.SpecError):
+                m.run([str(f)], [sys.executable, str(fake)], out=io.StringIO())
+            self.assertEqual(f.read_bytes(), SRC)
+            self.assertFalse(pathlib.Path(f"{f}{m.MARK}").exists())
+
+    def test_a_long_concatenation_is_left_alone(self):
+        found = m.mutants(b'class A { string F(int b, int c) => "a" + b + c; }')
+        self.assertFalse(any(x[4] == "Arithmetic" for x in found), '("a" + b) + c is still a concatenation')
