@@ -847,3 +847,24 @@ class ReplayContentTypeTest(unittest.TestCase):
     def test_an_ignored_body_ignores_the_media_type(self):
         replay = dict(self.resolve({"status": 200, "body": "x", "content_type": "text/plain"}), body="ignore")
         self.assertEqual(sp.replay_verdict(replay, {"text": "y", "headers": {"content-type": "text/html"}}), [])
+
+
+class RenderEveryAssertionTest(unittest.TestCase):
+    """M7 (adopt#16): the rendered page said "then 404" for a case that also asserts an empty body."""
+
+    def test_empty_and_headers_are_described(self):
+        out = sp.describe_then({"status": 404, "empty": True, "headers": {"Content-Type": "application/json"}})
+        self.assertEqual(out, "404, an empty body, header `Content-Type: application/json`")
+
+    def test_a_then_key_with_no_wording_is_an_error(self):
+        with self.assertRaises(sp.SpecError):
+            sp.describe_then({"status": 200, "cookies": {"a": "b"}})
+
+    def test_every_key_the_verdict_reads_has_wording(self):
+        import inspect
+        import re
+        src = inspect.getsource(sp.verdict)
+        read = set(re.findall(r'then\.get\("([a-z_]+)"\)|then\["([a-z_]+)"\]|"([a-z_]+)" in then', src))
+        keys = {k for t in read for k in t if k}
+        self.assertTrue(keys)
+        self.assertLessEqual(keys, sp.DESCRIBED_THEN)
