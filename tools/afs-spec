@@ -901,8 +901,9 @@ def adapter_for(name, gateways=None):
     raise SpecError(f"no spec adapter {name!r} (the stack pack's profile names one under spec.adapter)")
 
 
-def run_cases(cases, adapter, pending=()):
-    """Run each case; a case whose capability is in `pending` is recorded as pending, not run."""
+def run_cases(cases, adapter, pending=(), fail_fast=False):
+    """Run each case; a case whose capability is in `pending` is recorded as pending, not run. With `fail_fast`, stop
+    at the first failing case (a spec mutant is killed by one: C# spec mutation, ADR-0063 amendment)."""
     results = [{"id": c["id"], "title": c["title"], "capability": c["capability"], "rules": c["rules"],
                 "passed": None, "pending": True, "failures": []} for c in cases if c["capability"] in pending]
     cases = [c for c in cases if c["capability"] not in pending]
@@ -915,6 +916,8 @@ def run_cases(cases, adapter, pending=()):
             failed = run_property(case, adapter) if case.get("property") else run_one(case, adapter)
             results.append({"id": case["id"], "title": case["title"], "capability": case["capability"],
                             "rules": case["rules"], "passed": not failed, "failures": failed})
+            if failed and fail_fast:
+                break
     return results
 
 
@@ -1071,6 +1074,8 @@ def main(argv=None):
             p.add_argument("--all", action="store_true", help="also run capabilities that aren't built yet")
             p.add_argument("--samples", type=int, default=25, help="inputs each property case tries (default 25)")
             p.add_argument("--results", default=".migration/runs/spec-results.json")
+            p.add_argument("--fail-fast", action="store_true", default=os.environ.get("AFS_SPEC_FAIL_FAST") == "1",
+                           help="stop at the first failing case (spec mutation; default $AFS_SPEC_FAIL_FAST=1)")
             p.add_argument("--exchanges", default=os.environ.get("AFS_SPEC_EXCHANGES"),
                            help="also write each request and response the cases sent to this JSON file (the HTTP "
                                 "adapter; default $AFS_SPEC_EXCHANGES, which afs-acceptance sets for its spec steps)")
@@ -1119,7 +1124,7 @@ def main(argv=None):
             print(f"afs-spec: the {type(adapter).__name__} doesn't record exchanges; --exchanges is ignored")
         if recording:
             adapter.exchanges = []
-        results = run_cases(cases, adapter, pending)
+        results = run_cases(cases, adapter, pending, fail_fast=a.fail_fast)
         if recording:
             ex = pathlib.Path(a.exchanges)
             ex.parent.mkdir(parents=True, exist_ok=True)
@@ -1161,5 +1166,9 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.path.insert(0, str(HERE))
+    import signal
+    # a stop (a spec mutant's timeout, a cancel) sends TERM: exit through the adapter's teardown, which stops the host
+    # it started in its own session, instead of leaving it on the port for the next run (WSL review of #420)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     import afs_trace
     afs_trace.run(main)

@@ -156,6 +156,18 @@ class HttpAdapter(unittest.TestCase):
         ex = json.loads((d / "out/exchanges.json").read_text())["exchanges"]
         self.assertTrue(ex and all(e["case"] and e["case"].endswith("#1") for e in ex), ex)
 
+    def test_fail_fast_stops_at_the_first_failing_case(self):
+        """C# spec mutation: one failing case kills a mutant, so the rest of the spec needn't run."""
+        bad = {"title": "Wrong list", "rule": ["details"], "when": {"http": {"method": "GET", "path": "/api/books"}},
+               "then": {"status": 200, "json": ["Nope"]}}
+        d = self.repo([bad, dict(bad, title="Also wrong")])
+        env = dict(os.environ, AFS_SPEC_FAIL_FAST="1")
+        env.pop("GITHUB_ACTIONS", None)
+        r = subprocess.run([sys.executable, str(SPEC), "run"], cwd=d, capture_output=True, text=True, env=env,
+                           timeout=120)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("AFS-RESULT gate=spec cases=1 failed=1", r.stdout)
+
     def test_a_wrong_answer_fails_with_the_recorded_and_actual_bodies(self):
         d = self.repo([self.DETAILS])
         (d / "app.py").write_text(TARGET.replace('BOOKS = {"1": "Clean Code"}', 'BOOKS = {"1": "Dirty Code"}')

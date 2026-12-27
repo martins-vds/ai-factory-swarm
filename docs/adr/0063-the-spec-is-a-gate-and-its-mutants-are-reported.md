@@ -65,3 +65,15 @@ how much of the code the customer's own cases pin down.
   `AFS_SPEC_EXCHANGES`) into the run's evidence, digested like its logs. A human side-by-side check can then
   compare the target's real responses with the legacy recordings on a machine that can't run the target
   (ADR-0110).
+
+## Amendment (M7, the C# spec mutation runner)
+C# now has a spec mutation runner, `cs_spec_mutation.py`, driven by `afs-mutation --spec`.
+- **Why not Stryker.NET:** it can't run the spec, which needs a started host.
+- **How it works:** it makes source mutants from the C# syntax tree (tree-sitter-c-sharp). The mutators are
+  Equality, Relational, Logical, Arithmetic, Boolean, Negation and String, never inside attributes. It runs `afs-spec
+  run` on each, which builds the target and starts the host.
+- **Verdicts:** a failing spec kills a mutant, a passing one lets it survive, and no spec result (no build or no
+  host) skips it.
+- **Sampling:** each mutant costs a build and a host start, so a run takes `--max-mutants` (default 20) evenly
+  spread in a fixed order. The same code gives the same sample.
+- `n/a reason=no-runner-for-language` remains for other languages.
