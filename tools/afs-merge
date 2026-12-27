@@ -162,45 +162,30 @@ def merge_work(repo, number, dry_run=False):
     return f"#{number} merged into `{default}`" + close_role_tickets(repo, number, pr)
 
 
-RETURN_ISSUE = __import__("re").compile(r"""(?m)^issue:\s*["']?([\w.-]+/[\w.-]+)#(\d+)["']?\s*$""")
-
-
 def close_role_tickets(repo, number, pr):
     """Close the tickets this PR's own return files name, now that it is on the default branch (M7: the adopt
-    repo's Analyst and Planner tickets #5, #7 and #9 stayed open after their PRs merged, since a role PR body needn't
-    say `Closes #N`). Only returns the PR added, only issues of this repository that are still open, never one the
-    body already closes (GitHub does), only sub-issues (a ticket is always published under its epic; an epic or slice
-    is top-level, and "no open sub-issues" can't tell done from not planned yet), and never one with open
-    sub-issues: its work goes on, so say so instead."""
+    repo's Analyst and Planner tickets stayed open after their PRs merged, since a role PR body needn't say
+    `Closes #N`). The rule is role_tickets.py's, shared with ticket_guard's as-if-merged check; never one the body
+    already closes (GitHub does)."""
     import base64
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import role_tickets
     done, kept = [], []
     try:
-        files = [f for f in paged(f"repos/{repo}/pulls/{number}/files")
-                 if isinstance(f, dict) and f.get("status") == "added"
-                 and __import__("re").fullmatch(r"\.migration/returns/[^/]+\.ya?ml", f.get("filename") or "")]
-        for f in files:
-            blob = api(f"repos/{repo}/contents/{f['filename']}?ref={pr['head']['sha']}")
-            text = base64.b64decode(blob.get("content") or "").decode("utf-8", "replace")
-            m = RETURN_ISSUE.search(text)
-            if not m or m.group(1).lower() != repo.lower():
+        for name in role_tickets.added_returns(paged(f"repos/{repo}/pulls/{number}/files")):
+            blob = api(f"repos/{repo}/contents/{name}?ref={pr['head']['sha']}")
+            n = role_tickets.return_issue(base64.b64decode(blob.get("content") or "").decode("utf-8", "replace"), repo)
+            if n is None or n in closes(pr) or n in done or n in kept:
                 continue
-            n = int(m.group(2))
-            if n in closes(pr) or n in done or n in kept:
-                continue
-            issue = api(f"repos/{repo}/issues/{n}")
-            if issue.get("state") != "open":
-                continue
-            if not issue.get("parent_issue_url"):   # an epic or slice, not a ticket (WSL on #425): an Analyst runs on
-                continue                            # the epic before any ticket exists; a later slice isn't planned yet
-            subs = issue.get("sub_issues_summary") or {}
-            if (subs.get("total") or 0) > (subs.get("completed") or 0):
+            what = role_tickets.disposition(api(f"repos/{repo}/issues/{n}"))
+            if what == "keep":
                 kept.append(n)
-                continue
-            api(f"repos/{repo}/issues/{n}/comments", "POST",
-                {"body": f"Done: PR #{number}, whose return names this ticket, merged into the default branch "
-                         f"(afs-merge work)."})
-            api(f"repos/{repo}/issues/{n}", "PATCH", {"state": "closed", "state_reason": "completed"})
-            done.append(n)
+            elif what == "close":
+                api(f"repos/{repo}/issues/{n}/comments", "POST",
+                    {"body": f"Done: PR #{number}, whose return names this ticket, merged into the default branch "
+                             f"(afs-merge work)."})
+                api(f"repos/{repo}/issues/{n}", "PATCH", {"state": "closed", "state_reason": "completed"})
+                done.append(n)
     except (RuntimeError, KeyError, ValueError) as e:
         return f"; couldn't close the ticket its return names ({e}): close it by hand"
     out = f"; closed {', '.join(f'#{n}' for n in done)} (named by its return)" if done else ""
