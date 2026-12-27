@@ -81,10 +81,10 @@ def unowned_adopted(doc):
     endpoint anchors. Never by substring (WSL review of #421: `/api/books` isn't owned by `/api/books/{id}`)."""
     import adoption
     import yaml
-    graph = pathlib.Path(".migration/graphs/target/full/knowledge-graph.json")
-    if graph.is_file():
-        import graph_gate
-        nodes, edges = graph_gate.load_graph("target")[:2]
+    import graph_gate
+    loaded = graph_gate.load_graph("target")      # honours AFS_GRAPH_TARGET_DIR, as the gate does; None: no graph there
+    if loaded:
+        nodes, edges = loaded[:2]
         loose, _ = graph_gate.unowned(nodes, edges)
         loose_keys = {adoption.route_key(n.get("name"), n.get("filePath")) for n in loose
                       if n.get("type") == "endpoint"}
@@ -110,7 +110,8 @@ def cmd_status(a):
     if not doc:
         print("afs-adopt: no adoption baseline; this migration was started by the harness")
         return 0
-    unclaimed = unowned_adopted(doc)
+    ruled_eps = adoption.ruled_entry_points()
+    unclaimed = [e for e in unowned_adopted(doc) if ((e.get("verb") or ""), e["route"], e["file"]) not in ruled_eps]
     exempt = sorted(adoption.mutation_exempt(doc))
     ruled = adoption.ruled_files()
     unmeasured = [p for p in exempt if p not in ruled]

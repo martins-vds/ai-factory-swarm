@@ -73,7 +73,9 @@ The legacy source and the target are already the usual pair: one pinned legacy r
    by a ticket (as a file, a folder or a glob in its `files`) or ruled out by the operator in
    `.migration/adoption-rulings.yaml` (`files: [{path, ruling: owner/repo#N, reason}]`): generated code, or startup
    glue no capability owns. A file nobody claims would otherwise stay out of full mutation for ever (review of
-   #421). `afs-adopt status` prints `done=yes` only then. Ownership there is graph_gate's own rule, applied to the
+   #421). An inventoried entry point an adoption slice removed on
+   purpose (the legacy app never had it) is ruled out the same way, under `entry_points: [{verb, route, file, ruling,
+   reason}]`, since no slice will ever own it. `afs-adopt status` prints `done=yes` only then. Ownership there is graph_gate's own rule, applied to the
    committed target graph, or else an exact verb-and-route match. It never matches by substring.
 
 ## Consequences

@@ -205,3 +205,35 @@ class StatusTest(AdoptedTarget):
     def test_only_head_is_inventoried(self):
         with self.assertRaises(ValueError):
             adoption.inventory(self.d, "HEAD~1")
+
+
+class FollowupTest(AdoptedTarget):
+    def status(self, env=None):
+        return subprocess.run([sys.executable, str(ROOT / "tools/afs-adopt"), "status"], cwd=self.d,
+                              capture_output=True, text=True, env=env)
+
+    def test_an_entry_point_removed_on_purpose_can_be_ruled_out(self):
+        """WSL, #421 follow-up: nothing could clear an adopted endpoint a slice removed deliberately."""
+        self.assertEqual(self.adopt().returncode, 0)
+        doc = adoption.load()
+        eps = [dict(verb=e.get("verb") or "", route=e["route"], file=e["file"]) for e in doc["entry_points"]]
+        rulings = {"entry_points": [dict(eps[0], ruling="o/r#7", reason="the legacy app never had it")],
+                   "files": [{"path": f["path"], "ruling": "o/r#9", "reason": "glue"} for f in doc["files"]]}
+        (self.d / ".migration/adoption-rulings.yaml").write_text(yaml.safe_dump(rulings))
+        out = self.status().stdout
+        self.assertIn(f"unowned_entry_points={len(eps) - 1}", out)
+        rulings["entry_points"] = [dict(e, ruling="o/r#7", reason="removed") for e in eps]
+        rulings["entry_points"].append(dict(eps[0], route="/api/nope", ruling="bad", reason="ignored"))
+        (self.d / ".migration/adoption-rulings.yaml").write_text(yaml.safe_dump(rulings))
+        self.assertIn("done=yes", self.status().stdout)
+
+    def test_a_graph_dir_override_with_no_graph_falls_back_instead_of_crashing(self):
+        """WSL, #421 follow-up: AFS_GRAPH_TARGET_DIR pointing at an empty folder made `None[:2]` raise."""
+        self.assertEqual(self.adopt().returncode, 0)
+        (self.d / ".migration/graphs/target/full").mkdir(parents=True, exist_ok=True)
+        (self.d / ".migration/graphs/target/full/knowledge-graph.json").write_text('{"nodes": [], "edges": []}')
+        empty = self.d / "empty"
+        empty.mkdir()
+        r = self.status(env=dict(os.environ, AFS_GRAPH_TARGET_DIR=str(empty)))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("AFS-RESULT gate=adoption", r.stdout)

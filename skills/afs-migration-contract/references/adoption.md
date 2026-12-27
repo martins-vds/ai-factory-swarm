@@ -45,7 +45,8 @@ from it: `afs-adopt status` lists the unowned adopted entry points, the unmeasur
 - **Mutation on changed code, CRAP and idiom:** unchanged. They cover what a PR touches.
 
 Adoption is done when `afs-adopt status` prints `done=yes`. That needs three things:
-- no unowned inventoried entry point;
+- no unowned inventoried entry point (one an adoption slice removed on purpose, because the legacy app never had it,
+  is ruled out in the same file under `entry_points: [{verb, route, file, ruling, reason}]`);
 - no `adopted` capability (one the operator rules out is `deferred` or `dropped`, as usual);
 - every inventoried file claimed by a ticket (a file, folder or glob in its `files`) or ruled out by the operator in
   `.migration/adoption-rulings.yaml` (`files: [{path, ruling: owner/repo#N, reason}]`: generated code, or startup

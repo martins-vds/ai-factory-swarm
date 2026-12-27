@@ -15,7 +15,9 @@ What is still unverified is derived, never written back (`afs-adopt status`):
     mutation (afs-mutation --all: "adopted, not measured"). Any change to it, or a ticket that claims it (a file, a
     folder or a glob in `files`), brings it in.
 Adoption is done when no inventoried entry point is unowned, no capability is `adopted`, and every unmeasured file is
-claimed or ruled out by the operator in `.migration/adoption-rulings.yaml` (`files: [{path, ruling, reason}]`).
+claimed or ruled out by the operator in `.migration/adoption-rulings.yaml` (`files: [{path, ruling, reason}]`). An
+entry point an adoption slice removed on purpose is ruled out the same way (`entry_points: [{verb, route, file,
+ruling, reason}]`).
 """
 import pathlib
 import re
@@ -73,20 +75,33 @@ def is_claimed(path, claimed):
     return False
 
 
-def ruled_files(path=RULINGS):
-    """Files the operator ruled out of measurement (generated code, startup glue): {path: ruling}. Each entry needs
-    `ruling:` (owner/repo#N) and `reason:`; adoption is done only when every unmeasured file is claimed or ruled."""
+def _rulings(path=RULINGS):
     import yaml
     p = pathlib.Path(path)
     if not p.is_file():
         return {}
     try:
-        doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         return {}
-    return {str(r["path"]): r for r in doc.get("files") or []
-            if isinstance(r, dict) and r.get("path") and re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", str(r.get("ruling") or ""))
-            and str(r.get("reason") or "").strip()}
+
+
+def _valid_ruling(r):
+    return (isinstance(r, dict) and re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", str(r.get("ruling") or ""))
+            and str(r.get("reason") or "").strip())
+
+
+def ruled_files(path=RULINGS):
+    """Files the operator ruled out of measurement (generated code, startup glue): {path: ruling}. Each entry needs
+    `ruling:` (owner/repo#N) and `reason:`; adoption is done only when every unmeasured file is claimed or ruled."""
+    return {str(r["path"]): r for r in _rulings(path).get("files") or [] if _valid_ruling(r) and r.get("path")}
+
+
+def ruled_entry_points(path=RULINGS):
+    """Inventoried entry points the operator ruled out ({(verb, route, file): ruling}): one an adoption slice removed on
+    purpose (the legacy app never had it), so no slice will ever own it. Same `ruling:` and `reason:` as `files`."""
+    return {((r.get("verb") or ""), str(r["route"]), str(r["file"])): r
+            for r in _rulings(path).get("entry_points") or [] if _valid_ruling(r) and r.get("route") and r.get("file")}
 
 
 def claimed_files(plan_dir=".migration/plan"):
