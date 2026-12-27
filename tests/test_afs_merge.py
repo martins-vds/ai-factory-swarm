@@ -241,7 +241,7 @@ class RoleTicketCloseTest(unittest.TestCase):
         files = [{"filename": f".migration/returns/{n}", "status": st} for n, _, st in returns]
         files.append({"filename": ".migration/plan/x.md", "status": "added"})
         content = {f".migration/returns/{n}": c for n, c, _ in returns}
-        issue = issue or {"state": "open"}
+        issue = issue or {"state": "open", "parent_issue_url": f"https://api.github.com/repos/{REPO}/issues/4"}
 
         def api(path, method="GET", fields=None):
             self.calls.append((method, path, fields))
@@ -286,12 +286,22 @@ class RoleTicketCloseTest(unittest.TestCase):
         self.assertEqual(self.closed(), [])
 
     def test_a_ticket_with_open_sub_issues_or_already_closed_is_left(self):
-        self.fake(issue={"state": "open", "sub_issues_summary": {"total": 2, "completed": 1}})
+        self.fake(issue={"state": "open", "parent_issue_url": "x", "sub_issues_summary": {"total": 2, "completed": 1}})
         self.assertIn("left #9 open: it has open sub-issues", am.merge_work(REPO, 5))
         self.assertEqual(self.closed(), [])
         self.fake(issue={"state": "closed"})
         am.merge_work(REPO, 5)
         self.assertEqual(self.closed(), [])
+
+
+    def test_a_return_naming_an_epic_closes_nothing(self):
+        """WSL on #425: the Analyst's return names the epic, which has no sub-issues before the Planner runs; an
+        accepted slice's return names the epic while a later slice is still unpublished."""
+        for summary in (None, {"total": 0, "completed": 0}, {"total": 6, "completed": 6}):
+            self.fake(returns=(("4.afs-analyst.yaml", "issue: o/t#4\n", "added"),),
+                      issue={"state": "open", "sub_issues_summary": summary})
+            self.assertNotIn("closed", am.merge_work(REPO, 5))
+            self.assertEqual(self.closed(), [])
 
 
 if __name__ == "__main__":

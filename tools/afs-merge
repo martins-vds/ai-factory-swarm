@@ -17,8 +17,8 @@ The operator decides that a PR merges; this tool decides how, and refuses the wa
   - any check on its head hasn't finished green, or a workflow run waits for approval (the operator
     approves runs; this tool never does);
   - the verified-merge check (`check_verified_merge.py`, ADR-0040/0045) isn't green.
-  After the merge it closes the ticket each return file the PR added names (`issue:`), when the body didn't
-  already close it and it has no open sub-issues (M7: role PRs without `Closes #N` left their tickets open).
+  After the merge it closes the ticket each return file the PR added names (`issue:`), when it is a sub-issue (a
+  ticket, never an epic), the body didn't already close it and it has no open sub-issues (M7: role PRs without `Closes #N` left their tickets open).
   It uses `merge-async` only when GitHub refuses the synchronous merge because the PR belongs to a native
   stack, and then only for the stack's bottom with nothing open above it, so it merges exactly this PR: that
   endpoint merges every PR up to the one asked for, and once merged a stacked PR before its stack was verified
@@ -169,7 +169,9 @@ def close_role_tickets(repo, number, pr):
     """Close the tickets this PR's own return files name, now that it is on the default branch (M7: the adopt
     repo's Analyst and Planner tickets #5, #7 and #9 stayed open after their PRs merged, since a role PR body needn't
     say `Closes #N`). Only returns the PR added, only issues of this repository that are still open, never one the
-    body already closes (GitHub does), and never one with open sub-issues: its work goes on, so say so instead."""
+    body already closes (GitHub does), only sub-issues (a ticket is always published under its epic; an epic or slice
+    is top-level, and "no open sub-issues" can't tell done from not planned yet), and never one with open
+    sub-issues: its work goes on, so say so instead."""
     import base64
     done, kept = [], []
     try:
@@ -188,6 +190,8 @@ def close_role_tickets(repo, number, pr):
             issue = api(f"repos/{repo}/issues/{n}")
             if issue.get("state") != "open":
                 continue
+            if not issue.get("parent_issue_url"):   # an epic or slice, not a ticket (WSL on #425): an Analyst runs on
+                continue                            # the epic before any ticket exists; a later slice isn't planned yet
             subs = issue.get("sub_issues_summary") or {}
             if (subs.get("total") or 0) > (subs.get("completed") or 0):
                 kept.append(n)
