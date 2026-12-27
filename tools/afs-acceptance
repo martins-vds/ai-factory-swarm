@@ -259,6 +259,12 @@ def run(ticket, out):
                 except EvidenceError as exc:
                     step.update(status="failed", error=str(exc))
                     raise
+            if item["name"].startswith("spec-") and int(step["result"].get("diverged") or 0):
+                # WSL on #434: a known divergence in adopted code is open; the slice can't be accepted with it
+                msg = (f"{step['result']['diverged']} spec case(s) diverged: a ledger `divergences` entry is still "
+                       f"open, so the slice isn't done (the Migrator fixes it and removes the entry)")
+                step.update(status="failed", error=msg)
+                raise EvidenceError(msg)
             write_result(out, result)
         clean_inputs()
         if input_tree() != result["input_tree_sha256"]:

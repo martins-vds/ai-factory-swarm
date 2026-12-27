@@ -241,6 +241,11 @@
           "ruling": {
             "type": "string",
             "pattern": "^[\\w.-]+/[\\w.-]+#[0-9]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The case's title: an entry whose case moved masks nothing, and afs-spec check names it."
           }
         }
       }

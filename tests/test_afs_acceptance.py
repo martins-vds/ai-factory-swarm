@@ -293,6 +293,18 @@ class AcceptanceTest(unittest.TestCase):
         self.assertIn("intentional-failure", log.read_text())
         self.assertNotEqual(self.verify().returncode, 0)
 
+    def test_an_open_divergence_is_not_a_pass(self):
+        """WSL on #434: acceptance runs while the capability is still `adopted`, so the spec exits 0 with a known
+        divergence; the run must not record `passed`."""
+        self.configure("spec", "echo 'AFS-RESULT gate=spec cases=24 failed=0 pending=0 diverged=1'")
+        run = self.run_gates()
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        result = self.result()
+        self.assertNotEqual(result["status"], "passed")
+        spec = [s for s in result["steps"] if s["name"].startswith("spec-")][0]
+        self.assertEqual(spec["status"], "failed")
+        self.assertIn("diverged", spec["error"])
+
     def test_partial_na_and_low_mutation_are_not_passes(self):
         cases = [
             "AFS-RESULT gate=mutation score=n/a reason=no-files base=all",

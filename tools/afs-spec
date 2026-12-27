@@ -515,6 +515,34 @@ def check(spec_dir, ledger_dir, require=False):
                     "and replay can't exercise it, give `no_spec` and `no_spec_ruling:`, the ruling naming its "
                     "other proof)" if rule in interface else
                     ", or a `no_spec` reason on the rule in the ledger"))
+    return problems + divergence_problems(spec_dir, ledger_dir)
+
+
+def divergence_problems(spec_dir, ledger_dir):
+    """Each ledger `divergences` entry names a case that exists, in its own capability, and, when it gives `title`,
+    the case at that position still has it. Case ids are positional, so an entry left behind after cases moved could
+    otherwise mask a different real failure (WSL on #434)."""
+    titles = {}
+    for path in spec_files(spec_dir):
+        try:
+            for c in expand(load(path), path, pathlib.Path(spec_dir).resolve().parent.parent):
+                titles.setdefault(c["id"], (c["capability"], c["title"]))
+        except (SpecError, ValueError, KeyError, TypeError):
+            continue
+    problems = []
+    for f in sorted(pathlib.Path(ledger_dir).glob("*.yaml")):
+        doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        cap = str(doc.get("id") or f.stem)
+        for d in doc.get("divergences") or []:
+            ref = str((d or {}).get("case") if isinstance(d, dict) else d)
+            hits = [i for i in titles if i == ref or i.endswith("/" + ref)]
+            if not hits:
+                problems.append(f"{f}: divergence {ref} names no case in the spec; fix the id or remove the entry")
+            elif titles[hits[0]][0] != cap:
+                problems.append(f"{f}: divergence {ref} is a case of {titles[hits[0]][0]}, not {cap}")
+            elif isinstance(d, dict) and d.get("title") and d["title"] != titles[hits[0]][1]:
+                problems.append(f"{f}: divergence {ref} says {d['title']!r}, but that case is now "
+                                f"{titles[hits[0]][1]!r}: the cases moved; point it at the right one")
     return problems
 
 
@@ -911,8 +939,9 @@ def diverged_ids(cases, ledger_dir):
             continue
         for d in ledger_field(ledger_dir, c["capability"], "divergences") or []:
             ref = str((d or {}).get("case") if isinstance(d, dict) else d)
-            if c["id"] == ref or c["id"].endswith("/" + ref):
-                out.add(c["id"])
+            title = d.get("title") if isinstance(d, dict) else None
+            if (c["id"] == ref or c["id"].endswith("/" + ref)) and (not title or title == c["title"]):
+                out.add(c["id"])          # a title that no longer matches masks nothing (divergence_problems says so)
     return out
 
 

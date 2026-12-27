@@ -905,6 +905,28 @@ class DivergenceTest(unittest.TestCase):
         self.assertEqual(sp.mark({"passed": None, "diverged": True}),
                          "⚠️ known divergence in the adopted code (ledger `divergences`)")
 
+    def test_a_title_that_no_longer_matches_masks_nothing(self):
+        """WSL on #434: case ids are positional; after cases move, an entry mustn't mask a different failure."""
+        self.ledger("adopted", [{"case": "fees.yaml#1", "title": "L3", "reason": "moved"}])
+        self.assertEqual(sp.diverged_ids(self.cases, self.d), set())
+        self.ledger("adopted", [{"case": "fees.yaml#1", "title": "L1", "reason": "still there"}])
+        self.assertEqual(sp.diverged_ids(self.cases, self.d), {".migration/spec/s/fees.yaml#1"})
+
+    def test_check_names_an_entry_whose_case_is_gone_moved_or_elsewhere(self):
+        spec = self.d / "spec/s"
+        spec.mkdir(parents=True)
+        (spec / "fees.yaml").write_text(yaml.safe_dump({"capability": "fees", "title": "Fees", "cases": [
+            {"title": "L1", "rule": "r", "when": {"http": {"method": "GET", "path": "/fees/L1"}},
+             "then": {"status": 200}}]}))
+        led = self.d / "ledger"
+        led.mkdir()
+        (led / "fees.yaml").write_text(yaml.safe_dump({"id": "fees", "status": "adopted", "divergences": [
+            {"case": "fees.yaml#1", "title": "L9", "reason": "a"}, {"case": "fees.yaml#7", "reason": "b"}]}))
+        out = sp.divergence_problems(self.d / "spec", led)
+        self.assertEqual(len(out), 2)
+        self.assertIn("the cases moved", out[0])
+        self.assertIn("names no case in the spec", out[1])
+
     def test_the_schema_refuses_divergences_unless_adopted(self):
         import jsonschema
         schema = json.loads((ROOT / "schemas/ledger-entry.schema.json").read_text())
