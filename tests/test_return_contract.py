@@ -985,6 +985,14 @@ class AdoptedToMigratedTest(unittest.TestCase):
         self.commit("an unknown ticket covers nothing")
         self.assertIn("book.create.yaml", self.problem())
 
+    def test_a_record_the_auditors_pr_already_landed_counts(self):
+        """The stand-in's order: the Auditor's PR lands the record, the orchestrator's PR moves the ledger."""
+        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "passed", "ticket": "ABR-304"}))
+        self.base = self.commit("auditor's PR merged")
+        self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: migrated\n")
+        self.commit("orchestrator's acceptance PR")
+        self.assertIsNone(self.problem())
+
     def test_other_changes_pass(self):
         self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: adopted\nnote: verified\n")
         self.write(".migration/ledger/book.new.yaml", "id: book.new\nstatus: migrated\n")

@@ -24,7 +24,8 @@ building and starting the host, so allow time for it: the run prints its estimat
 to compare with the legacy recordings, so the check can be done on a machine that can't run the target.
 **The sign-off is the approver's review, never your line (ADR-0031).** When the human reports the
 check passed, commit your acceptance return with `human_check: passed` on a PR that you (or the Copilot coding
-agent) opened, and ask an approver from the profile's `signoff.approvers` to **approve that PR**. The
+agent) opened against the default branch, never stacked on the Auditor's PR: that one merges first, and `afs-merge`
+has no mode for an acceptance PR on top of it (adopt#28/#29). Ask an approver from the profile's `signoff.approvers` to **approve that PR**. The
 AFS human sign-off check stays red until an approver approves the PR's current head commit; a later
 push makes the approval stale. Never submit, request on someone's behalf, or relay a review or a
 sign-off yourself, even when you hold the approver's GitHub login. If they report problems, set
