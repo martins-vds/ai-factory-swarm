@@ -1,0 +1,34 @@
+"""The one return-ticket rule afs-merge and ticket_guard share (WSL's nit on #429)."""
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+import role_tickets  # noqa: E402
+
+
+class RoleTicketsTest(unittest.TestCase):
+    def test_added_returns_only(self):
+        files = [{"filename": ".migration/returns/A.afs-planner.yaml", "status": "added"},
+                 {"filename": ".migration/returns/B.afs-planner.yaml", "status": "modified"},
+                 {"filename": ".migration/returns/sub/C.yaml", "status": "added"},
+                 {"filename": ".migration/plan/x.md", "status": "added"}]
+        self.assertEqual(role_tickets.added_returns(files), [".migration/returns/A.afs-planner.yaml"])
+
+    def test_return_issue_in_this_repo(self):
+        self.assertEqual(role_tickets.return_issue("role: x\nissue: O/R#15\n", "o/r"), 15)
+        self.assertEqual(role_tickets.return_issue('issue: "o/r#9"\n', "o/r"), 9)
+        self.assertIsNone(role_tickets.return_issue("issue: other/r#15\n", "o/r"))
+        self.assertIsNone(role_tickets.return_issue("ticket: ABR-304\n", "o/r"))
+
+    def test_disposition(self):
+        self.assertEqual(role_tickets.disposition({"state": "open", "parent_issue_url": "x"}), "close")
+        self.assertEqual(role_tickets.disposition({"state": "open", "parent_issue_url": "x",
+                                                   "sub_issues_summary": {"total": 2, "completed": 1}}), "keep")
+        self.assertIsNone(role_tickets.disposition({"state": "open"}), "an epic or slice")
+        self.assertIsNone(role_tickets.disposition({"state": "closed", "parent_issue_url": "x"}))
+        self.assertIsNone(role_tickets.disposition(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

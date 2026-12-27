@@ -1136,11 +1136,14 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
 
 
 def role_ticket_closes(repo, pull):
-    """The tickets `afs-merge work` closes after merging `pull` into the default branch (#425, close_role_tickets):
-    the `issue:` of each return file the PR adds, when it is an open sub-issue of this repository with no open
-    sub-issues. M7 (adopt#28): a role PR without `Closes #N` failed reconciliation, though its merge closes the
-    ticket; the two rules must agree."""
+    """The tickets `afs-merge work` closes after merging `pull` into the default branch: role_tickets.py's rule,
+    shared with afs-merge. M7 (adopt#28): a role PR without `Closes #N` failed reconciliation, though its merge
+    closes the ticket; the two must agree."""
     import base64
+    import os
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import role_tickets
     default = (gh(f"repos/{repo}") or {}).get("default_branch") or "main"
     if ((pull.get("base") or {}).get("ref")) != default:
         return set()
@@ -1149,20 +1152,11 @@ def role_ticket_closes(repo, pull):
         files = gh(f"repos/{repo}/pulls/{pull['number']}/files?per_page=100&page={page}")
         if not isinstance(files, list):
             return out
-        for f in files:
-            name = (f or {}).get("filename") or ""
-            if f.get("status") != "added" or not re.fullmatch(r"\.migration/returns/[^/]+\.ya?ml", name):
-                continue
+        for name in role_tickets.added_returns(files):
             blob = gh(f"repos/{repo}/contents/{name}?ref={pull['head']['sha']}") or {}
-            text = base64.b64decode(blob.get("content") or "").decode("utf-8", "replace")
-            m = re.search(r"""(?m)^issue:\s*["']?([\w.-]+/[\w.-]+)#(\d+)["']?\s*$""", text)
-            if not m or m[1].lower() != repo.lower():
-                continue
-            issue = gh(f"repos/{repo}/issues/{m[2]}") or {}
-            subs = issue.get("sub_issues_summary") or {}
-            if (issue.get("state") == "open" and issue.get("parent_issue_url")
-                    and (subs.get("total") or 0) <= (subs.get("completed") or 0)):
-                out.add(int(m[2]))
+            n = role_tickets.return_issue(base64.b64decode(blob.get("content") or "").decode("utf-8", "replace"), repo)
+            if n is not None and role_tickets.disposition(gh(f"repos/{repo}/issues/{n}") or {}) == "close":
+                out.add(n)
         if len(files) < 100:
             return out
         page += 1
