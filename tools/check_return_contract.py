@@ -147,19 +147,53 @@ def adopted_to_migrated_problem(base, root=".", head="HEAD"):
         except yaml.YAMLError:
             return None
 
-    flipped = [f for f in diff(".migration/ledger/*.yaml", "M")
-               if status(base, f) == "adopted" and status(head, f) == "migrated"]
+    def cap(path):
+        text = show(head, path)
+        try:
+            return str((yaml.safe_load(text) or {}).get("id") or pathlib.Path(path).stem)
+        except yaml.YAMLError:
+            return pathlib.Path(path).stem
+
+    flipped = {cap(f): f for f in diff(".migration/ledger/*.yaml", "M")
+               if status(base, f) == "adopted" and status(head, f) == "migrated"}
     if not flipped:
         return None
+    # WSL on #428: the passed record excuses only the capabilities its own acceptance ticket lists in the plan.
+    covered = set()
     for rec in diff(".migration/evidence/acceptance-runs/*.json", "A"):
         try:
-            if json.loads(show(head, rec) or "{}").get("status") == "passed":
-                return None
+            doc = json.loads(show(head, rec) or "{}")
         except ValueError:
             continue
-    return (f"{', '.join(flipped)} went from `adopted` to `migrated` without a passed acceptance record in this PR. "
-            f"An adopted capability becomes migrated at acceptance (ADR-0112, references/adoption.md): leave it "
-            f"`adopted` here; the acceptance PR moves it.")
+        if doc.get("status") == "passed":
+            covered |= ticket_capabilities(head, str(doc.get("ticket") or ""), show, root)
+    left = sorted(c for c in flipped if c not in covered)
+    if not left:
+        return None
+    return (f"{', '.join(flipped[c] for c in left)} went from `adopted` to `migrated` without a passed acceptance "
+            f"record in this PR whose ticket's plan entry lists {'it' if len(left) == 1 else 'them'} "
+            f"(`capabilities:`). An adopted capability becomes migrated at its slice's acceptance (ADR-0112, "
+            f"references/adoption.md): leave it `adopted` here; the acceptance PR moves it.")
+
+
+def ticket_capabilities(head, ticket, show, root="."):
+    """The `capabilities` of plan ticket `ticket` at `head` (`.migration/plan/*.tickets.yaml`)."""
+    import yaml
+    if not ticket:
+        return set()
+    r = subprocess.run(["git", "-C", root, "ls-tree", "--name-only", f"{head}:.migration/plan"],
+                       capture_output=True, text=True)
+    for name in r.stdout.split():
+        if not name.endswith(".tickets.yaml"):
+            continue
+        try:
+            doc = yaml.safe_load(show(head, f".migration/plan/{name}") or "") or {}
+        except yaml.YAMLError:
+            continue
+        for t in doc.get("tickets") or []:
+            if isinstance(t, dict) and str(t.get("id")) == ticket:
+                return {str(c) for c in t.get("capabilities") or []}
+    return set()
 
 
 def pr_identity(value):

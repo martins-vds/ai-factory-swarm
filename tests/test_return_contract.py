@@ -936,6 +936,8 @@ class AdoptedToMigratedTest(unittest.TestCase):
             subprocess.run(["git", *args], cwd=self.d, check=True)
         self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: adopted\n")
         self.write(".migration/ledger/book.create.yaml", "id: book.create\nstatus: adopted\n")
+        self.write(".migration/plan/reads.tickets.yaml", "tickets:\n  - id: ABR-304\n    capabilities: [book.read]\n"
+                   "  - id: ABW-404\n    capabilities: [book.create]\n")
         self.base = self.commit("base")
 
     def write(self, path, text):
@@ -960,15 +962,28 @@ class AdoptedToMigratedTest(unittest.TestCase):
 
     def test_a_failed_acceptance_record_is_not_enough(self):
         self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: migrated\n")
-        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "failed"}))
+        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "failed", "ticket": "ABR-304"}))
         self.commit("acceptance failed")
         self.assertIsNotNone(self.problem())
 
     def test_a_passed_acceptance_record_in_the_pr_allows_it(self):
         self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: migrated\n")
-        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "passed"}))
+        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "passed", "ticket": "ABR-304"}))
         self.commit("acceptance")
         self.assertIsNone(self.problem())
+
+    def test_a_passed_record_excuses_only_its_own_tickets_capabilities(self):
+        """WSL on #428: the exemption was PR-wide; a reads acceptance mustn't let a write capability through."""
+        self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: migrated\n")
+        self.write(".migration/ledger/book.create.yaml", "id: book.create\nstatus: migrated\n")
+        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "passed", "ticket": "ABR-304"}))
+        self.commit("acceptance plus a write")
+        msg = self.problem()
+        self.assertIn("book.create.yaml", msg)
+        self.assertNotIn("book.read.yaml", msg)
+        self.write(".migration/evidence/acceptance-runs/2-1.json", json.dumps({"status": "passed", "ticket": "NOPE"}))
+        self.commit("an unknown ticket covers nothing")
+        self.assertIn("book.create.yaml", self.problem())
 
     def test_other_changes_pass(self):
         self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: adopted\nnote: verified\n")

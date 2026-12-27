@@ -33,6 +33,8 @@ class AdoptedTarget(unittest.TestCase):
     """A target a manual migration filled: code, a test, an EF migration, committed."""
 
     def setUp(self):
+        if not adoption.cs_parser_available():     # WSL on #428: skip, don't fail, where tree-sitter isn't installed
+            self.skipTest("tree-sitter-c-sharp isn't installed (the harness's pinned Python has it)")
         self.d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.d)
         files = {
@@ -279,6 +281,7 @@ class SchemaTest(AdoptedTarget):
         self.assertEqual(doc["data"]["tables"], ["Book"])
         self.assertEqual(doc["data"]["files"], ["src/App/Book.cs", "src/App/CatalogContext.cs"])
         s = adoption.schema(".", None, doc)
+        self.assertEqual(s["tables"][0]["columns_from"], "src/App/Book.cs")
         self.assertEqual(s["rev"], doc["adopted_at"])
         cols = {c["name"]: c for c in s["tables"][0]["columns"]}
         self.assertEqual(list(cols), ["Id", "Title", "CreatedDate"])
@@ -295,6 +298,14 @@ class SchemaTest(AdoptedTarget):
         self.assertEqual([f["path"] for f in t["files"]], ["src/App/Book.cs", "src/App/CatalogContext.cs"])
         self.assertTrue(all(f["blob"] for f in t["files"]))
         self.assertEqual([c["name"] for c in t["columns"]], ["Id", "Title", "CreatedDate"])
+
+    def test_a_test_stand_in_declaring_the_entity_is_not_a_schema_file(self):
+        """WSL on #428: `class Book` in a test project isn't the schema."""
+        (self.d / "tests/App.Tests/Book.cs").write_text(ENTITY.replace("namespace App;", "namespace App.Tests;"))
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-qm", "test stand-in")
+        self.assertEqual(adoption.schema_files(self.d, "HEAD", ["Book"]),
+                         {"Book": ["src/App/Book.cs", "src/App/CatalogContext.cs"]})
 
     def test_changes_since_adoption_are_listed(self):
         self.assertEqual(self.adopt().returncode, 0)
