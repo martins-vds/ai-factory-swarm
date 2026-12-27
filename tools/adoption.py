@@ -168,19 +168,27 @@ def schema_files(root, rev, tables):
         for pattern in (rf"\b(class|record|struct)\s+{re.escape(t)}\b", rf"DbSet<\s*{re.escape(t)}\s*>"):
             for line in _git(root, "grep", "-l", "-E", pattern, rev, "--").splitlines():
                 path = line.split(":", 1)[1] if ":" in line else line
-                if path.endswith(SOURCE_EXT) and not path.startswith(NOT_TARGET):
+                if path.endswith(SOURCE_EXT) and not path.startswith(NOT_TARGET) and not TEST.search(path):
                     found.add(path)
         out[t] = sorted(found)
     return out
 
 
+def cs_parser_available():
+    try:
+        import tree_sitter  # noqa: F401
+        import tree_sitter_c_sharp  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def columns(text, entity):
     """The entity's properties in C#: name, type and attributes (tree-sitter), or None for another language."""
-    try:
-        import tree_sitter
-        import tree_sitter_c_sharp
-    except ImportError:
+    if not cs_parser_available():
         return None
+    import tree_sitter
+    import tree_sitter_c_sharp
     parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_c_sharp.language()))
     src = text.encode("utf-8")
     tree = parser.parse(src)

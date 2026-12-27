@@ -200,7 +200,8 @@ def main(argv=None):
         if not a.skip_setup and env.get("AFS_LOCAL_SERVICES") == "ok":
             services_down(root, home)
     updated = updated_app_branches(root, before, env.get("AFS_REAL_GH"))
-    for line in commit_session_records(root, opened, started, updated):
+    skip = stacked_parents(env.get("AFS_REAL_GH"), root)
+    for line in commit_session_records(root, opened, started, updated, skip):
         print(f"afs-orchestrate: {line}", flush=True)
     print(f"afs-orchestrate: {push_cost_branches(root)}", flush=True)
     return code
@@ -253,6 +254,23 @@ def push_cost_branches(root):
         return f"couldn't push the session record to afs/costs/: {e}"
 
 
+def stacked_parents(gh, root=".", prs=None):
+    """Branches with an open PR stacked on them. The session record goes to the top of a stack only: committing it
+    to the parent too moved the child's base, so its "Stacked PR base is current" check failed (adopt#28/#29). The
+    record reaches the parent when the child is merged into it."""
+    if prs is None:
+        if not gh:
+            return set()
+        r = subprocess.run([gh, "pr", "list", "--state", "open", "--limit", "200", "--json", "headRefName,baseRefName"],
+                           capture_output=True, text=True, cwd=str(root))
+        try:
+            prs = json.loads(r.stdout) if r.returncode == 0 else []
+        except ValueError:
+            return set()
+    heads = {p.get("headRefName") for p in prs}
+    return {p.get("baseRefName") for p in prs if p.get("baseRefName") in heads}
+
+
 def remote_heads(root):
     """{branch: sha} on origin, or {} when it can't be read (then only afs-gh's opened branches count)."""
     r = subprocess.run(["git", "-C", str(root), "ls-remote", "--heads", "origin"], capture_output=True, text=True)
@@ -301,13 +319,16 @@ def updated_app_branches(root, before, gh, after=None, app_branches=None):
     return sorted(moved & app)
 
 
-def commit_session_records(root, opened, started, updated=()):
+def commit_session_records(root, opened, started, updated=(), skip=()):
     """The session's last step, as Copilot's final commit is in the cloud and afs-worker's locally: the cost hook
     writes .migration/costs/<session>.json when the session ends, so commit the records this session wrote (and
     nothing else) to each branch it opened a PR for through afs-gh, in a throwaway worktree, and push. A PR whose
     author is the App is an agent PR, and the PR check fails one without a session record (ADR-0082, ADR-0107)."""
     branches = opened.read_text(encoding="utf-8").split() if opened.is_file() else []
     branches += [b for b in updated if b not in branches]
+    tops = [b for b in branches if b not in skip]
+    if tops:                    # a stack's parent gets the record through its child, never directly
+        branches = tops
     def git(*a, cwd=root, check=True):
         return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=check)
     # the session's records: its cost record, its finish checks' evidence (ADR-0111) and the run journals it wrote,

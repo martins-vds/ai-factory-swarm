@@ -270,3 +270,20 @@ class OrchestratorFollowupTest(SessionRecord):
     def test_a_session_that_touched_no_pr_still_pushes_its_cost_record(self):
         self.assertIn("pushed afs/costs/sess-1", self.mod.push_cost_branches(self.clone))
         self.assertIn("afs/costs/sess-1", _git("branch", "--list", "afs/costs/*", cwd=self.remote))
+
+
+class StackedRecordTest(SessionRecord):
+    """WSL, adopt#28/#29: the record went to both stacked branches, so the child's base went stale."""
+
+    def test_the_parent_of_a_stack_is_skipped(self):
+        prs = [{"headRefName": "afs/acc", "baseRefName": "main"},
+               {"headRefName": "afs/acc-final", "baseRefName": "afs/acc"},
+               {"headRefName": "afs/other", "baseRefName": "main"}]
+        self.assertEqual(self.mod.stacked_parents(None, prs=prs), {"afs/acc"})
+        self.assertEqual(self.mod.stacked_parents(None), set())
+
+    def test_only_the_top_branch_gets_the_record(self):
+        self.opened.write_text("afs/x\n")
+        _git("push", "-q", "origin", "HEAD:refs/heads/afs/x-final", cwd=self.clone)
+        lines = self.mod.commit_session_records(self.clone, self.opened, 0, ["afs/x-final"], {"afs/x"})
+        self.assertEqual(lines, ["committed .migration/costs/sess-1.json to afs/x-final"])

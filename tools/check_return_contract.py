@@ -127,8 +127,9 @@ def spec_owner_problem(spec_files, return_files):
 def adopted_to_migrated_problem(base, root=".", head="HEAD"):
     """ADR-0112: an adopted capability becomes `migrated` at acceptance, on acceptance evidence. M7 (adopt#25): a
     `mode: adopt` Migrator set both read capabilities `migrated` and nothing stopped it. So a ledger entry that is
-    `adopted` on the base and `migrated` on the head needs a passed acceptance record added in the same PR
-    (`.migration/evidence/acceptance-runs/<run>-<attempt>.json`, `status: passed`)."""
+    `adopted` on the base and `migrated` on the head needs a passed acceptance record on the head (added by this PR
+    or already landed: `.migration/evidence/acceptance-runs/<run>-<attempt>.json`, `status: passed`) whose ticket
+    lists that capability in the plan."""
     import yaml
 
     def show(rev, path):
@@ -147,19 +148,57 @@ def adopted_to_migrated_problem(base, root=".", head="HEAD"):
         except yaml.YAMLError:
             return None
 
-    flipped = [f for f in diff(".migration/ledger/*.yaml", "M")
-               if status(base, f) == "adopted" and status(head, f) == "migrated"]
+    def cap(path):
+        text = show(head, path)
+        try:
+            return str((yaml.safe_load(text) or {}).get("id") or pathlib.Path(path).stem)
+        except yaml.YAMLError:
+            return pathlib.Path(path).stem
+
+    flipped = {cap(f): f for f in diff(".migration/ledger/*.yaml", "M")
+               if status(base, f) == "adopted" and status(head, f) == "migrated"}
     if not flipped:
         return None
-    for rec in diff(".migration/evidence/acceptance-runs/*.json", "A"):
+    # WSL on #428: the passed record excuses only the capabilities its own acceptance ticket lists in the plan.
+    # Any passed record on the head counts, not only one this PR adds: on the stand-in the Auditor's PR landed the
+    # record and the orchestrator's acceptance PR moved the ledger after it (#197, #198; adopt#28/#29).
+    covered = set()
+    listed = subprocess.run(["git", "-C", root, "ls-tree", "--name-only", f"{head}:.migration/evidence/acceptance-runs"],
+                            capture_output=True, text=True).stdout.split()
+    for rec in (f".migration/evidence/acceptance-runs/{n}" for n in listed if n.endswith(".json")):
         try:
-            if json.loads(show(head, rec) or "{}").get("status") == "passed":
-                return None
+            doc = json.loads(show(head, rec) or "{}")
         except ValueError:
             continue
-    return (f"{', '.join(flipped)} went from `adopted` to `migrated` without a passed acceptance record in this PR. "
-            f"An adopted capability becomes migrated at acceptance (ADR-0112, references/adoption.md): leave it "
-            f"`adopted` here; the acceptance PR moves it.")
+        if doc.get("status") == "passed":
+            covered |= ticket_capabilities(head, str(doc.get("ticket") or ""), show, root)
+    left = sorted(c for c in flipped if c not in covered)
+    if not left:
+        return None
+    return (f"{', '.join(flipped[c] for c in left)} went from `adopted` to `migrated` without a passed acceptance "
+            f"record whose ticket's plan entry lists {'it' if len(left) == 1 else 'them'} "
+            f"(`capabilities:`). An adopted capability becomes migrated at its slice's acceptance (ADR-0112, "
+            f"references/adoption.md): leave it `adopted` here; the acceptance PR moves it.")
+
+
+def ticket_capabilities(head, ticket, show, root="."):
+    """The `capabilities` of plan ticket `ticket` at `head` (`.migration/plan/*.tickets.yaml`)."""
+    import yaml
+    if not ticket:
+        return set()
+    r = subprocess.run(["git", "-C", root, "ls-tree", "--name-only", f"{head}:.migration/plan"],
+                       capture_output=True, text=True)
+    for name in r.stdout.split():
+        if not name.endswith(".tickets.yaml"):
+            continue
+        try:
+            doc = yaml.safe_load(show(head, f".migration/plan/{name}") or "") or {}
+        except yaml.YAMLError:
+            continue
+        for t in doc.get("tickets") or []:
+            if isinstance(t, dict) and str(t.get("id")) == ticket:
+                return {str(c) for c in t.get("capabilities") or []}
+    return set()
 
 
 def pr_identity(value):

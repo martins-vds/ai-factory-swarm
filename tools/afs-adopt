@@ -154,7 +154,10 @@ def cmd_schema(a):
         for f in t["files"]:
             print(f"  defined in {f['path']} ({(f['blob'] or 'missing')[:12]})")
         if t["columns"] is None:
-            print("  columns: not parsed for this language; read the files above")
+            cs = any(f["path"].endswith(".cs") for f in t["files"])
+            print("  columns: the C# parser (tree-sitter-c-sharp) isn't installed here; run with the harness's "
+                  "pinned Python" if cs and not adoption.cs_parser_available()
+                  else "  columns: not parsed for this language; read the files above")
         for c in t["columns"] or []:
             print(f"  - {c['name']}: {c['type']}" + (f"  {' '.join(c['attributes'])}" if c["attributes"] else ""))
     if not a.against:

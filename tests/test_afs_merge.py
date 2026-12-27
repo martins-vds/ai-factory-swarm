@@ -306,3 +306,52 @@ class RoleTicketCloseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FoldInWorktreeTest(unittest.TestCase):
+    """M7 (adopt#29): the fold checked out the work branch in the operator's clone; a session's leftover record
+    aborted it, and `checkout -B` would reset their local branch."""
+
+    def test_the_fold_leaves_the_operators_clone_untouched(self):
+        import os
+        import tempfile
+        d = pathlib.Path(tempfile.mkdtemp())
+        remote, clone = d / "remote.git", d / "clone"
+
+        def g(*args, cwd=clone):
+            return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True, capture_output=True)
+        for k, v in (("user.name", "t"), ("user.email", "t@e.x")):
+            g("config", k, v)
+        (clone / "a.txt").write_text("a")
+        g("add", "a.txt"); g("commit", "-qm", "base"); g("push", "-q", "origin", "HEAD:refs/heads/main")
+        g("push", "-q", "origin", "HEAD:refs/heads/afs/acc")
+        g("checkout", "-q", "-b", "afs/acc-final")
+        (clone / "b.txt").write_text("b")
+        g("add", "b.txt"); g("commit", "-qm", "final"); g("push", "-q", "origin", "HEAD:refs/heads/afs/acc-final")
+        g("fetch", "-q", "origin")
+        g("checkout", "-q", "-b", "operator-work", "origin/main")
+        (clone / ".migration").mkdir()
+        (clone / ".migration/leftover.json").write_text("{}")          # the session's uncommitted record
+        before = g("rev-parse", "HEAD")
+        pr = {"number": 29, "state": "open", "base": {"ref": "afs/acc"}, "head": {"ref": "afs/acc-final", "sha": "x"}}
+        saved = am.api, am.paged, am.checks_green
+        am.api = lambda path, *a, **k: {"default_branch": "main"} if path == "repos/o/t" else pr
+        am.paged = lambda path: [{"number": 28, "head": {"ref": "afs/acc"}}]
+        am.checks_green = lambda repo, sha: None
+        cwd = os.getcwd()
+        os.chdir(clone)
+        try:
+            out = am.merge_verifier("o/t", 29, pr=pr)
+        finally:
+            os.chdir(cwd)
+            am.api, am.paged, am.checks_green = saved
+        self.assertEqual(out, "#29 merged into `afs/acc` (work PR #28)")
+        log = subprocess.run(["git", "--git-dir", str(remote), "log", "--format=%s", "afs/acc"],
+                             capture_output=True, text=True).stdout
+        self.assertIn("Merge Verifier PR #29 into afs/acc", log)
+        self.assertEqual(g("rev-parse", "--abbrev-ref", "HEAD"), "operator-work")
+        self.assertEqual(g("rev-parse", "HEAD"), before)
+        self.assertTrue((clone / ".migration/leftover.json").exists())
+        self.assertEqual(g("worktree", "list").count("\n"), 0, "the throwaway worktree is removed")
