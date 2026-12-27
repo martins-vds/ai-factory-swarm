@@ -660,7 +660,8 @@ def check_tier_a_used(folder, path, doc, errors):
     """ADR-0005: the deepest tier available. When the migration records tier A (`capabilities.yaml` →
     `characterization.tier: A`: the legacy app runs, e.g. afs-record on windows-latest), a Characterizer return that
     recorded nothing at tier A says why (`tier_a_skipped: "<why>"`). M7, adopt#16: a tier-B seam was used though the
-    same legacy commit had been recorded at tier A on the stand-in, and nothing asked why."""
+    same legacy commit had been recorded at tier A on the stand-in, and nothing asked why. `tier_a_skipped` is an
+    extra key of the Characterizer's return (the generated schema allows extra keys; references/characterization.md names it)."""
     if doc.get("role") != "afs-characterizer" or (doc.get("tier_used") or {}).get("A"):
         return
     caps = load_yaml(folder / "capabilities.yaml") if (folder / "capabilities.yaml").is_file() else {}

@@ -100,12 +100,13 @@ class TierAUsedTest(unittest.TestCase):
         self.assertIn("tier_a_skipped", out[0])
         self.assertTrue(self.errs("A", tier_a_skipped="  "))
 
-    def test_the_reason_is_declared_in_the_return_schema(self):
-        """WSL on #427: the field was described but not declared."""
-        import json
-        text = json.dumps(json.loads((pathlib.Path(validate_mod.__file__).parent.parent / "schemas/return.schema.json")
-                                     .read_text()))
-        self.assertIn('"tier_a_skipped": {"type": "string", "minLength": 1', text)
+    def test_the_reason_is_documented_where_the_characterizer_reads_it(self):
+        """WSL on #427. The schema is generated from the agents' contract blocks, where every key is required, so
+        `tier_a_skipped` is an extra key (allowed) that this rule checks; the characterization reference names it
+        (the agent file is at its context budget)."""
+        ref = (pathlib.Path(validate_mod.__file__).parent.parent
+               / "skills/afs-migration-contract/references/characterization.md").read_text()
+        self.assertIn('`tier_a_skipped: "<why>"`', ref)
 
     def test_a_reason_tier_a_used_or_no_tier_a_passes(self):
         self.assertEqual(self.errs("A", tier_a_skipped="no HTTP boundary: a batch job with no input file"), [])
