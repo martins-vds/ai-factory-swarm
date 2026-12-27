@@ -68,8 +68,13 @@ The legacy source and the target are already the usual pair: one pinned legacy r
    - **Data:** an adoption slice whose capability reads or writes data runs data reconciliation (`data_reconcile.py`,
      with the snapshot baseline) as a migration slice does. The inventoried schema is the starting point: a ported
      schema change that the legacy data doesn't support is a finding, not an assumption.
-5. **Done means nothing is left `adopted`.** Every inventoried entry point, file and schema object belongs to a
-   capability that is `migrated`, `deferred` or `dropped`.
+5. **Done means nothing is left `adopted` or unmeasured.** Every inventoried entry point is owned by a slice, no
+   capability is `adopted` (each is `migrated`, `deferred` or `dropped`), and every inventoried file is either claimed
+   by a ticket (as a file, a folder or a glob in its `files`) or ruled out by the operator in
+   `.migration/adoption-rulings.yaml` (`files: [{path, ruling: owner/repo#N, reason}]`): generated code, or startup
+   glue no capability owns. A file nobody claims would otherwise stay out of full mutation for ever (review of
+   #421). `afs-adopt status` prints `done=yes` only then. Ownership there is graph_gate's own rule, applied to the
+   committed target graph, or else an exact verb-and-route match. It never matches by substring.
 
 ## Consequences
 - Adoption needs no rewrite of ported code. Code that passes its spec is accepted as it is.

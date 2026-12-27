@@ -92,7 +92,9 @@ class TimeoutTest(unittest.TestCase):
                 "start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
                 "time.sleep(600)\n")
             t0 = __import__("time").time()
-            code, _ = m.spec_run([sys.executable, str(fake)], dict(os.environ), timeout=3, port=port)
+            from unittest import mock
+            with mock.patch.object(m, "_has", return_value=False):      # the /proc path too (a runner without fuser)
+                code, _ = m.spec_run([sys.executable, str(fake)], dict(os.environ), timeout=3, port=port)
             self.assertIsNone(code, "timed out")
             self.assertTrue(m.port_free(port, wait=1), "the host on the port is gone before the next mutant")
             self.assertLess(__import__("time").time() - t0, 60)

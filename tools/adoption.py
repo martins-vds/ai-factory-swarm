@@ -9,10 +9,13 @@ it in installed.json, so check_installed refuses an edit). It records, at `adopt
   data           schema files (EF Core migrations and model snapshots, SQL scripts) and the tables the rule packs found
   tests          test files
 
-What is still unverified is derived, never written back:
+What is still unverified is derived, never written back (`afs-adopt status`):
   - an inventoried entry point that no slice owns is "adopted, unverified" (graph_gate: a warning, not unowned);
   - an inventoried file unchanged since adoption (same blob) and in no plan ticket's `files` is left out of full
-    mutation (afs-mutation --all: "adopted, not measured"). Any change to it, or a ticket that claims it, brings it in.
+    mutation (afs-mutation --all: "adopted, not measured"). Any change to it, or a ticket that claims it (a file, a
+    folder or a glob in `files`), brings it in.
+Adoption is done when no inventoried entry point is unowned, no capability is `adopted`, and every unmeasured file is
+claimed or ruled out by the operator in `.migration/adoption-rulings.yaml` (`files: [{path, ruling, reason}]`).
 """
 import pathlib
 import re
@@ -21,7 +24,8 @@ import subprocess
 ADOPTION = pathlib.Path(".migration/adoption.yaml")
 NOT_TARGET = (".migration/", ".github/", ".source/", ".afs-local/")
 DATA = re.compile(r"(^|/)(Migrations?/|migrations/)|\.sql$|ModelSnapshot\.cs$", re.I)
-TEST = re.compile(r"(^|/)(tests?/|[^/]*\.Tests?/|[^/]*Tests?/)|(^|/)test_[^/]*\.py$|_test\.py$|Tests?\.cs$", re.I)
+TEST = re.compile(r"(^|/)tests?/|\.Tests?/|(^|/)test_[^/]*\.py$|_test\.py$|Tests?\.cs$")
+RULINGS = pathlib.Path(".migration/adoption-rulings.yaml")
 
 
 def load(path=ADOPTION):
@@ -54,8 +58,39 @@ def is_adopted_entry(node, doc):
     return route_key(node.get("name"), node.get("filePath")) in entry_keys(doc)
 
 
+def is_claimed(path, claimed):
+    """Whether a ticket's `files` entry covers `path`: the file itself, a folder (`src/App/`, or `src/App` naming a
+    folder), or a glob (`src/**/*.cs`). The stand-in's tickets name folders (WSL review of #421)."""
+    import fnmatch
+    for entry in claimed:
+        e = str(entry).strip()
+        if not e:
+            continue
+        if path == e or path.startswith(e.rstrip("/") + "/"):
+            return True
+        if any(ch in e for ch in "*?[") and fnmatch.fnmatch(path, e):
+            return True
+    return False
+
+
+def ruled_files(path=RULINGS):
+    """Files the operator ruled out of measurement (generated code, startup glue): {path: ruling}. Each entry needs
+    `ruling:` (owner/repo#N) and `reason:`; adoption is done only when every unmeasured file is claimed or ruled."""
+    import yaml
+    p = pathlib.Path(path)
+    if not p.is_file():
+        return {}
+    try:
+        doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    return {str(r["path"]): r for r in doc.get("files") or []
+            if isinstance(r, dict) and r.get("path") and re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", str(r.get("ruling") or ""))
+            and str(r.get("reason") or "").strip()}
+
+
 def claimed_files(plan_dir=".migration/plan"):
-    """Files some plan ticket names: a slice has taken them on, so they are measured like any other."""
+    """`files` entries of every plan ticket (files, folders or globs): a slice has taken them on (is_claimed)."""
     import yaml
     out = set()
     for f in sorted(pathlib.Path(plan_dir).glob("*.tickets.yaml")):
@@ -81,7 +116,7 @@ def mutation_exempt(doc, rev="HEAD", claimed=None):
     out = set()
     for f in doc.get("files") or []:
         path = f.get("path")
-        if path and path not in claimed and blob_at(rev, path) == f.get("blob"):
+        if path and not is_claimed(path, claimed) and blob_at(rev, path) == f.get("blob"):
             out.add(path)
     return out
 
@@ -99,7 +134,11 @@ def _tracked(rev, root="."):
 
 
 def inventory(root=".", rev="HEAD", packs=(), harness_commit=None, rules_dir=None, today=None):
-    """The baseline document for `rev`: run each graph rule pack over the tree for entry points and tables."""
+    """The baseline document for the checked-out commit: each graph rule pack runs over the working tree, so the
+    commit must be HEAD (and the tree clean, which the callers check), or entry points and files would describe
+    different trees (WSL review of #421)."""
+    if rev != "HEAD":
+        raise ValueError("adoption inventories the checked-out HEAD; check out the commit to adopt first")
     import datetime
     root = pathlib.Path(root)
     commit = subprocess.run(["git", "rev-parse", rev], capture_output=True, text=True, check=True,

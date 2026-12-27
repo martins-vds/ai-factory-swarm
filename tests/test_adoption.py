@@ -96,6 +96,15 @@ class MutationExemptTest(AdoptedTarget):
         git(self.d, "commit", "-qam", "touch")
         self.assertNotIn(code, adoption.mutation_exempt(doc, claimed=set()), "changed since adoption")
 
+    def test_a_folder_or_glob_in_a_ticket_claims_the_files_under_it(self):
+        """WSL review of #421: the stand-in's tickets name folders (`src/BookCatalog.Functions/`)."""
+        self.assertEqual(self.adopt().returncode, 0)
+        doc = adoption.load()
+        code = "src/App/BooksFunctions.cs"
+        for claim in ({"src/App/"}, {"src/App"}, {"src/**/*.cs"}, {"src/*/BooksFunctions.cs"}):
+            self.assertNotIn(code, adoption.mutation_exempt(doc, claimed=claim), claim)
+        self.assertIn(code, adoption.mutation_exempt(doc, claimed={"src/Ap"}), "a prefix that isn't a folder")
+
     def test_claimed_files_come_from_plan_tickets(self):
         plan = self.d / ".migration/plan"
         plan.mkdir(parents=True)
@@ -167,3 +176,32 @@ class BootstrapAdoptTest(AdoptedTarget):
         self.assertEqual(adoption.load()["harness_commit"], "h" * 40)
         with self.assertRaises(bootstrap.BootstrapError):
             bootstrap.adopt_baseline(self.d, profile, "h" * 40)
+
+
+class StatusTest(AdoptedTarget):
+    def status(self):
+        return subprocess.run([sys.executable, str(ROOT / "tools/afs-adopt"), "status"], cwd=self.d,
+                              capture_output=True, text=True).stdout
+
+    def test_ownership_is_exact_and_done_needs_every_file_claimed_or_ruled(self):
+        self.assertEqual(self.adopt().returncode, 0)
+        slices = self.d / ".migration/slices"
+        slices.mkdir(parents=True)
+        # WSL review of #421: `/api/books/{id}` must not make `GET /api/books` owned
+        (slices / "books.yaml").write_text(yaml.safe_dump({"entry_points": {"target": ["endpoint=GET /api/books/{id}"]}}))
+        out = self.status()
+        self.assertIn("unowned_entry_points=2", out)
+        (slices / "books.yaml").write_text(yaml.safe_dump({"entry_points": {"target": [
+            "endpoint=GET /api/books", "endpoint=POST /api/books"]}}))
+        out = self.status()
+        self.assertIn("unowned_entry_points=0", out)
+        self.assertIn("done=no", out, "files no ticket claims are still unmeasured")
+        doc = adoption.load()
+        rulings = {"files": [{"path": f["path"], "ruling": "o/r#9", "reason": "startup glue"} for f in doc["files"]]}
+        (self.d / ".migration/adoption-rulings.yaml").write_text(yaml.safe_dump(rulings))
+        out = self.status()
+        self.assertIn("done=yes", out)
+
+    def test_only_head_is_inventoried(self):
+        with self.assertRaises(ValueError):
+            adoption.inventory(self.d, "HEAD~1")

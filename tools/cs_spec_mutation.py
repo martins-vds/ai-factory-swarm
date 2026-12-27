@@ -192,6 +192,35 @@ def _kill_port_holders(port):
         return
     if _has("fuser"):
         subprocess.run(["fuser", "-k", f"{port}/tcp"], capture_output=True, text=True)
+        return
+    for pid in _listeners(port):                 # no fuser (psmisc): find the listening socket's process in /proc
+        with _quiet():
+            os.kill(pid, signal.SIGKILL)
+
+
+def _listeners(port):
+    """PIDs with a socket listening on `port` (Linux /proc: the socket inode, then whose fd links to it)."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = pathlib.Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            cols = line.split()
+            if len(cols) > 9 and cols[3] == "0A" and int(cols[1].rsplit(":", 1)[1], 16) == port:   # 0A: LISTEN
+                inodes.add(cols[9])
+    pids = set()
+    for proc in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            for fd in (proc / "fd").iterdir():
+                link = os.readlink(fd)
+                if link.startswith("socket:[") and link[8:-1] in inodes:
+                    pids.add(int(proc.name))
+                    break
+        except OSError:
+            continue
+    return pids
 
 
 def _has(tool):

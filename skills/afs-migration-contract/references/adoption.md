@@ -44,5 +44,11 @@ from it: `afs-adopt status` lists the unowned adopted entry points, the unmeasur
 - **Spec:** the cases of an `adopted` capability run (the code exists). They aren't pending.
 - **Mutation on changed code, CRAP and idiom:** unchanged. They cover what a PR touches.
 
-Adoption is done when `afs-adopt status` shows no unowned entry point and no `adopted` capability. A capability the
-operator rules out is `deferred` or `dropped`, as usual.
+Adoption is done when `afs-adopt status` prints `done=yes`. That needs three things:
+- no unowned inventoried entry point;
+- no `adopted` capability (one the operator rules out is `deferred` or `dropped`, as usual);
+- every inventoried file claimed by a ticket (a file, folder or glob in its `files`) or ruled out by the operator in
+  `.migration/adoption-rulings.yaml` (`files: [{path, ruling: owner/repo#N, reason}]`: generated code, or startup
+  glue no capability owns).
+
+A file nobody claims stays out of full mutation until one of those happens.

@@ -260,7 +260,7 @@ def main(argv=None):
         if adopted:
             out.append(f"- {len(adopted)} adopted, unverified (ADR-0112): warnings until an adoption slice owns them")
         loose_n = len(loose) + len(stale)
-        owned_n = sum(1 for n in nodes if n.get("type") in ENTRY_TYPES) - len(loose)
+        owned_n = sum(1 for n in nodes if n.get("type") in ENTRY_TYPES) - len(loose) - len(adopted)
         out.append(f"- {owned_n} owned, {len(loose)} not owned")
         problems = [f"{n['type']}={n['name']} ({n.get('filePath', '?')}) is owned by no slice: reach it from a "
                     "slice's data_paths.target or list it in its entry_points.target, or remove it" for n in loose]

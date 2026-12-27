@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """afs-adopt — adopt a migration the harness did not start (ADR-0112).
 
-  afs-adopt inventory [--rev HEAD] [--profile .migration/profile.yaml] [--force-dirty]
+  afs-adopt inventory [--profile .migration/profile.yaml] [--force-dirty]   (at the checked-out commit)
   afs-adopt status    [--profile .migration/profile.yaml]
 
 `inventory` writes `.migration/adoption.yaml`, the baseline, once, in the setup PR (bootstrap.py --adopt runs it).
@@ -61,7 +61,7 @@ def cmd_inventory(a):
               + ", ".join(dirty[:10]), file=sys.stderr)
         return 1
     packs = rule_packs(a.profile)
-    doc = adoption.inventory(".", a.rev, packs, harness_commit())
+    doc = adoption.inventory(".", "HEAD", packs, harness_commit())
     header = ("# The adoption baseline (ADR-0112), written once by afs-adopt at setup; never edit it.\n"
               "# What is still unverified is derived from it (afs-adopt status), not written back.\n")
     adoption.ADOPTION.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +75,34 @@ def cmd_inventory(a):
     return 0
 
 
+def unowned_adopted(doc):
+    """Inventoried entry points no slice owns. With the committed target graph, by graph_gate's own ownership rule
+    (anchors and the flow they reach), so the two agree; without one, by exact verb and route against the slices'
+    endpoint anchors. Never by substring (WSL review of #421: `/api/books` isn't owned by `/api/books/{id}`)."""
+    import adoption
+    import yaml
+    graph = pathlib.Path(".migration/graphs/target/full/knowledge-graph.json")
+    if graph.is_file():
+        import graph_gate
+        nodes, edges = graph_gate.load_graph("target")[:2]
+        loose, _ = graph_gate.unowned(nodes, edges)
+        loose_keys = {adoption.route_key(n.get("name"), n.get("filePath")) for n in loose
+                      if n.get("type") == "endpoint"}
+        present = {adoption.route_key(n.get("name"), n.get("filePath")) for n in nodes if n.get("type") == "endpoint"}
+        return [e for e in doc.get("entry_points") or []
+                if (e.get("verb") or "", e["route"], e["file"]) in loose_keys
+                or (e.get("verb") or "", e["route"], e["file"]) not in present]
+    owned = set()
+    for f in sorted(pathlib.Path(".migration/slices").glob("*.yaml")):
+        s = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        for key in ("entry_points", "data_paths"):
+            for anchor in ((s.get(key) or {}).get("target") or []):
+                kind, _, name = str(anchor).partition("=")
+                if kind == "endpoint":
+                    owned.add(adoption.route_key(name, None)[:2])
+    return [e for e in doc.get("entry_points") or [] if ((e.get("verb") or ""), e["route"]) not in owned]
+
+
 def cmd_status(a):
     import yaml
     import adoption
@@ -82,14 +110,10 @@ def cmd_status(a):
     if not doc:
         print("afs-adopt: no adoption baseline; this migration was started by the harness")
         return 0
-    owned = set()
-    for f in sorted(pathlib.Path(".migration/slices").glob("*.yaml")):
-        s = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-        for key in ("entry_points", "data_paths"):
-            owned.update(str(x) for x in ((s.get(key) or {}).get("target") or []))
-    unclaimed = [e for e in doc.get("entry_points") or []
-                 if not any(f"{e.get('verb') or ''} {e['route']}".strip() in o or e["route"] in o for o in owned)]
+    unclaimed = unowned_adopted(doc)
     exempt = sorted(adoption.mutation_exempt(doc))
+    ruled = adoption.ruled_files()
+    unmeasured = [p for p in exempt if p not in ruled]
     ledger = []
     for f in sorted(pathlib.Path(".migration/ledger").glob("*.yaml")):
         entry = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
@@ -98,11 +122,15 @@ def cmd_status(a):
     print(f"adopted at {doc['adopted_at'][:12]} ({doc.get('date')})")
     print(f"- entry points not yet owned by a slice: {len(unclaimed)} of {len(doc.get('entry_points') or [])}")
     for e in unclaimed:
-        print(f"  - {(e.get('verb') or '') + ' ' if e.get('verb') else ''}{e['route']} ({e['file']})")
-    print(f"- files still exactly as adopted and claimed by no ticket (not measured by full mutation): {len(exempt)}")
+        print(f"  - {(e.get('verb') + ' ') if e.get('verb') else ''}{e['route']} ({e['file']})")
+    print(f"- files still exactly as adopted, claimed by no ticket and not ruled out (not measured by full "
+          f"mutation): {len(unmeasured)}" + (f" (+{len(exempt) - len(unmeasured)} ruled out)" if ruled else ""))
+    for p in unmeasured[:20]:
+        print(f"  - {p}")
     print(f"- ledger capabilities still `adopted`: {len(ledger)}" + (f" ({', '.join(ledger)})" if ledger else ""))
-    print(f"AFS-RESULT gate=adoption unowned_entry_points={len(unclaimed)} unmeasured_files={len(exempt)} "
-          f"adopted_capabilities={len(ledger)}")
+    done = not unclaimed and not unmeasured and not ledger
+    print(f"AFS-RESULT gate=adoption done={'yes' if done else 'no'} unowned_entry_points={len(unclaimed)} "
+          f"unmeasured_files={len(unmeasured)} adopted_capabilities={len(ledger)}")
     return 0
 
 
@@ -110,7 +138,6 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     inv = sub.add_parser("inventory")
-    inv.add_argument("--rev", default="HEAD")
     inv.add_argument("--profile", default=".migration/profile.yaml")
     inv.add_argument("--force-dirty", action="store_true", help="inventory despite uncommitted target changes")
     st = sub.add_parser("status")
