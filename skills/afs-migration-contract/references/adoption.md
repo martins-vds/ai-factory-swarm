@@ -29,9 +29,10 @@ from it: `afs-adopt status` lists the unowned adopted entry points, the unmeasur
   - Keep changes inside the ticket's files.
   - Existing tests count as they are. A test that only passes against the old behaviour is a finding: fix the test or
     the code, and say which in the return.
-  - A capability that reads or writes data runs data reconciliation (`data_reconcile.py`) as a migration slice does.
-    The inventoried schema is the starting point, and a ported schema change the legacy data doesn't support is a
-    finding.
+  - Data: check the ported schema against the inventoried tables. A change the legacy data doesn't support is a
+    finding. Data reconciliation (`data_reconcile.py`, `afs-data-pipeline`) runs only when the slice migrates data, as
+    in a migration slice: the profile names a snapshot and the plan has a data-migration ticket. Reading or writing
+    data through the app doesn't trigger it, and a missing snapshot alone never blocks a slice.
 - **Acceptance:** the slice's capabilities go from `adopted` to `migrated`, its slice file owns their entry points,
   and its tickets' files are measured by full mutation.
 

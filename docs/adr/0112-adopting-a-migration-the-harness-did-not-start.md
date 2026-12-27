@@ -65,9 +65,11 @@ The legacy source and the target are already the usual pair: one pinned legacy r
      a test file is the Migrator's to change once its slice claims it, and finish-check ownership (ADR-0111) applies
      from that change on. A test that only passes against the old behaviour is a finding for the slice: fix the test
      or the code, and record which.
-   - **Data:** an adoption slice whose capability reads or writes data runs data reconciliation (`data_reconcile.py`,
-     with the snapshot baseline) as a migration slice does. The inventoried schema is the starting point: a ported
-     schema change that the legacy data doesn't support is a finding, not an assumption.
+   - **Data:** the inventoried schema is the starting point: a ported schema change that the legacy data doesn't
+     support is a finding, not an assumption. Data reconciliation (`data_reconcile.py`, with the snapshot baseline)
+     runs only when the adoption slice migrates data, the same rule as a migration slice (`afs-data-pipeline`): the
+     profile names a snapshot and the plan has a data-migration ticket. A capability that merely reads or writes data
+     through the app doesn't trigger it (amended after the adopt repo's plan, adopt#10).
 5. **Done means nothing is left `adopted` or unmeasured.** Every inventoried entry point is owned by a slice, no
    capability is `adopted` (each is `migrated`, `deferred` or `dropped`), and every inventoried file is either claimed
    by a ticket (as a file, a folder or a glob in its `files`) or ruled out by the operator in
