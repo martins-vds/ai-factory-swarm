@@ -24,7 +24,7 @@ slice: currency-admin
 tickets: [org/repo#123]
 target:
   components: [admin.currency.paging]
-status: pending                       # pending | in-progress | migrated | deferred | replaced | dropped
+status: pending                       # pending | in-progress | migrated | adopted | deferred | replaced | dropped
 verification: characterized           # pending | differential | characterized | legacy-test | spec-derived | review-only
 characterization_tier: B              # required for characterized / spec-derived
 evidence: [path/to/test::name, .migration/evidence/<slice>/report.md]
@@ -53,7 +53,9 @@ Each item is one of: a committed file (`.migration/evidence/runs/<ticket>.md`, a
 - No other prefixes and no prose: an observation goes in the slice report, which you then cite.
 
 ## Workflow
-1. **Discover** (Analyst, Characterizer, anyone): create the entry with `status: pending`.
+1. **Discover** (Analyst, Characterizer, anyone): create the entry with `status: pending`, or `status: adopted` for a
+   capability already ported outside the harness (ADR-0112: an adopted target; afs-migration-contract →
+   references/adoption.md). An adoption slice verifies it and sets `migrated`.
 2. **Characterize:** add evidence and tier; set `verification`.
 3. **Migrate** (Migrator): set `target.components`, add the target test as evidence, `status: migrated`,
    and record the capability's business `rules` (or `no_rules`). The Migrator (step 6, ADR-0045) proves each is enforced in the

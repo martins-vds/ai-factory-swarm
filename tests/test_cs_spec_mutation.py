@@ -104,8 +104,20 @@ class TimeoutTest(unittest.TestCase):
             f.write_bytes(SRC)
             fake = pathlib.Path(d, "spec.py")
             fake.write_text("print('AFS-RESULT gate=spec cases=3 failed=1'); raise SystemExit(1)\n")
-            with self.assertRaises(m.SpecError):
+            with self.assertRaises(m.SpecError) as caught:
                 m.run([str(f)], [sys.executable, str(fake)], out=io.StringIO())
+            self.assertEqual(caught.exception.kind, "baseline")
+
+    def test_a_host_listening_only_on_ipv6_is_seen(self):
+        import socket
+        try:
+            srv = socket.socket(socket.AF_INET6)
+            srv.bind(("::1", 0))
+        except OSError:
+            self.skipTest("no IPv6 loopback here")
+        with srv:
+            srv.listen()
+            self.assertFalse(m.port_free(srv.getsockname()[1], wait=1))
 
     def test_an_interrupted_runs_file_is_restored_first(self):
         import io

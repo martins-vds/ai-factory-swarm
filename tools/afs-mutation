@@ -506,6 +506,15 @@ def main():
     else:
         base, paths = changed_files(a.changed_since, a.src)
     paths = sorted(p for p in paths if keep(p, excludes))
+    if base == "all":                          # ADR-0112: adopted code no slice has taken on isn't measured yet
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import adoption
+        exempt = adoption.mutation_exempt(adoption.load())
+        held = [p for p in paths if p in exempt]
+        if held:
+            paths = [p for p in paths if p not in exempt]
+            print(f"afs-mutation: {len(held)} file(s) adopted, not measured (ADR-0112: unchanged since adoption and "
+                  f"claimed by no ticket): {', '.join(held[:10])}{' …' if len(held) > 10 else ''}")
     if not paths:
         print(f"afs-mutation: no mutable code changed ({base}); nothing to do")
         print(f"AFS-RESULT gate={gate} score=n/a reason=no-mutable-code-changed base={base}")
@@ -526,7 +535,7 @@ def main():
                                           a.max_mutants, env={**defaults, **os.environ})
             except cs_spec_mutation.SpecError as e:
                 print(f"afs-mutation: {e}", file=sys.stderr)
-                print(f"AFS-RESULT gate={gate} score=n/a error=spec-baseline files={len(cs_paths)} base={base}")
+                print(f"AFS-RESULT gate={gate} score=n/a error=spec-{e.kind} files={len(cs_paths)} base={base}")
                 return 2
         else:
             defaults, _ = services_env(a.profile)

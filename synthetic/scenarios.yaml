@@ -59,6 +59,13 @@ pilot_exercised:
 - value:afs-verifier:verdict:changes-required
 - value:afs-verifier:verdict:pass
 scenarios:
+- id: adopted-catalog
+  targets:
+  - ledger:status:adopted
+  legacy: src/main/java/lib/LateFeeView.java
+  how: A target whose catalog was ported by hand before the harness was installed (ADR-0112). Bootstrap runs with --adopt at
+    that commit, the Analyst gives the ported capability `status adopted`, and an adoption slice verifies it against the
+    legacy behaviour instead of rebuilding it. First exercised on the .NET stand-in as a simulated adoption.
 - id: misplaced-rule
   targets:
   - value:afs-auditor:gaps.class:misplaced

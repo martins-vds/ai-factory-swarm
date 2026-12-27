@@ -82,7 +82,7 @@ except ImportError:
     pass
 import yaml
 
-SKIP_DIRS = {".git", "bin", "obj", "node_modules", ".venv", "venv", "__pycache__", ".migration"}
+SKIP_DIRS = {".git", "bin", "obj", "node_modules", ".venv", "venv", "__pycache__", ".migration", ".source", ".afs-local"}
 PROJECT_MARKERS = ("*.csproj", "*.fsproj", "*.vbproj", "pyproject.toml", "package.json", "pom.xml")
 METHOD_TYPES = {"method_declaration", "constructor_declaration", "local_function_statement", "function_definition",
                 "method_definition", "function_declaration", "accessor_declaration", "operator_declaration"}
