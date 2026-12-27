@@ -232,5 +232,67 @@ class StackBottomTest(unittest.TestCase):
         self.assertIn("ended `failed`: head moved", str(e.exception))
 
 
+class RoleTicketCloseTest(unittest.TestCase):
+    """M7 (adopt #5, #7, #9): role PRs merged without `Closes #N`, so their tickets stayed open."""
+
+    def fake(self, body="", returns=(("9.afs-planner.yaml", "issue: o/t#9\n", "added"),), issue=None):
+        import base64
+        self.calls = []
+        files = [{"filename": f".migration/returns/{n}", "status": st} for n, _, st in returns]
+        files.append({"filename": ".migration/plan/x.md", "status": "added"})
+        content = {f".migration/returns/{n}": c for n, c, _ in returns}
+        issue = issue or {"state": "open"}
+
+        def api(path, method="GET", fields=None):
+            self.calls.append((method, path, fields))
+            if method == "PUT":
+                return {"merged": True}
+            if path == f"repos/{REPO}":
+                return {"default_branch": "main"}
+            if path == f"repos/{REPO}/pulls/5":
+                return pr(body=body)
+            if "/contents/" in path:
+                name = path.split("/contents/")[1].split("?")[0]
+                return {"content": base64.b64encode(content[name].encode()).decode()}
+            if path.startswith(f"repos/{REPO}/issues/"):
+                return issue
+            if "/check-runs" in path:
+                return {"check_runs": [{"name": n, "status": "completed", "conclusion": "success"}
+                                       for n in ("Gates", am.VERIFIED)]}
+            if "/actions/runs" in path:
+                return {"workflow_runs": []}
+            raise AssertionError(path)
+        am.api = api
+        am.paged = lambda path: files if path.endswith("/files") else []
+
+    def closed(self):
+        return [c[1] for c in self.calls if c[0] == "PATCH"]
+
+    def test_the_ticket_its_return_names_is_closed(self):
+        self.fake()
+        out = am.merge_work(REPO, 5)
+        self.assertIn("closed #9 (named by its return)", out)
+        self.assertEqual(self.closed(), [f"repos/{REPO}/issues/9"])
+
+    def test_a_ticket_the_body_closes_or_a_modified_return_or_another_repo_is_left(self):
+        self.fake(body="Closes #9")
+        am.merge_work(REPO, 5)
+        self.assertEqual(self.closed(), [])
+        self.fake(returns=(("9.afs-planner.yaml", "issue: o/t#9\n", "modified"),))
+        am.merge_work(REPO, 5)
+        self.assertEqual(self.closed(), [])
+        self.fake(returns=(("9.afs-planner.yaml", "issue: other/repo#9\n", "added"),))
+        am.merge_work(REPO, 5)
+        self.assertEqual(self.closed(), [])
+
+    def test_a_ticket_with_open_sub_issues_or_already_closed_is_left(self):
+        self.fake(issue={"state": "open", "sub_issues_summary": {"total": 2, "completed": 1}})
+        self.assertIn("left #9 open: it has open sub-issues", am.merge_work(REPO, 5))
+        self.assertEqual(self.closed(), [])
+        self.fake(issue={"state": "closed"})
+        am.merge_work(REPO, 5)
+        self.assertEqual(self.closed(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,8 @@ The operator decides that a PR merges; this tool decides how, and refuses the wa
   - any check on its head hasn't finished green, or a workflow run waits for approval (the operator
     approves runs; this tool never does);
   - the verified-merge check (`check_verified_merge.py`, ADR-0040/0045) isn't green.
+  After the merge it closes the ticket each return file the PR added names (`issue:`), when the body didn't
+  already close it and it has no open sub-issues (M7: role PRs without `Closes #N` left their tickets open).
   It uses `merge-async` only when GitHub refuses the synchronous merge because the PR belongs to a native
   stack, and then only for the stack's bottom with nothing open above it, so it merges exactly this PR: that
   endpoint merges every PR up to the one asked for, and once merged a stacked PR before its stack was verified
@@ -156,8 +158,51 @@ def merge_work(repo, number, dry_run=False):
     except RuntimeError as e:
         if STACKED_REFUSAL not in str(e):
             raise
-        return merge_stack_bottom(repo, number, pr["head"]["sha"], default)
-    return f"#{number} merged into `{default}`"
+        return merge_stack_bottom(repo, number, pr["head"]["sha"], default) + close_role_tickets(repo, number, pr)
+    return f"#{number} merged into `{default}`" + close_role_tickets(repo, number, pr)
+
+
+RETURN_ISSUE = __import__("re").compile(r"""(?m)^issue:\s*["']?([\w.-]+/[\w.-]+)#(\d+)["']?\s*$""")
+
+
+def close_role_tickets(repo, number, pr):
+    """Close the tickets this PR's own return files name, now that it is on the default branch (M7: the adopt
+    repo's Analyst and Planner tickets #5, #7 and #9 stayed open after their PRs merged, since a role PR body needn't
+    say `Closes #N`). Only returns the PR added, only issues of this repository that are still open, never one the
+    body already closes (GitHub does), and never one with open sub-issues: its work goes on, so say so instead."""
+    import base64
+    done, kept = [], []
+    try:
+        files = [f for f in paged(f"repos/{repo}/pulls/{number}/files")
+                 if isinstance(f, dict) and f.get("status") == "added"
+                 and __import__("re").fullmatch(r"\.migration/returns/[^/]+\.ya?ml", f.get("filename") or "")]
+        for f in files:
+            blob = api(f"repos/{repo}/contents/{f['filename']}?ref={pr['head']['sha']}")
+            text = base64.b64decode(blob.get("content") or "").decode("utf-8", "replace")
+            m = RETURN_ISSUE.search(text)
+            if not m or m.group(1).lower() != repo.lower():
+                continue
+            n = int(m.group(2))
+            if n in closes(pr) or n in done or n in kept:
+                continue
+            issue = api(f"repos/{repo}/issues/{n}")
+            if issue.get("state") != "open":
+                continue
+            subs = issue.get("sub_issues_summary") or {}
+            if (subs.get("total") or 0) > (subs.get("completed") or 0):
+                kept.append(n)
+                continue
+            api(f"repos/{repo}/issues/{n}/comments", "POST",
+                {"body": f"Done: PR #{number}, whose return names this ticket, merged into the default branch "
+                         f"(afs-merge work)."})
+            api(f"repos/{repo}/issues/{n}", "PATCH", {"state": "closed", "state_reason": "completed"})
+            done.append(n)
+    except (RuntimeError, KeyError, ValueError) as e:
+        return f"; couldn't close the ticket its return names ({e}): close it by hand"
+    out = f"; closed {', '.join(f'#{n}' for n in done)} (named by its return)" if done else ""
+    if kept:
+        out += f"; left {', '.join(f'#{n}' for n in kept)} open: it has open sub-issues"
+    return out
 
 
 # GitHub's answer when the PR belongs to a native stack (stacked pull requests, 2026): only the async merge API

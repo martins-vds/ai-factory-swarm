@@ -237,7 +237,7 @@ class UpdatedBranches(SessionRecord):
         self.opened.write_text("")
         lines = self.mod.commit_session_records(self.clone, self.opened, 0)
         self.assertEqual(len(lines), 1)
-        self.assertIn("left uncommitted", lines[0])
+        self.assertIn("not committed to a PR", lines[0])
         self.assertIn(".migration/costs/sess-1.json", lines[0])
 
     def test_app_pr_branches_keeps_only_the_apps_prs(self):
@@ -249,3 +249,24 @@ class UpdatedBranches(SessionRecord):
             {"headRefName": "z", "author": {"login": "martins-vds", "is_bot": False}}]) + "'\n")
         gh.chmod(0o755)
         self.assertEqual(self.mod.app_pr_branches(str(gh)), {"afs/x"})
+
+
+class OrchestratorFollowupTest(SessionRecord):
+    """WSL on #424: a workflow's push to an App PR branch isn't this session's; and a no-PR session's record counts."""
+
+    def test_a_branch_moved_by_someone_else_is_not_this_sessions(self):
+        before = self.mod.remote_heads(self.clone)
+        other = self.clone.parent / "other"
+        _git("clone", "-q", str(self.remote), str(other), cwd=self.clone.parent)
+        for k, v in (("user.name", "t"), ("user.email", "t@example.com")):
+            _git("config", k, v, cwd=other)
+        _git("checkout", "-q", "afs/x", cwd=other)
+        (other / "w.txt").write_text("workflow")
+        _git("add", "w.txt", cwd=other)
+        _git("commit", "-qm", "workflow refresh", cwd=other)
+        _git("push", "-q", "origin", "HEAD:refs/heads/afs/x", cwd=other)
+        self.assertEqual(self.mod.updated_app_branches(self.clone, before, None, app_branches={"afs/x"}), [])
+
+    def test_a_session_that_touched_no_pr_still_pushes_its_cost_record(self):
+        self.assertIn("pushed afs/costs/sess-1", self.mod.push_cost_branches(self.clone))
+        self.assertIn("afs/costs/sess-1", _git("branch", "--list", "afs/costs/*", cwd=self.remote))
