@@ -124,6 +124,44 @@ def spec_owner_problem(spec_files, return_files):
             "(ADR-0062): restore those files, and raise a spec dispute as a handoff instead")
 
 
+def adopted_to_migrated_problem(base, root=".", head="HEAD"):
+    """ADR-0112: an adopted capability becomes `migrated` at acceptance, on acceptance evidence. M7 (adopt#25): a
+    `mode: adopt` Migrator set both read capabilities `migrated` and nothing stopped it. So a ledger entry that is
+    `adopted` on the base and `migrated` on the head needs a passed acceptance record added in the same PR
+    (`.migration/evidence/acceptance-runs/<run>-<attempt>.json`, `status: passed`)."""
+    import yaml
+
+    def show(rev, path):
+        r = subprocess.run(["git", "-C", root, "show", f"{rev}:{path}"], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+
+    def diff(pattern, flt="d"):
+        r = subprocess.run(["git", "-C", root, "diff", "--name-only", f"--diff-filter={flt}", f"{base}...{head}",
+                            "--", pattern], capture_output=True, text=True)
+        return [ln for ln in r.stdout.splitlines() if ln]
+
+    def status(rev, path):
+        text = show(rev, path)
+        try:
+            return (yaml.safe_load(text) or {}).get("status") if text else None
+        except yaml.YAMLError:
+            return None
+
+    flipped = [f for f in diff(".migration/ledger/*.yaml", "M")
+               if status(base, f) == "adopted" and status(head, f) == "migrated"]
+    if not flipped:
+        return None
+    for rec in diff(".migration/evidence/acceptance-runs/*.json", "A"):
+        try:
+            if json.loads(show(head, rec) or "{}").get("status") == "passed":
+                return None
+        except ValueError:
+            continue
+    return (f"{', '.join(flipped)} went from `adopted` to `migrated` without a passed acceptance record in this PR. "
+            f"An adopted capability becomes migrated at acceptance (ADR-0112, references/adoption.md): leave it "
+            f"`adopted` here; the acceptance PR moves it.")
+
+
 def pr_identity(value):
     """Return a normalized repository/number pair for a PR reference, without network lookup."""
     if not isinstance(value, str):
@@ -398,6 +436,10 @@ def main():
     spec_problem = spec_owner_problem(changed_spec_files(base, head=head), files)
     if spec_problem:
         print(f"::error title=Spec changed by the wrong role::{spec_problem}")
+        return 1
+    adopted_problem = adopted_to_migrated_problem(base, head=head)
+    if adopted_problem:
+        print(f"::error title=Adopted capability migrated before acceptance::{adopted_problem}")
         return 1
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import owned_files

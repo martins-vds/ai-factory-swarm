@@ -924,3 +924,54 @@ class SpecOwnerTest(unittest.TestCase):
         self.assertIn("none", crc.spec_owner_problem(spec, []))
         self.assertIsNone(crc.spec_owner_problem(spec, [".migration/returns/FE-00.afs-characterizer.yaml"]))
         self.assertIsNone(crc.spec_owner_problem([], [".migration/returns/FE-01.afs-migrator.yaml"]))
+
+
+class AdoptedToMigratedTest(unittest.TestCase):
+    """ADR-0112, M7 adopt#25: a `mode: adopt` Migrator set adopted capabilities `migrated` before acceptance."""
+
+    def setUp(self):
+        self.d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, True)
+        for args in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@e.x"]):
+            subprocess.run(["git", *args], cwd=self.d, check=True)
+        self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: adopted\n")
+        self.write(".migration/ledger/book.create.yaml", "id: book.create\nstatus: adopted\n")
+        self.base = self.commit("base")
+
+    def write(self, path, text):
+        p = self.d / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def commit(self, msg):
+        subprocess.run(["git", "add", "-A"], cwd=self.d, check=True)
+        subprocess.run(["git", "commit", "-qm", msg], cwd=self.d, check=True)
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.d, capture_output=True, text=True).stdout.strip()
+
+    def problem(self):
+        return crc.adopted_to_migrated_problem(self.base, root=str(self.d), head="HEAD")
+
+    def test_migrated_without_acceptance_fails(self):
+        self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: migrated\n")
+        self.commit("migrator")
+        msg = self.problem()
+        self.assertIn(".migration/ledger/book.read.yaml went from `adopted` to `migrated`", msg)
+        self.assertNotIn("book.create", msg)
+
+    def test_a_failed_acceptance_record_is_not_enough(self):
+        self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: migrated\n")
+        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "failed"}))
+        self.commit("acceptance failed")
+        self.assertIsNotNone(self.problem())
+
+    def test_a_passed_acceptance_record_in_the_pr_allows_it(self):
+        self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: migrated\n")
+        self.write(".migration/evidence/acceptance-runs/1-1.json", json.dumps({"status": "passed"}))
+        self.commit("acceptance")
+        self.assertIsNone(self.problem())
+
+    def test_other_changes_pass(self):
+        self.write(".migration/ledger/book.read.yaml", "id: book.read\nstatus: adopted\nnote: verified\n")
+        self.write(".migration/ledger/book.new.yaml", "id: book.new\nstatus: migrated\n")
+        self.commit("other")
+        self.assertIsNone(self.problem())
