@@ -102,7 +102,7 @@ def classify(code, output):
     return "killed" if int(m[2]) > 0 or code != 0 else "survived"
 
 
-def run(paths, command, max_mutants=40, env=None, timeout=900, out=sys.stdout):
+def run(paths, command, max_mutants=20, env=None, timeout=900, out=sys.stdout):
     """(killed, survived, skipped, locations, diffs) over the sampled mutants of `paths` (repo-relative .cs)."""
     found = []
     for p in paths:

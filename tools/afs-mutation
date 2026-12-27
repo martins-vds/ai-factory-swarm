@@ -50,7 +50,8 @@ Usage (run it through afs-run so the run lands in the journal):
   Killed and Timeout are kills, Survived and NoCoverage survive, mutants that never ran (CompileError,
   RuntimeError, Ignored) stay out. Python and C# files changed together give one score. With --spec, C# files get
   their own mutants instead (cs_spec_mutation.py: each runs `afs-spec run`, which builds and starts the host), at
-  most --max-mutants of them (default 40), evenly spread in a fixed order.
+  most --max-mutants of them (default 20), evenly spread in a fixed order, each spec run stopping at its first
+  failing case.
 * Survivors are evidence (ADR-0018): run for a ticket (`AFS_TICKET`, which `afs-run` sets) in a repo with
   `.migration/`, it also writes **every** surviving mutant to `.migration/evidence/mutants/<ticket>.md`
   (overwritten each run), so the next session or a handoff can act on them without re-running the gate.
@@ -487,8 +488,9 @@ def main():
     ap.add_argument("--runner", help="test command for each mutant (default: narrowed pytest)")
     ap.add_argument("--spec", action="store_true",
                     help="kill mutants with the customer spec only (afs-spec run); report, never fail")
-    ap.add_argument("--max-mutants", type=int, default=int(os.environ.get("AFS_SPEC_MAX_MUTANTS", "40")),
-                    help="with --spec, C# mutants to run, evenly spread (each builds and starts the host; default 40)")
+    ap.add_argument("--max-mutants", type=int, default=int(os.environ.get("AFS_SPEC_MAX_MUTANTS", "20")),
+                    help="with --spec, C# mutants to run, evenly spread (each builds and starts the host and runs the "
+                         "spec until a case fails; a survivor runs it all; default 20)")
     a = ap.parse_args()
     if a.spec and a.runner:
         ap.error("--spec picks the runner itself; drop --runner")
@@ -519,8 +521,8 @@ def main():
             sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
             import cs_spec_mutation
             defaults, _ = services_env(a.profile)
-            cs = cs_spec_mutation.run(cs_paths, [sys.executable, str(SPEC_TOOL), "run"], a.max_mutants,
-                                      env={**defaults, **os.environ})
+            cs = cs_spec_mutation.run(cs_paths, [sys.executable, str(SPEC_TOOL), "run", "--fail-fast"],
+                                      a.max_mutants, env={**defaults, **os.environ})
         else:
             defaults, _ = services_env(a.profile)
             cs_env = {**defaults, **os.environ}

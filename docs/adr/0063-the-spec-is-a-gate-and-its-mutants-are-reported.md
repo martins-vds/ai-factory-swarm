@@ -74,6 +74,6 @@ C# now has a spec mutation runner, `cs_spec_mutation.py`, driven by `afs-mutatio
   run` on each, which builds the target and starts the host.
 - **Verdicts:** a failing spec kills a mutant, a passing one lets it survive, and no spec result (no build or no
   host) skips it.
-- **Sampling:** each mutant costs a build and a host start, so a run takes `--max-mutants` (default 40) evenly
+- **Sampling:** each mutant costs a build and a host start, so a run takes `--max-mutants` (default 20) evenly
   spread in a fixed order. The same code gives the same sample.
 - `n/a reason=no-runner-for-language` remains for other languages.

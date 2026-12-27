@@ -17,7 +17,7 @@ or checks against specs, full mutation run, capability coverage (dispatch `afs-a
 ledger reconciled, evidence report written. A slice with a customer spec also gets its spec mutation
 report (`afs-mutation --all --spec` through `afs-run`, ADR-0063): record its score as
 `spec_mutation_score` in the report, link `.migration/evidence/mutants/<ticket>.spec.md`, and list each
-survivor as a behaviour the customer's cases don't pin down. It is a report, not a gate. For C# it runs a sample of source mutants (`--max-mutants`, default 40), each
+survivor as a behaviour the customer's cases don't pin down. It is a report, not a gate. For C# it runs a sample of source mutants (`--max-mutants`, default 20; each spec run stops at its first failing case), each
 building and starting the host, so allow time for it. When it reports `score=n/a reason=no-runner-for-language` (a language with no spec runner), record `spec_mutation_score: n/a` with that reason as not measured; it is not an acceptance gap, and no gap issue is filed for it. Then request the human side-by-side check
 (`human_check: requested`). Point the checker at the acceptance run's `exchanges/spec-*.json` on its
 `afs/acceptance/<run>-<attempt>` branch: the target's own requests and responses from the spec step (HTTP adapter),
