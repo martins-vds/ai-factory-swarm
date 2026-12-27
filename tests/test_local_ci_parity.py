@@ -90,6 +90,31 @@ class Hygiene(unittest.TestCase):
         (self.d / ".migration/quirks/q1.md").write_text("draft")
         self.assertEqual(run(self.d, "check_pr_hygiene.py", "quirk-drafts").returncode, 1)
 
+    def test_a_pr_into_another_branch_fails_only_on_drafts_it_adds(self):
+        """M7 (adopt#36): a recording PR into the Characterizer's branch inherited that branch's draft."""
+        git(self.d, "checkout", "-q", "-b", "characterizer")
+        (self.d / ".migration/quirks").mkdir()
+        (self.d / ".migration/quirks/q1.md").write_text("draft")
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-qm", "characterizer's draft")
+        git(self.d, "checkout", "-q", "-b", "recording")
+        (self.d / "recording.json").write_text("{}")
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-qm", "recording")
+        stacked = ("quirk-drafts", "--base", "characterizer", "--default", "main")
+        r = run(self.d, "check_pr_hygiene.py", *stacked)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("inherited from `characterizer`", r.stdout)
+        self.assertEqual(run(self.d, "check_pr_hygiene.py", "quirk-drafts", "--base", "main", "--default", "main"
+                             ).returncode, 1, "the PR into the default branch checks every draft")
+        (self.d / ".migration/quirks/q2.md").write_text("new draft")
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-qm", "a draft of its own")
+        r = run(self.d, "check_pr_hygiene.py", *stacked)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("q2.md", r.stderr)
+        self.assertNotIn("q1.md", r.stderr)
+
     def fake_rtk(self, body):
         exe = self.d.parent / f"{self.d.name}-rtk"
         exe.write_text("#!/bin/sh\nmkdir -p .github/hooks\nprintf 'BLOCK\\n' > .github/copilot-instructions.md\n"

@@ -2,7 +2,7 @@
 """Three PR checks that were shell in the harness-check workflow, so a session can run them too (ADR-0096).
 
   check_pr_hygiene.py session-records --base origin/main   session records are append-only (ADR-0021)
-  check_pr_hygiene.py quirk-drafts                         no quirk draft is left unopened
+  check_pr_hygiene.py quirk-drafts [--base origin/B --default main]   no quirk draft is left unopened
   check_pr_hygiene.py rtk-block [--rtk PATH]               the RTK block and hook are what the pinned RTK writes (ADR-0015)
 
 rtk-block runs `rtk init --copilot` in a scratch copy of the two files, never in the checkout, and compares.
@@ -42,9 +42,24 @@ def session_records(base):
     return 1 if changed else 0
 
 
-def quirk_drafts():
-    """Quirk drafts are an outbox: the orchestrator opens each as an issue and removes the file."""
+def quirk_drafts(base=None, default=None):
+    """Quirk drafts are an outbox: the orchestrator opens each as an issue and removes the file.
+
+    A PR into another PR's branch (a recording, a Verifier, a continuation) fails only on drafts it adds itself: it
+    inherits its base's drafts, which are opened later on the PR into the default branch, where every draft is
+    checked. M7 (adopt#36): a recording PR into the Characterizer's branch couldn't merge because that branch had a
+    quirk draft, which is normally opened after the replay cases, which need the recording."""
     drafts = sorted(str(p) for p in pathlib.Path(".migration/quirks").glob("*.md"))
+    branch = (base or "").removeprefix("origin/")
+    if base and default and branch != default:
+        out = subprocess.run(["git", "diff", "--name-only", "--diff-filter=A", f"{base}...HEAD", "--",
+                              ".migration/quirks/"], capture_output=True, text=True)
+        if out.returncode == 0:
+            added = set(out.stdout.split())
+            inherited = [d for d in drafts if d not in added]
+            if inherited:
+                print(f"inherited from `{branch}`, checked on the PR into `{default}`: {', '.join(inherited)}")
+            drafts = [d for d in drafts if d in added]
     for f in drafts:
         error(f"Quirk draft not yet opened as an issue: {f} (the orchestrator runs afs-quirk-open, which opens it, "
               "links it in the ledger and removes the draft)", f)
@@ -90,14 +105,16 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="check", required=True)
     s = sub.add_parser("session-records")
     s.add_argument("--base", required=True)
-    sub.add_parser("quirk-drafts")
+    q = sub.add_parser("quirk-drafts")
+    q.add_argument("--base", help="the PR's base, e.g. origin/<base ref>")
+    q.add_argument("--default", help="the default branch; a PR into another branch checks only drafts it adds")
     r = sub.add_parser("rtk-block")
     r.add_argument("--rtk")
     a = ap.parse_args(argv)
     if a.check == "session-records":
         return session_records(a.base)
     if a.check == "quirk-drafts":
-        return quirk_drafts()
+        return quirk_drafts(a.base, a.default)
     return rtk_block(a.rtk)
 
 
