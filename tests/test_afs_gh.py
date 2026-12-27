@@ -304,3 +304,18 @@ class ParkJournalTest(SessionRecord):
         self.assertEqual(parked[0].read_text(), "| probe |\n")
         self.assertTrue(any("moved its run journal .migration/evidence/runs/ABW-301.md" in ln for ln in lines))
         self.assertTrue(any(".migration/costs/sess-1.json" in ln for ln in lines), "the cost record is still named")
+
+
+    def test_a_committed_journal_keeps_its_committed_copy(self):
+        j = self.clone / ".migration/evidence/runs/ABR-301.md"
+        j.parent.mkdir(parents=True, exist_ok=True)
+        j.write_text("| committed |\n")
+        _git("add", str(j), cwd=self.clone)
+        _git("commit", "-qm", "journal on main", cwd=self.clone)
+        j.write_text("| committed |\n| probe |\n")
+        self.opened.write_text("")
+        self.mod.commit_session_records(self.clone, self.opened, 0)
+        self.assertEqual(j.read_text(), "| committed |\n")
+        self.assertEqual(_git("status", "--porcelain", "--", str(j), cwd=self.clone), "")
+        parked = list((self.clone / ".migration/runs/ABR-301").glob("orchestrator-*.md"))
+        self.assertEqual(parked[0].read_text(), "| committed |\n| probe |\n")

@@ -334,6 +334,12 @@ def park_journals(root, journals):
         dst = pathlib.Path(root) / ".migration/runs" / src.stem / f"orchestrator-{stamp}.md"
         dst.parent.mkdir(parents=True, exist_ok=True)
         src.replace(dst)
+        # WSL on #431: a journal already committed (tracked) keeps its committed copy; only the session's version
+        # is parked. Otherwise the committed file would show as deleted in the clone.
+        tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", rel],
+                                 capture_output=True).returncode == 0
+        if tracked:
+            subprocess.run(["git", "-C", str(root), "checkout", "--", rel], capture_output=True)
         moved[rel] = str(dst.relative_to(root))
     return moved
 
