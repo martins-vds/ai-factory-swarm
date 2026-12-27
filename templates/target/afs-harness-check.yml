@@ -111,6 +111,9 @@ jobs:
     needs: stack-base
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read   # a deleted quirk draft's issue title, a sub-issue's parent: a private repo needs it (WSL on #433)
     steps:
       - uses: actions/checkout@v5
         with: {{ fetch-depth: 0 }}

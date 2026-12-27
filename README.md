@@ -248,6 +248,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `afs-dispatch-cloud`: dispatches an agent to the Copilot coding agent the documented way, an issue assigned with `agent_assignment.custom_agent` (opening the ticket as a sub-issue first with `--parent`), so its PR is connected to the issue (ADR-0110)
 - `owned_files.py`: a role's own files as its passing finish check saw them; the return-contract check fails a PR that changed one afterwards without a later check by that role (ADR-0111)
 - `role_tickets.py`: which ticket a role PR's merge closes (the added return's `issue:`, a sub-issue with no open sub-issues): one rule for `afs-merge work`, which closes it, and `ticket_guard --as-if-merged`, which counts it
+- `quirk_draft.py`: reads a quirk draft's *Impact* `Ledger capabilities:` (backticked or bare ids), for afs-quirk-open and the return-contract check that a deleted draft was opened
 - `cs_spec_mutation.py`: C# mutants killed by the customer spec alone, for `afs-mutation --spec`: source mutants from the syntax tree, each run through `afs-spec run`, sampled (`--max-mutants`) (ADR-0063 amendment)
 - `afs_app_token.py`: mints an AFS GitHub App installation token for one repository from the operator's own private key file, signing the JWT with `openssl` (ADR-0107)
 - `afs-quirk-open`: empties the quirk outbox: opens each `.migration/quirks/*.md` draft as an issue (or reuses an open one with its title), links it in `quirks` of every ledger entry its Impact names, and removes the draft

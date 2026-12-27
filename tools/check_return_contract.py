@@ -201,6 +201,79 @@ def ticket_capabilities(head, ticket, show, root="."):
     return set()
 
 
+def github_issue_title(ref):
+    """The title of `owner/repo#N` via the REST API in CI; None when it can't be read."""
+    import urllib.request
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    m = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", ref or "")
+    if not m or not token:
+        return None
+    req = urllib.request.Request(f"https://api.github.com/repos/{m.group(1)}/issues/{m.group(2)}",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.load(r).get("title")
+    except (OSError, ValueError):
+        return None
+
+
+def deleted_draft_problems(base, root=".", head="HEAD", title_of=None):
+    """A quirk draft is an outbox the orchestrator empties with afs-quirk-open: it opens the issue, adds it to the
+    `quirks` of each ledger capability the draft's *Impact* names, and deletes the file. M7 (adopt#35): a Copilot
+    Characterizer deleted its own draft and answered the question itself. Every draft that existed in this branch's
+    history (base..head, so one added and deleted inside the branch counts) and is gone at head needs each named
+    capability to gain a `quirks:` link relative to the base, to the issue afs-quirk-open opened for it: its title is
+    the draft's `# ` line. Any new link isn't enough: adopt#35's session added the ruling issues it cited."""
+    title_of = title_of or github_issue_title
+    import yaml
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import quirk_draft
+
+    def git(*a):
+        r = subprocess.run(["git", "-C", root, *a], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else ""
+
+    def quirks(rev, cap):
+        for name in git("ls-tree", "-r", "--name-only", rev, "--", ".migration/ledger/").split():
+            try:
+                doc = yaml.safe_load(git("show", f"{rev}:{name}")) or {}
+            except yaml.YAMLError:
+                continue
+            if str(doc.get("id") or pathlib.Path(name).stem) == cap:
+                return {str(q) for q in doc.get("quirks") or []}
+        return None
+
+    seen = {}
+    for line in git("log", "--format=%H", "--name-only", "--diff-filter=AM", f"{base}..{head}", "--",
+                    ".migration/quirks/").splitlines():
+        if line.startswith(".migration/quirks/") and line.endswith(".md") and line not in seen:
+            seen[line] = None
+    problems = []
+    for draft in seen:
+        if subprocess.run(["git", "-C", root, "cat-file", "-e", f"{head}:{draft}"], capture_output=True).returncode == 0:
+            continue                                   # still there: the quirk-drafts check covers it
+        last = git("log", "-1", "--format=%H", f"{base}..{head}", "--", draft).strip()
+        text = git("show", f"{last}^:{draft}") or git("show", f"{last}:{draft}")
+        caps = quirk_draft.capabilities(text)
+        title = next((ln[2:].strip() for ln in text.splitlines() if ln.startswith("# ")), None)
+        if not caps:
+            problems.append(f"{draft} was deleted, but its Impact names no `Ledger capabilities:`, so nothing shows it "
+                            f"was opened; restore it and run afs-quirk-open")
+            continue
+        gained = {c: (quirks(head, c) or set()) - (quirks(base, c) or set()) for c in caps}
+        titles = {ref: title_of(ref) for refs in gained.values() for ref in refs}
+        if gained and all(t is None for t in titles.values()) and titles:
+            problems.append(f"{draft} was deleted; can't read the linked issues' titles to confirm afs-quirk-open "
+                            f"opened it ({', '.join(sorted(titles))}): run in CI, or restore the draft")
+            continue
+        missing = [c for c in caps if not any(titles.get(r) == title for r in gained[c])]
+        if missing:
+            problems.append(f"{draft} was deleted without being opened: {', '.join(missing)} gained no `quirks:` link to an issue titled {title!r}. "
+                            f"A session never answers its own quirk: restore the draft; the orchestrator runs "
+                            f"afs-quirk-open and the operator rules")
+    return problems
+
+
 def pr_identity(value):
     """Return a normalized repository/number pair for a PR reference, without network lookup."""
     if not isinstance(value, str):
@@ -475,6 +548,11 @@ def main():
     spec_problem = spec_owner_problem(changed_spec_files(base, head=head), files)
     if spec_problem:
         print(f"::error title=Spec changed by the wrong role::{spec_problem}")
+        return 1
+    drafts = deleted_draft_problems(base, head=head)
+    for problem in drafts:
+        print(f"::error title=Quirk draft deleted without being opened::{problem}")
+    if drafts:
         return 1
     adopted_problem = adopted_to_migrated_problem(base, head=head)
     if adopted_problem:

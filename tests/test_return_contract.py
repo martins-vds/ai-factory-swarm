@@ -998,3 +998,70 @@ class AdoptedToMigratedTest(unittest.TestCase):
         self.write(".migration/ledger/book.new.yaml", "id: book.new\nstatus: migrated\n")
         self.commit("other")
         self.assertIsNone(self.problem())
+
+
+DRAFT = """# Quirk: tokenless legacy POST returns 500
+
+## Observation
+The legacy app throws on a POST without its anti-forgery token.
+
+## Impact
+- Ledger capabilities: book.create, book.update
+"""
+
+
+class DeletedDraftTest(AdoptedToMigratedTest):
+    """M7 (adopt#35): a Characterizer added a quirk draft, then deleted it and answered the question itself."""
+
+    TITLES = {"o/r#40": "Quirk: tokenless legacy POST returns 500", "o/r#20": "Ruling: ISBN"}
+
+    def problems(self):
+        return crc.deleted_draft_problems(self.base, root=str(self.d), head="HEAD", title_of=self.TITLES.get)
+
+    def test_a_draft_added_and_deleted_in_the_branch_fails(self):
+        self.write(".migration/quirks/tokenless.md", DRAFT)
+        self.commit("draft")
+        (self.d / ".migration/quirks/tokenless.md").unlink()
+        self.commit("answered it myself")
+        out = self.problems()
+        self.assertEqual(len(out), 1)
+        self.assertIn("book.create, book.update gained no `quirks:` link to an issue titled", out[0])
+
+    def test_linking_other_issues_is_not_opening_it(self):
+        """adopt#35: the session added the ruling issues it cited to `quirks:`."""
+        self.write(".migration/quirks/tokenless.md", DRAFT)
+        self.commit("draft")
+        (self.d / ".migration/quirks/tokenless.md").unlink()
+        for cap in ("create", "update"):
+            self.write(f".migration/ledger/book.{cap}.yaml", f"id: book.{cap}\nstatus: adopted\nquirks:\n  - o/r#20\n")
+        self.commit("cited rulings")
+        self.assertIn("gained no `quirks:` link", self.problems()[0])
+
+    def test_opened_with_afs_quirk_open_passes(self):
+        self.write(".migration/quirks/tokenless.md", DRAFT)
+        self.commit("draft")
+        (self.d / ".migration/quirks/tokenless.md").unlink()
+        self.write(".migration/ledger/book.create.yaml", "id: book.create\nstatus: adopted\nquirks:\n  - o/r#40\n")
+        self.write(".migration/ledger/book.update.yaml", "id: book.update\nstatus: adopted\nquirks:\n  - o/r#40\n")
+        self.commit("afs-quirk-open")
+        self.assertEqual(self.problems(), [])
+
+    def test_one_capability_left_unlinked_fails_and_a_draft_still_present_is_not_this_checks(self):
+        self.write(".migration/quirks/tokenless.md", DRAFT)
+        self.commit("draft")
+        self.assertEqual(self.problems(), [], "still there: the quirk-drafts check covers it")
+        (self.d / ".migration/quirks/tokenless.md").unlink()
+        self.write(".migration/ledger/book.create.yaml", "id: book.create\nstatus: adopted\nquirks:\n  - o/r#40\n")
+        self.commit("half")
+        self.assertIn("book.update gained no", self.problems()[0])
+
+
+class ReturnContractJobPermissionsTest(unittest.TestCase):
+    """WSL on #433: the job had only `contents: read`, so in a private repo every issue read returned nothing and a
+    properly opened draft failed. The tests inject `title_of`, so only the workflow itself shows it."""
+
+    def test_the_job_can_read_issues(self):
+        text = (ROOT / "templates/target/afs-harness-check.yml").read_text()
+        job = text[text.index("  return-contract:"):text.index("  verified-merge:")]
+        self.assertIn("issues: read", job)
+        self.assertIn("GITHUB_TOKEN:", job)

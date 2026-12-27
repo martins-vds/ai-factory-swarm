@@ -11,7 +11,8 @@ half-emptied.
 
 * The issue's title is the draft's first `# ` line and its body the rest. When an open issue already has exactly
   that title, it's reused, not duplicated: a rerun after a partial run finishes the job.
-* Ledger entries come from the *Impact* section's `Ledger capabilities:` line (backticked ids). Each must exist in
+* Ledger entries come from the *Impact* section's `Ledger capabilities:` line (backticked ids, or bare
+  comma-separated ones: quirk_draft.py). Each must exist in
   `.migration/ledger/`; the issue is added to its `quirks` as `owner/repo#N` once.
 * The draft is deleted only after its issue exists and every listed entry links it.
 * Without DRAFT arguments, every `.migration/quirks/*.md` is opened. It runs under the operator's `gh` sign-in.
@@ -54,12 +55,9 @@ def parse_draft(path):
         raise QuirkError(f"{path}: no `# ` title line")
     title = lines[title_at][2:].strip()
     body = "\n".join(lines[title_at + 1:]).strip() + "\n"
-    impact = re.search(r"^## Impact\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    caps = []
-    if impact:
-        line = re.search(r"Ledger capabilities:(.*)", impact.group(1))
-        if line:
-            caps = re.findall(r"`([^`]+)`", line.group(1))
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import quirk_draft
+    caps = quirk_draft.capabilities(text)
     if not caps:
         raise QuirkError(f"{path}: the Impact section names no `Ledger capabilities:`; the issue would link nothing")
     return title, body, caps
