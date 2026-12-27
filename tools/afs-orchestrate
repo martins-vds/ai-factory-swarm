@@ -202,6 +202,7 @@ def main(argv=None):
     updated = updated_app_branches(root, before, env.get("AFS_REAL_GH"))
     for line in commit_session_records(root, opened, started, updated):
         print(f"afs-orchestrate: {line}", flush=True)
+    print(f"afs-orchestrate: {push_cost_branches(root)}", flush=True)
     return code
 
 
@@ -237,6 +238,21 @@ def place_record(src, dest, wt=None):
     return dest.relative_to(wt).as_posix()
 
 
+def push_cost_branches(root):
+    """Every session's cost record also goes to its own `afs/costs/<session>` branch, as afs-worker does
+    (ADR-0097), so the costs workflow counts it whether or not the session opened or updated a PR (M7: an
+    orchestrator run that only published adopt#12-#15 and dispatched to the cloud left its record on the clone)."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("afs_worker", str(HERE / "afs-worker"))
+    worker = importlib.util.module_from_spec(importlib.util.spec_from_loader("afs_worker", loader))
+    try:
+        loader.exec_module(worker)
+        return worker.push_cost_records(root)
+    except Exception as e:      # a record not pushed is reported, never fatal at the end of a session
+        return f"couldn't push the session record to afs/costs/: {e}"
+
+
 def remote_heads(root):
     """{branch: sha} on origin, or {} when it can't be read (then only afs-gh's opened branches count)."""
     r = subprocess.run(["git", "-C", str(root), "ls-remote", "--heads", "origin"], capture_output=True, text=True)
@@ -246,13 +262,13 @@ def remote_heads(root):
             (ln.partition("\t") for ln in r.stdout.splitlines()) if ref.startswith("refs/heads/")}
 
 
-def app_pr_branches(gh):
+def app_pr_branches(gh, root="."):
     """Head branches of the open PRs the AFS GitHub App authored: the agent PRs this local orchestrator opens
     (afs-gh), which need a session record (ADR-0082). Copilot cloud PRs commit their own."""
     if not gh:
         return set()
     r = subprocess.run([gh, "pr", "list", "--state", "open", "--limit", "100", "--json", "headRefName,author"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, cwd=str(root))
     try:
         prs = json.loads(r.stdout) if r.returncode == 0 else []
     except ValueError:
@@ -270,10 +286,18 @@ def updated_app_branches(root, before, gh, after=None, app_branches=None):
     if not before:
         return []
     after = remote_heads(root) if after is None else after
-    moved = {b for b, sha in after.items() if before.get(b) != sha}
+    # WSL (#424): a workflow's push (the understand workflow refreshing afs/graph-*) moves an App PR's branch too.
+    # This session's own push also moved the clone's remote-tracking ref (worktrees share it); a workflow's didn't.
+    mine = {}
+    r = subprocess.run(["git", "-C", str(root), "for-each-ref", "--format=%(refname:strip=3) %(objectname)",
+                        "refs/remotes/origin/"], capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        name, _, sha = line.partition(" ")
+        mine[name] = sha
+    moved = {b for b, sha in after.items() if before.get(b) != sha and mine.get(b) == sha}
     if not moved:
         return []
-    app = app_pr_branches(gh) if app_branches is None else app_branches
+    app = app_pr_branches(gh, root) if app_branches is None else app_branches
     return sorted(moved & app)
 
 
@@ -293,8 +317,8 @@ def commit_session_records(root, opened, started, updated=()):
     files = [ln[3:].strip() for ln in status.splitlines() if COST_RECORD.fullmatch(ln[3:].strip())
              and (root / ln[3:].strip()).stat().st_mtime >= started - 1]
     if not branches:      # never silent: the records stay in the clone and block the next session's finish check
-        return [f"left uncommitted, since this session opened or updated no App PR: {', '.join(files)}; commit them "
-                f"with --commit-record BRANCH"] if files else []
+        return [f"no App PR opened or updated, so not committed to a PR: {', '.join(files)} (the cost record still "
+                f"goes to afs/costs/<session>; --commit-record BRANCH puts them on a PR)"] if files else []
     if not files:
         return [f"no session record to commit to {', '.join(branches)}"]
     who = [] if git("config", "user.email", check=False).stdout.strip() else [
