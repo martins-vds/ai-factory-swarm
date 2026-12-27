@@ -100,6 +100,13 @@ class TierAUsedTest(unittest.TestCase):
         self.assertIn("tier_a_skipped", out[0])
         self.assertTrue(self.errs("A", tier_a_skipped="  "))
 
+    def test_the_reason_is_declared_in_the_return_schema(self):
+        """WSL on #427: the field was described but not declared."""
+        import json
+        text = json.dumps(json.loads((pathlib.Path(validate_mod.__file__).parent.parent / "schemas/return.schema.json")
+                                     .read_text()))
+        self.assertIn('"tier_a_skipped": {"type": "string", "minLength": 1', text)
+
     def test_a_reason_tier_a_used_or_no_tier_a_passes(self):
         self.assertEqual(self.errs("A", tier_a_skipped="no HTTP boundary: a batch job with no input file"), [])
         self.assertEqual(self.errs("A", tier_used={"A": 3, "B": 0, "C": 0}), [])

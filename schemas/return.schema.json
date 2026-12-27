@@ -652,6 +652,11 @@
                 "null"
               ]
             }
+          },
+          "tier_a_skipped": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Why nothing was recorded at tier A when the migration's tier is A (ADR-0005)."
           }
         }
       }
