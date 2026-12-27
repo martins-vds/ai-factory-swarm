@@ -1054,3 +1054,14 @@ class DeletedDraftTest(AdoptedToMigratedTest):
         self.write(".migration/ledger/book.create.yaml", "id: book.create\nstatus: adopted\nquirks:\n  - o/r#40\n")
         self.commit("half")
         self.assertIn("book.update gained no", self.problems()[0])
+
+
+class ReturnContractJobPermissionsTest(unittest.TestCase):
+    """WSL on #433: the job had only `contents: read`, so in a private repo every issue read returned nothing and a
+    properly opened draft failed. The tests inject `title_of`, so only the workflow itself shows it."""
+
+    def test_the_job_can_read_issues(self):
+        text = (ROOT / "templates/target/afs-harness-check.yml").read_text()
+        job = text[text.index("  return-contract:"):text.index("  verified-merge:")]
+        self.assertIn("issues: read", job)
+        self.assertIn("GITHUB_TOKEN:", job)
