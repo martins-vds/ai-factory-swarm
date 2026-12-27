@@ -116,7 +116,7 @@ def ledger_rules(ledger_dir, capability):
     return {r.get("id") for r in doc.get("rules") or [] if isinstance(r, dict)}
 
 
-BUILT = {"in-progress", "migrated"}
+BUILT = {"in-progress", "migrated", "adopted"}   # adopted: ported outside the harness, so its cases run (ADR-0112)
 
 
 def ledger_field(ledger_dir, capability, key):

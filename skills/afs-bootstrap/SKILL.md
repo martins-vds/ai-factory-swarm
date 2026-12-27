@@ -81,6 +81,10 @@ then go on. A missing harness at intake is the starting state, not a blocker (ev
 8. **Validate** (`python .migration/harness/tools/validate.py .migration`) and open the **setup PR**,
    with the operator checklist from `docs/operator-setup.md` (bootstrap prints it) as unchecked boxes.
 
+**A target that already holds ported code** (a migration started by hand): run bootstrap with `--adopt`, at a
+committed target. It records the adoption baseline, `.migration/adoption.yaml`, once, and the gates treat that code as
+adopted and unverified until adoption slices verify it (ADR-0112; afs-migration-contract → references/adoption.md).
+
 ## Rules
 - Never mark a capability `met` without naming what provides it; never `waived` without a human.
 - Never install a skill or tool outside `skills.lock.json` or the profile without recording it.

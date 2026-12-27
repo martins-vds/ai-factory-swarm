@@ -117,7 +117,12 @@ def classify(code, output):
 
 
 class SpecError(Exception):
-    pass
+    """Why a spec mutation run stopped: `kind` is `baseline` (the unmutated spec fails) or `port` (a host still holds
+    the serve port after a run)."""
+
+    def __init__(self, message, kind="baseline"):
+        super().__init__(message)
+        self.kind = kind
 
 
 def serve_port(conf_path=".migration/harness/serve.json"):
@@ -133,12 +138,20 @@ def port_free(port, wait=60):
         return True
     deadline = time.time() + wait
     while time.time() < deadline:
-        with socket.socket() as sock:
-            sock.settimeout(1)
-            if sock.connect_ex(("127.0.0.1", port)) != 0:
-                return True
+        if not any(_listening(family, addr, port) for family, addr in
+                   ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1"))):
+            return True                   # neither IPv4 nor IPv6 loopback answers (a host may bind only one)
         time.sleep(1)
     return False
+
+
+def _listening(family, addr, port):
+    try:
+        with socket.socket(family) as sock:
+            sock.settimeout(1)
+            return sock.connect_ex((addr, port)) == 0
+    except OSError:                       # no IPv6 on this machine
+        return False
 
 
 def spec_run(command, env, timeout, port):
@@ -160,7 +173,8 @@ def spec_run(command, env, timeout, port):
         code = None
     _kill_port_holders(port)
     if not port_free(port):
-        raise SpecError(f"port {port} is still in use after a spec run; stopping rather than test against a stale host")
+        raise SpecError(f"port {port} is still in use after a spec run; stopping rather than test against a stale host",
+                        kind="port")
     return code, output
 
 
@@ -178,6 +192,35 @@ def _kill_port_holders(port):
         return
     if _has("fuser"):
         subprocess.run(["fuser", "-k", f"{port}/tcp"], capture_output=True, text=True)
+        return
+    for pid in _listeners(port):                 # no fuser (psmisc): find the listening socket's process in /proc
+        with _quiet():
+            os.kill(pid, signal.SIGKILL)
+
+
+def _listeners(port):
+    """PIDs with a socket listening on `port` (Linux /proc: the socket inode, then whose fd links to it)."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = pathlib.Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            cols = line.split()
+            if len(cols) > 9 and cols[3] == "0A" and int(cols[1].rsplit(":", 1)[1], 16) == port:   # 0A: LISTEN
+                inodes.add(cols[9])
+    pids = set()
+    for proc in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            for fd in (proc / "fd").iterdir():
+                link = os.readlink(fd)
+                if link.startswith("socket:[") and link[8:-1] in inodes:
+                    pids.add(int(proc.name))
+                    break
+        except OSError:
+            continue
+    return pids
 
 
 def _has(tool):

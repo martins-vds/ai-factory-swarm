@@ -18,7 +18,7 @@ and open it as the setup PR. What it writes:
   .github/copilot-instructions.md                                      harness block, then RTK block (upserted)
   .github/workflows/copilot-setup-steps.yml, afs-harness-check.yml,
                     afs-understand.yml, afs-acceptance.yml             generated workflows
-  .gitignore                                                           .source/ and /.source, .migration/runs/, __pycache__/
+  .gitignore                                                           .source/ and /.source, .migration/runs/, __pycache__/, *.afs-spec-mutation
 
 Gap capabilities whose `ticket` is `new` become operator issues on the target repo
 (`--create-gap-issues`, uses the `gh api` REST calls; set AFS_GH to use another executable). Without the flag, bootstrap
@@ -64,7 +64,7 @@ HARNESS_TOOLS = ["afs-run", "stack_refresh.py", "close_gap_issues.py", "check_ve
                  "afs-services", "check_runtime.py", "check_graph_fresh.py", "check_recordings.py",
                  "enrich_graph.py", "graph_gate.py", "afs-cost-hook", "afs-costs",
                  "fog_rewalk.py", "check_slice_returns.py", "locks/graphify.lock",
-                 "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup", "afs_sockets.py", "afs-source-copy", "check_entry_points.py", "afs-understand", "afs-gates", "afs-preflight", "check_pr_hygiene.py", "afs-record", "afs-orchestrate", "afs-quirk-open", "afs-gh", "afs_app_token.py", "afs-graph-query", "afs-read", "afs-where", "afs-dispatch-cloud", "align_domain.py", "afs_python.py", "afs_serve.py", "afs_spec_http.py", "afs_spec_capture.py", "owned_files.py", "afs-worker", "afs-worktree", "cs_spec_mutation.py"]
+                 "afs_trace.py", "harness_coverage.py", "ticket_guard.py", "reconcile_epic.py", "check_stack_base.py", "afs-acceptance", "check_signoff.py", "afs-drill", "drills.json", "data_reconcile.py", "data_snapshot.py", "java/JdbcSnapshot.java", "preserve_graph.py", "afs-test-health", "afs-spec", "afs_spec_django.py", "afs_spec_stub.py", "afs-flaky", "afs-refactor-ticket", "afs-session-setup", "afs_sockets.py", "afs-source-copy", "check_entry_points.py", "afs-understand", "afs-gates", "afs-preflight", "check_pr_hygiene.py", "afs-record", "afs-orchestrate", "afs-quirk-open", "afs-gh", "afs_app_token.py", "afs-graph-query", "afs-read", "afs-where", "afs-dispatch-cloud", "align_domain.py", "afs_python.py", "afs_serve.py", "afs_spec_http.py", "afs_spec_capture.py", "owned_files.py", "afs-worker", "afs-worktree", "cs_spec_mutation.py", "afs-adopt", "adoption.py"]
 # afs-* tools that stay in the harness repo: the operator's dashboard and eval runner, and the worker's release
 # packaging (the worker itself ships as `afs-worker`). Every other afs-* tool is installed (M7: afs-worktree wasn't,
 # and the skill that named it pointed sessions at a missing tool).
@@ -360,7 +360,7 @@ def _copy_existing(source, destination):
 
 
 def _seed_staging(target, staging):
-    for rel in (".github/agents", ".github/workflows", ".github/hooks", ".migration/ledger",
+    for rel in (".migration/adoption.yaml", ".github/agents", ".github/workflows", ".github/hooks", ".migration/ledger",
                 ".migration/returns", ".migration/evidence/runs",
                 ".migration/harness/legacy-returns.json", ".github/copilot-instructions.md", ".gitignore"):
         _copy_existing(target / rel, staging / rel)
@@ -458,6 +458,31 @@ def install_skills(target, plan, cache, notes):
               f"- License: {license_note}\n"
               f"- Installed by AI Factory Swarm bootstrap ({s['origin']}); unchanged except this file"
               f"{' and the upstream LICENSE' if (dest / 'LICENSE').exists() and not (repo_dir / s['path'] / 'LICENSE').exists() else ''}.\n")
+
+
+ADOPTION = ".migration/adoption.yaml"
+
+
+def adopt_baseline(target, profile, harness_commit):
+    """ADR-0112: record the baseline of a migration the harness did not start, before installing, so installed.json
+    lists it (immutable from then on). Refuses when a baseline exists or the target has uncommitted changes."""
+    import adoption
+    if (target / ADOPTION).exists():
+        raise BootstrapError(f"{ADOPTION} already exists: the adoption baseline is written once (ADR-0112)")
+    dirty = [ln[3:] for ln in run(["git", "-C", str(target), "status", "--porcelain"]).splitlines()
+             if ln[3:] and not ln[3:].startswith(adoption.NOT_TARGET + (".gitignore", ".afs-bootstrap"))]
+    if dirty:
+        raise BootstrapError("--adopt needs the target's code committed, so the baseline is a commit; uncommitted: "
+                             + ", ".join(dirty[:10]))
+    names = (((profile.get("graph") or {}).get("enrich") or {}).get("target")) or []
+    packs = [ROOT / "tools/rules" / f"{n}.yaml" for n in names if (ROOT / "tools/rules" / f"{n}.yaml").is_file()]
+    doc = adoption.inventory(target, "HEAD", packs, harness_commit)
+    write(target / ADOPTION,
+          "# The adoption baseline (ADR-0112), written once at setup; never edit it.\n"
+          "# What is still unverified is derived from it (afs-adopt status), not written back.\n"
+          + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True))
+    return (f"adopted at {doc['adopted_at'][:12]}: {len(doc['entry_points'])} entry point(s) from {len(packs)} rule "
+            f"pack(s), {len(doc['files'])} file(s), {len(doc['tests'])} test file(s) in {ADOPTION} (ADR-0112)")
 
 
 LEGACY_RETURNS = ".migration/harness/legacy-returns.json"
@@ -618,7 +643,7 @@ def merge_gitignore(target, packs=None, src=None):
     src = (src or "").strip().strip("/")
     built = [f"/{src}/{p}" for p in build_outputs(packs)] if src and src != "." else []
     for entry in (".source/", "/.source", ".migration/runs/", ".migration/data/snapshot/", ".migration/data/target-export/",   # ADR-0032: data never committed
-                  "__pycache__/", *built):   # synthetic SY-01: a session committed the harness tools' bytecode
+                  "__pycache__/", "*.afs-spec-mutation", *built):   # synthetic SY-01: a session committed the harness tools' bytecode
         if entry not in lines:
             lines.append(entry)
     write(gi, "\n".join(lines) + "\n")
@@ -637,6 +662,8 @@ def write_manifest(target, version, commit, plan):
                 {"path": SESSION_PINS, "kind": "pins"},
                 {"path": ".migration/harness/schemas", "kind": "schemas"},
                 {"path": LEGACY_RETURNS, "kind": "legacy"}]
+    if (target / ADOPTION).exists():           # the adoption baseline: immutable once recorded (ADR-0112)
+        entries.append({"path": ADOPTION, "kind": "adoption"})
     if (target / ".migration/harness/patches").exists():
         entries.append({"path": ".migration/harness/patches", "kind": "patches"})
     for e in entries:
@@ -818,17 +845,18 @@ def check_profile_skills(profile, installed, offline):
 # ---------- main ----------
 
 def bootstrap(target, profile_path, caps_path, pack_paths=(), create_gap_issues=False, offline=False,
-              skip_private=False):
+              skip_private=False, adopt=False):
     target = pathlib.Path(target)
     if not target.is_dir():
         raise BootstrapError(f"target {target} is not a directory")
     with bootstrap_lock(target):
         recover_interrupted_install(target)
         return _bootstrap_locked(target, profile_path, caps_path, pack_paths, create_gap_issues, offline,
-                                 skip_private)
+                                 skip_private, adopt)
 
 
-def _bootstrap_locked(target, profile_path, caps_path, pack_paths, create_gap_issues, offline, skip_private):
+def _bootstrap_locked(target, profile_path, caps_path, pack_paths, create_gap_issues, offline, skip_private,
+                      adopt=False):
     profile, caps = load_inputs(profile_path, caps_path)
     check_profile_services(profile, target)
     caps_doc = yaml.safe_load(pathlib.Path(caps_path).read_text(encoding="utf-8"))
@@ -849,6 +877,8 @@ def _bootstrap_locked(target, profile_path, caps_path, pack_paths, create_gap_is
                                           + (f", {'+'.join(p['_sides'])}" if p.get("_sides") else ", skills only")
                                           + ")" for p in packs) or "none"))
     check_stack_gaps(unmatched, caps_doc)
+    if adopt:
+        notes.append(adopt_baseline(target, profile, commit))
 
     transaction_dir = pathlib.Path(tempfile.mkdtemp(prefix=TRANSACTION_PREFIX, dir=target))
     staging = transaction_dir / "stage"
@@ -910,13 +940,15 @@ def main():
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--skip-private-sources", action="store_true",
                     help="leave out skills from sources the lock marks private (CI without access)")
+    ap.add_argument("--adopt", action="store_true",
+                    help="adopt a migration the harness did not start: record its baseline (ADR-0112, afs-adopt)")
     ap.add_argument("--allow-unreleased", action="store_true",
                     help="install from a harness commit that isn't on origin/main, or a dirty tree (tests, CI)")
     a = ap.parse_args()
     try:
         check_release(a.allow_unreleased)
         r = bootstrap(a.target, a.profile, a.capabilities, a.stack_pack, a.create_gap_issues, a.offline,
-                      a.skip_private_sources)
+                      a.skip_private_sources, adopt=a.adopt)
     except BootstrapError as e:
         print(f"bootstrap: {e}", file=sys.stderr)
         return 2 if isinstance(e, BootstrapLockError) else 1

@@ -1,0 +1,54 @@
+# Adoption: a migration the harness did not start (ADR-0112)
+
+A target that already holds ported code (a migration begun by hand) is adopted. The harness verifies that code and then
+accepts it. It is never trusted as migrated without checks, and never rebuilt.
+
+## The baseline
+`bootstrap.py --adopt` (or `afs-adopt inventory`, once) writes `.migration/adoption.yaml` in the setup PR, at a
+committed target. It holds:
+- **entry points:** the endpoints the target's graph rule packs read from the code, keyed by verb, route and file.
+  A model's endpoints never enter it;
+- **files:** the tracked target files, with their blobs;
+- **data:** schema files and tables;
+- **tests:** the test files.
+
+Nobody edits it after that: installed.json lists it, so check_installed fails an edit. What's still to do is derived
+from it: `afs-adopt status` lists the unowned adopted entry points, the unmeasured files and the `adopted` capabilities.
+
+## Roles
+- **Analyst:** maps the inventoried entry points to capabilities, as for any source. Each capability already ported
+  gets a ledger entry with `status: adopted` (see afs-ledger), with `target.components` naming the code that's there.
+- **Planner:** plans `adopted` capabilities as **adoption slices**, which verify and never build. Each slice has:
+  - a Characterizer ticket: record the legacy behaviour and write the customer spec;
+  - one Migrator ticket per capability group, in `mode: adopt`: run the spec, the tests and the gates against the
+    existing code, and fix only what fails;
+  - the Verifier, then acceptance.
+
+  Scope each ticket to whole files where possible: a file a slice touches loses its full-mutation exemption.
+- **Migrator, `mode: adopt`:** write `mode: adopt` in the return.
+  - Keep changes inside the ticket's files.
+  - Existing tests count as they are. A test that only passes against the old behaviour is a finding: fix the test or
+    the code, and say which in the return.
+  - A capability that reads or writes data runs data reconciliation (`data_reconcile.py`) as a migration slice does.
+    The inventoried schema is the starting point, and a ported schema change the legacy data doesn't support is a
+    finding.
+- **Acceptance:** the slice's capabilities go from `adopted` to `migrated`, its slice file owns their entry points,
+  and its tickets' files are measured by full mutation.
+
+## What the gates do meanwhile
+- **Ownership (graph_gate):** an inventoried entry point that no slice owns is reported as "adopted, unverified". It's
+  a warning, never a failure. An entry point that isn't in the inventory is held to ADR-0094 as usual.
+- **Full mutation (`afs-mutation --all`):** an inventoried file still exactly as adopted (same blob), and in no plan
+  ticket's `files`, is left out and listed as "adopted, not measured". Any change to it, or a ticket that names it,
+  brings it in.
+- **Spec:** the cases of an `adopted` capability run (the code exists). They aren't pending.
+- **Mutation on changed code, CRAP and idiom:** unchanged. They cover what a PR touches.
+
+Adoption is done when `afs-adopt status` prints `done=yes`. That needs three things:
+- no unowned inventoried entry point;
+- no `adopted` capability (one the operator rules out is `deferred` or `dropped`, as usual);
+- every inventoried file claimed by a ticket (a file, folder or glob in its `files`) or ruled out by the operator in
+  `.migration/adoption-rulings.yaml` (`files: [{path, ruling: owner/repo#N, reason}]`: generated code, or startup
+  glue no capability owns).
+
+A file nobody claims stays out of full mutation until one of those happens.

@@ -147,3 +147,4 @@ drafts into issues, links them and removes the drafts.
 - [spec.md](references/spec.md) — the customer spec: who writes it, how, and what to do when a case looks wrong.
 - [capability-coverage.md](references/capability-coverage.md) — gate 7 and graph enrichment.
 - [final-verification.md](references/final-verification.md) — the final audit and its A–G report.
+- [adoption.md](references/adoption.md) — a target whose migration was started by hand: the baseline, adoption slices, `mode: adopt`.

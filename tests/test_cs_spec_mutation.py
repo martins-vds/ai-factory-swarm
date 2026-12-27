@@ -92,7 +92,9 @@ class TimeoutTest(unittest.TestCase):
                 "start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
                 "time.sleep(600)\n")
             t0 = __import__("time").time()
-            code, _ = m.spec_run([sys.executable, str(fake)], dict(os.environ), timeout=3, port=port)
+            from unittest import mock
+            with mock.patch.object(m, "_has", return_value=False):      # the /proc path too (a runner without fuser)
+                code, _ = m.spec_run([sys.executable, str(fake)], dict(os.environ), timeout=3, port=port)
             self.assertIsNone(code, "timed out")
             self.assertTrue(m.port_free(port, wait=1), "the host on the port is gone before the next mutant")
             self.assertLess(__import__("time").time() - t0, 60)
@@ -104,8 +106,20 @@ class TimeoutTest(unittest.TestCase):
             f.write_bytes(SRC)
             fake = pathlib.Path(d, "spec.py")
             fake.write_text("print('AFS-RESULT gate=spec cases=3 failed=1'); raise SystemExit(1)\n")
-            with self.assertRaises(m.SpecError):
+            with self.assertRaises(m.SpecError) as caught:
                 m.run([str(f)], [sys.executable, str(fake)], out=io.StringIO())
+            self.assertEqual(caught.exception.kind, "baseline")
+
+    def test_a_host_listening_only_on_ipv6_is_seen(self):
+        import socket
+        try:
+            srv = socket.socket(socket.AF_INET6)
+            srv.bind(("::1", 0))
+        except OSError:
+            self.skipTest("no IPv6 loopback here")
+        with srv:
+            srv.listen()
+            self.assertFalse(m.port_free(srv.getsockname()[1], wait=1))
 
     def test_an_interrupted_runs_file_is_restored_first(self):
         import io
@@ -123,3 +137,10 @@ class TimeoutTest(unittest.TestCase):
     def test_a_long_concatenation_is_left_alone(self):
         found = m.mutants(b'class A { string F(int b, int c) => "a" + b + c; }')
         self.assertFalse(any(x[4] == "Arithmetic" for x in found), '("a" + b) + c is still a concatenation')
+
+
+class IgnoreTest(unittest.TestCase):
+    def test_bootstrap_ignores_the_spec_mutation_backup(self):
+        """A crashed run's `<file>.afs-spec-mutation` original must never be committed (WSL, #420 nit)."""
+        src = (pathlib.Path(__file__).resolve().parents[1] / "tools/bootstrap.py").read_text()
+        self.assertIn('"*.afs-spec-mutation"', src)

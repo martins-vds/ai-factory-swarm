@@ -250,8 +250,17 @@ def main(argv=None):
     if a.side == "target":
         out.append("\n## Entry points owned by a slice (ADR-0026)\n")
         loose, stale = unowned(nodes, edges)
+        import adoption                       # ADR-0112: inventoried at adoption and not yet verified by a slice
+        baseline = adoption.load()
+        adopted = [n for n in loose if adoption.is_adopted_entry(n, baseline)]
+        loose = [n for n in loose if n not in adopted]
+        for n in adopted:
+            warnings.append(f"{n['type']}={n['name']} ({n.get('filePath', '?')}) is adopted, unverified: inventoried "
+                            "at adoption (ADR-0112) and owned by no slice yet; an adoption slice verifies it")
+        if adopted:
+            out.append(f"- {len(adopted)} adopted, unverified (ADR-0112): warnings until an adoption slice owns them")
         loose_n = len(loose) + len(stale)
-        owned_n = sum(1 for n in nodes if n.get("type") in ENTRY_TYPES) - len(loose)
+        owned_n = sum(1 for n in nodes if n.get("type") in ENTRY_TYPES) - len(loose) - len(adopted)
         out.append(f"- {owned_n} owned, {len(loose)} not owned")
         problems = [f"{n['type']}={n['name']} ({n.get('filePath', '?')}) is owned by no slice: reach it from a "
                     "slice's data_paths.target or list it in its entry_points.target, or remove it" for n in loose]

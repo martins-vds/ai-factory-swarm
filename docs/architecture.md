@@ -174,6 +174,7 @@ humans, and approved for cutover.
 | 109 | The file-read gate (ADR-0015) is `afs-read`: line ranges and `--grep` over the pinned, read-only `.source/` checkout, nothing outside it; the Analyst and Migrator name it | [0109](adr/0109-the-file-read-gate-is-afs-read.md) |
 | 110 | Dispatch follows what the machine can run: `afs-orchestrate` detects whether the test services can run here (`AFS_LOCAL_SERVICES`), `afs-where <role>` routes test-running roles to the Copilot cloud agent when they can't, and `afs-gates` skips (and names) the gates that need them; CI never skips | [0110](adr/0110-dispatch-follows-what-the-machine-can-run.md) |
 | 111 | A role's files are what its finish check saw: a passing check records the blobs of the files its role owns, and the return-contract check fails a PR that changed one afterwards without a later check by that role; the orchestrator commits its journals and finish-check evidence | [0111](adr/0111-a-roles-files-are-what-its-finish-check-saw.md) |
+| 112 | Adopting a migration the harness did not start: `bootstrap --adopt` records an immutable baseline (rule-pack entry points, files, data, tests); `adopted` capabilities are verified by adoption slices, not rebuilt; until then the ownership gate warns and full mutation leaves unchanged, unclaimed adopted files out | [0112](adr/0112-adopting-a-migration-the-harness-did-not-start.md) |
 
 ---
 

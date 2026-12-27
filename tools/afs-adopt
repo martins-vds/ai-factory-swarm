@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""afs-adopt — adopt a migration the harness did not start (ADR-0112).
+
+  afs-adopt inventory [--profile .migration/profile.yaml] [--force-dirty]   (at the checked-out commit)
+  afs-adopt status    [--profile .migration/profile.yaml]
+
+`inventory` writes `.migration/adoption.yaml`, the baseline, once, in the setup PR (bootstrap.py --adopt runs it).
+- **Entry points:** from the target's graph rule packs (the profile's `graph.enrich.target` entries that are rule
+  packs), run over the tree. A model never adds to it.
+- **Also recorded:** the tracked target files with their blobs, the schema files and tables, and the test files.
+
+It refuses when the file already exists (the baseline is immutable: check_installed refuses an edit) or the working
+tree has uncommitted target changes (the baseline must be a commit).
+
+`status` lists what is still unverified: inventoried entry points no slice owns, and inventoried files still exactly
+as adopted and in no plan ticket. Ledger entries the Analyst gives status `adopted` are listed too. Run it to see how
+much adoption is left; it changes nothing.
+
+Exit 0 done, 1 refused (the reason is printed), 2 usage.
+"""
+import argparse
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+
+def rule_packs(profile_path):
+    import yaml
+    try:
+        profile = yaml.safe_load(pathlib.Path(profile_path).read_text(encoding="utf-8")) or {}
+    except OSError:
+        return []
+    names = (((profile.get("graph") or {}).get("enrich") or {}).get("target")) or []
+    return [HERE / "rules" / f"{n}.yaml" for n in names if (HERE / "rules" / f"{n}.yaml").is_file()]
+
+
+def harness_commit():
+    import json
+    p = pathlib.Path(".migration/harness/installed.json")
+    try:
+        return json.loads(p.read_text(encoding="utf-8")).get("harness_commit")
+    except (OSError, ValueError):
+        return None
+
+
+def cmd_inventory(a):
+    import yaml
+    import adoption
+    if adoption.ADOPTION.exists():
+        print(f"afs-adopt: {adoption.ADOPTION} already exists; the adoption baseline is written once (ADR-0112)",
+              file=sys.stderr)
+        return 1
+    dirty = [ln[3:] for ln in subprocess.run(["git", "status", "--porcelain"], capture_output=True,
+                                             text=True).stdout.splitlines()
+             if ln[3:] and not ln[3:].startswith(adoption.NOT_TARGET) and not ln[3:].startswith(".gitignore")]
+    if dirty and not a.force_dirty:
+        print("afs-adopt: the target has uncommitted changes, so the baseline wouldn't be a commit: "
+              + ", ".join(dirty[:10]), file=sys.stderr)
+        return 1
+    packs = rule_packs(a.profile)
+    doc = adoption.inventory(".", "HEAD", packs, harness_commit())
+    header = ("# The adoption baseline (ADR-0112), written once by afs-adopt at setup; never edit it.\n"
+              "# What is still unverified is derived from it (afs-adopt status), not written back.\n")
+    adoption.ADOPTION.parent.mkdir(parents=True, exist_ok=True)
+    adoption.ADOPTION.write_text(header + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    print(f"afs-adopt: {adoption.ADOPTION} at {doc['adopted_at'][:12]}: {len(doc['entry_points'])} entry point(s) "
+          f"from {len(packs)} rule pack(s), {len(doc['files'])} file(s), {len(doc['data']['files'])} schema file(s), "
+          f"{len(doc['data']['tables'])} table(s), {len(doc['tests'])} test file(s)")
+    if not packs:
+        print("afs-adopt: no graph rule pack for the target in the profile (graph.enrich.target), so no entry points "
+              "were inventoried; every existing endpoint will be held to ownership as new", file=sys.stderr)
+    return 0
+
+
+def unowned_adopted(doc):
+    """Inventoried entry points no slice owns. With the committed target graph, by graph_gate's own ownership rule
+    (anchors and the flow they reach), so the two agree; without one, by exact verb and route against the slices'
+    endpoint anchors. Never by substring (WSL review of #421: `/api/books` isn't owned by `/api/books/{id}`)."""
+    import adoption
+    import yaml
+    graph = pathlib.Path(".migration/graphs/target/full/knowledge-graph.json")
+    if graph.is_file():
+        import graph_gate
+        nodes, edges = graph_gate.load_graph("target")[:2]
+        loose, _ = graph_gate.unowned(nodes, edges)
+        loose_keys = {adoption.route_key(n.get("name"), n.get("filePath")) for n in loose
+                      if n.get("type") == "endpoint"}
+        present = {adoption.route_key(n.get("name"), n.get("filePath")) for n in nodes if n.get("type") == "endpoint"}
+        return [e for e in doc.get("entry_points") or []
+                if (e.get("verb") or "", e["route"], e["file"]) in loose_keys
+                or (e.get("verb") or "", e["route"], e["file"]) not in present]
+    owned = set()
+    for f in sorted(pathlib.Path(".migration/slices").glob("*.yaml")):
+        s = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        for key in ("entry_points", "data_paths"):
+            for anchor in ((s.get(key) or {}).get("target") or []):
+                kind, _, name = str(anchor).partition("=")
+                if kind == "endpoint":
+                    owned.add(adoption.route_key(name, None)[:2])
+    return [e for e in doc.get("entry_points") or [] if ((e.get("verb") or ""), e["route"]) not in owned]
+
+
+def cmd_status(a):
+    import yaml
+    import adoption
+    doc = adoption.load()
+    if not doc:
+        print("afs-adopt: no adoption baseline; this migration was started by the harness")
+        return 0
+    unclaimed = unowned_adopted(doc)
+    exempt = sorted(adoption.mutation_exempt(doc))
+    ruled = adoption.ruled_files()
+    unmeasured = [p for p in exempt if p not in ruled]
+    ledger = []
+    for f in sorted(pathlib.Path(".migration/ledger").glob("*.yaml")):
+        entry = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        if entry.get("status") == "adopted":
+            ledger.append(entry.get("id") or f.stem)
+    print(f"adopted at {doc['adopted_at'][:12]} ({doc.get('date')})")
+    print(f"- entry points not yet owned by a slice: {len(unclaimed)} of {len(doc.get('entry_points') or [])}")
+    for e in unclaimed:
+        print(f"  - {(e.get('verb') + ' ') if e.get('verb') else ''}{e['route']} ({e['file']})")
+    print(f"- files still exactly as adopted, claimed by no ticket and not ruled out (not measured by full "
+          f"mutation): {len(unmeasured)}" + (f" (+{len(exempt) - len(unmeasured)} ruled out)" if ruled else ""))
+    for p in unmeasured[:20]:
+        print(f"  - {p}")
+    print(f"- ledger capabilities still `adopted`: {len(ledger)}" + (f" ({', '.join(ledger)})" if ledger else ""))
+    done = not unclaimed and not unmeasured and not ledger
+    print(f"AFS-RESULT gate=adoption done={'yes' if done else 'no'} unowned_entry_points={len(unclaimed)} "
+          f"unmeasured_files={len(unmeasured)} adopted_capabilities={len(ledger)}")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    inv = sub.add_parser("inventory")
+    inv.add_argument("--profile", default=".migration/profile.yaml")
+    inv.add_argument("--force-dirty", action="store_true", help="inventory despite uncommitted target changes")
+    st = sub.add_parser("status")
+    st.add_argument("--profile", default=".migration/profile.yaml")
+    a = ap.parse_args(argv)
+    return cmd_inventory(a) if a.cmd == "inventory" else cmd_status(a)
+
+
+if __name__ == "__main__":
+    import afs_trace
+    afs_trace.run(main)
