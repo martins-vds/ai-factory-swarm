@@ -287,3 +287,20 @@ class StackedRecordTest(SessionRecord):
         _git("push", "-q", "origin", "HEAD:refs/heads/afs/x-final", cwd=self.clone)
         lines = self.mod.commit_session_records(self.clone, self.opened, 0, ["afs/x-final"], {"afs/x"})
         self.assertEqual(lines, ["committed .migration/costs/sess-1.json to afs/x-final"])
+
+
+class ParkJournalTest(SessionRecord):
+    """M7 (adopt ABW-301): a no-PR session's run journal collided with the ticket's own committed journal."""
+
+    def test_a_no_pr_sessions_journal_is_moved_aside(self):
+        j = self.clone / ".migration/evidence/runs/ABW-301.md"
+        j.parent.mkdir(parents=True, exist_ok=True)
+        j.write_text("| probe |\n")
+        self.opened.write_text("")
+        lines = self.mod.commit_session_records(self.clone, self.opened, 0)
+        self.assertFalse(j.exists())
+        parked = list((self.clone / ".migration/runs/ABW-301").glob("orchestrator-*.md"))
+        self.assertEqual(len(parked), 1)
+        self.assertEqual(parked[0].read_text(), "| probe |\n")
+        self.assertTrue(any("moved its run journal .migration/evidence/runs/ABW-301.md" in ln for ln in lines))
+        self.assertTrue(any(".migration/costs/sess-1.json" in ln for ln in lines), "the cost record is still named")

@@ -319,6 +319,25 @@ def updated_app_branches(root, before, gh, after=None, app_branches=None):
     return sorted(moved & app)
 
 
+def park_journals(root, journals):
+    """Move run journals a session with no PR wrote to `.migration/runs/<ticket>/orchestrator-<stamp>.md`, gitignored
+    beside the raw logs. M7 (adopt ABW-301): the orchestrator's setup probe ran `afs-run --ticket ABW-301` and left
+    `.migration/evidence/runs/ABW-301.md` untracked in the operator's clone; the cloud Characterizer commits a journal
+    at that path, so pulling its merge would fail. {repo path: new repo path}."""
+    import datetime
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    moved = {}
+    for rel in journals:
+        src = pathlib.Path(root) / rel
+        if not src.is_file():
+            continue
+        dst = pathlib.Path(root) / ".migration/runs" / src.stem / f"orchestrator-{stamp}.md"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src.replace(dst)
+        moved[rel] = str(dst.relative_to(root))
+    return moved
+
+
 def commit_session_records(root, opened, started, updated=(), skip=()):
     """The session's last step, as Copilot's final commit is in the cloud and afs-worker's locally: the cost hook
     writes .migration/costs/<session>.json when the session ends, so commit the records this session wrote (and
@@ -338,8 +357,13 @@ def commit_session_records(root, opened, started, updated=(), skip=()):
     files = [ln[3:].strip() for ln in status.splitlines() if COST_RECORD.fullmatch(ln[3:].strip())
              and (root / ln[3:].strip()).stat().st_mtime >= started - 1]
     if not branches:      # never silent: the records stay in the clone and block the next session's finish check
-        return [f"no App PR opened or updated, so not committed to a PR: {', '.join(files)} (the cost record still "
-                f"goes to afs/costs/<session>; --commit-record BRANCH puts them on a PR)"] if files else []
+        moved = park_journals(root, [f for f in files if f.startswith(".migration/evidence/runs/")])
+        files = [f for f in files if f not in moved]
+        lines = [f"no App PR opened or updated, so not committed to a PR: {', '.join(files)} (the cost record still "
+                 f"goes to afs/costs/<session>; --commit-record BRANCH puts them on a PR)"] if files else []
+        lines += [f"moved its run journal {src} to {dst} (gitignored): with no PR to carry it, it would collide with "
+                  f"the journal the ticket's own session commits" for src, dst in moved.items()]
+        return lines
     if not files:
         return [f"no session record to commit to {', '.join(branches)}"]
     who = [] if git("config", "user.email", check=False).stdout.strip() else [
