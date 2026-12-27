@@ -1756,3 +1756,41 @@ class GhCacheTest(unittest.TestCase):
             ticket_guard.gh("repos/o/r/issues/1")
             self.assertEqual(len(calls), 3, "a write empties the cache, so the next GET is fresh")
         ticket_guard._GET_CACHE.clear()
+
+
+class RoleTicketClosesTest(unittest.TestCase):
+    """M7 (adopt#28): `afs-merge work` closes a role PR's return ticket (#425); the as-if-merged reconciliation must
+    count it too, or a PR without `Closes #N` fails a check its merge would satisfy."""
+
+    def run_with(self, base="main", status="added", issue=None, issue_ref="o/r#15"):
+        import base64
+        issue = issue if issue is not None else {"state": "open", "parent_issue_url": "https://x/issues/4"}
+        content = base64.b64encode(f"role: afs-program-orchestrator\nissue: {issue_ref}\n".encode()).decode()
+
+        def gh(endpoint, *a, **k):
+            if endpoint == "repos/o/r":
+                return {"default_branch": "main"}
+            if "/files?" in endpoint:
+                return [{"filename": ".migration/returns/ABR-304.afs-program-orchestrator.yaml", "status": status},
+                        {"filename": ".migration/ledger/book.read.yaml", "status": "modified"}]
+            if "/contents/" in endpoint:
+                return {"content": content}
+            if endpoint == "repos/o/r/issues/15":
+                return issue
+            raise AssertionError(endpoint)
+        with mock.patch.object(ticket_guard, "gh", side_effect=gh):
+            return ticket_guard.role_ticket_closes("o/r", {"number": 28, "base": {"ref": base}, "head": {"sha": "abc"}})
+
+    def test_the_returns_ticket_counts(self):
+        self.assertEqual(self.run_with(), {15})
+
+    def test_not_into_the_default_branch_or_not_added_or_another_repo(self):
+        self.assertEqual(self.run_with(base="afs/acceptance"), set())
+        self.assertEqual(self.run_with(status="modified"), set())
+        self.assertEqual(self.run_with(issue_ref="other/r#15"), set())
+
+    def test_an_epic_closed_issue_or_one_with_open_sub_issues_does_not(self):
+        self.assertEqual(self.run_with(issue={"state": "open"}), set())
+        self.assertEqual(self.run_with(issue={"state": "closed", "parent_issue_url": "x"}), set())
+        self.assertEqual(self.run_with(issue={"state": "open", "parent_issue_url": "x",
+                                              "sub_issues_summary": {"total": 2, "completed": 1}}), set())

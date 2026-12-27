@@ -1135,8 +1135,42 @@ def reconciliation_problems(repo, epic_number, epic, report_path=None):
     return len(scope), problems
 
 
+def role_ticket_closes(repo, pull):
+    """The tickets `afs-merge work` closes after merging `pull` into the default branch (#425, close_role_tickets):
+    the `issue:` of each return file the PR adds, when it is an open sub-issue of this repository with no open
+    sub-issues. M7 (adopt#28): a role PR without `Closes #N` failed reconciliation, though its merge closes the
+    ticket; the two rules must agree."""
+    import base64
+    default = (gh(f"repos/{repo}") or {}).get("default_branch") or "main"
+    if ((pull.get("base") or {}).get("ref")) != default:
+        return set()
+    out, page = set(), 1
+    while True:
+        files = gh(f"repos/{repo}/pulls/{pull['number']}/files?per_page=100&page={page}")
+        if not isinstance(files, list):
+            return out
+        for f in files:
+            name = (f or {}).get("filename") or ""
+            if f.get("status") != "added" or not re.fullmatch(r"\.migration/returns/[^/]+\.ya?ml", name):
+                continue
+            blob = gh(f"repos/{repo}/contents/{name}?ref={pull['head']['sha']}") or {}
+            text = base64.b64decode(blob.get("content") or "").decode("utf-8", "replace")
+            m = re.search(r"""(?m)^issue:\s*["']?([\w.-]+/[\w.-]+)#(\d+)["']?\s*$""", text)
+            if not m or m[1].lower() != repo.lower():
+                continue
+            issue = gh(f"repos/{repo}/issues/{m[2]}") or {}
+            subs = issue.get("sub_issues_summary") or {}
+            if (issue.get("state") == "open" and issue.get("parent_issue_url")
+                    and (subs.get("total") or 0) <= (subs.get("completed") or 0)):
+                out.add(int(m[2]))
+        if len(files) < 100:
+            return out
+        page += 1
+
+
 def pending_merge(repo, pull_number):
-    """The open PR under test and the issues its description closes (GitHub closes them on merge)."""
+    """The open PR under test and the issues it closes once merged: those its description names (GitHub closes
+    them) and the role tickets `afs-merge work` closes (role_ticket_closes)."""
     pull = _pull(repo, pull_number)
     if pull.get("state") != "open":
         raise ValueError(f"--as-if-merged needs an open PR; #{pull_number} is {pull.get('state')}")
@@ -1146,6 +1180,10 @@ def pending_merge(repo, pull_number):
                              r"(?:([\w.-]+/[\w.-]+))?#([1-9][0-9]*)\b", body):
         if match[1] in (None, repo):
             closes.add(int(match[2]))
+    try:
+        closes |= role_ticket_closes(repo, pull)
+    except (ValueError, KeyError, TypeError):
+        pass                            # no evidence for it: only the description's keywords count
     return {"pull": pull_number, "closes": frozenset(closes)}
 
 

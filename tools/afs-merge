@@ -309,13 +309,21 @@ def merge_verifier(repo, number, dry_run=False, what="Verifier PR", pr=None):
         return f"#{number} would merge into `{base}` (work PR #{work[0]['number']}) with --no-ff"
     git("fetch", "--quiet", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}",
         f"+refs/heads/{head}:refs/remotes/origin/{head}")
-    git("checkout", "--quiet", "-B", base, f"origin/{base}")
-    r = git("merge", "--no-ff", "--quiet", f"origin/{head}", "-m",
-            f"Merge {what} #{number} into {base} (afs-merge, ADR-0047)", check=False)
-    if r.returncode != 0:
-        git("merge", "--abort", check=False)
-        raise Refused(f"merging `{head}` into `{base}` conflicts; resolve it in the {what}'s branch")
-    git("push", "--quiet", "origin", f"HEAD:refs/heads/{base}")
+    # In a throwaway worktree, never the operator's checkout: `checkout -B` there reset their local branch and
+    # aborted on a session's leftover record (M7, adopt#29). The clone's working tree and branches stay untouched.
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="afs-merge-") as d:
+        wt = str(pathlib.Path(d) / "wt")
+        git("worktree", "add", "--quiet", "--detach", wt, f"origin/{base}")
+        try:
+            r = git("-C", wt, "merge", "--no-ff", "--quiet", f"origin/{head}", "-m",
+                    f"Merge {what} #{number} into {base} (afs-merge, ADR-0047)", check=False)
+            if r.returncode != 0:
+                git("-C", wt, "merge", "--abort", check=False)
+                raise Refused(f"merging `{head}` into `{base}` conflicts; resolve it in the {what}'s branch")
+            git("-C", wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{base}")
+        finally:
+            git("worktree", "remove", "--force", wt, check=False)
     return f"#{number} merged into `{base}` (work PR #{work[0]['number']})"
 
 
