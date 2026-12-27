@@ -209,3 +209,43 @@ class SessionRecord(unittest.TestCase):
         self.assertEqual(self.mod.commit_session_records(self.clone, self.opened, 0),
                          ["afs/x already has the session record"])
 
+
+
+class UpdatedBranches(SessionRecord):
+    """M7 (adopt#10): a resumed session that pushed to a PR it opened earlier left its record uncommitted, silently."""
+
+    def test_a_moved_app_pr_branch_gets_the_record(self):
+        before = self.mod.remote_heads(self.clone)
+        self.assertIn("afs/x", before)
+        (self.clone / "b.txt").write_text("b")
+        _git("add", "b.txt", cwd=self.clone)
+        _git("commit", "-qm", "b", cwd=self.clone)
+        _git("push", "-q", "origin", "HEAD:refs/heads/afs/x", cwd=self.clone)
+        _git("push", "-q", "origin", "HEAD:refs/heads/copilot/y", cwd=self.clone)
+        moved = self.mod.updated_app_branches(self.clone, before, None, app_branches={"afs/x"})
+        self.assertEqual(moved, ["afs/x"], "a new branch or a non-App PR's isn't this session's")
+        self.opened.write_text("")
+        lines = self.mod.commit_session_records(self.clone, self.opened, 0, moved)
+        self.assertEqual(lines, ["committed .migration/costs/sess-1.json to afs/x"])
+
+    def test_an_unmoved_branch_or_no_app_pr_adds_nothing(self):
+        before = self.mod.remote_heads(self.clone)
+        self.assertEqual(self.mod.updated_app_branches(self.clone, before, None, app_branches={"afs/x"}), [])
+        self.assertEqual(self.mod.updated_app_branches(self.clone, {}, None, app_branches={"afs/x"}), [])
+
+    def test_records_with_no_branch_are_reported_not_dropped(self):
+        self.opened.write_text("")
+        lines = self.mod.commit_session_records(self.clone, self.opened, 0)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("left uncommitted", lines[0])
+        self.assertIn(".migration/costs/sess-1.json", lines[0])
+
+    def test_app_pr_branches_keeps_only_the_apps_prs(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        gh = d / "gh"
+        gh.write_text("#!/bin/sh\necho '" + json.dumps([
+            {"headRefName": "afs/x", "author": {"login": "app/agent-factory-swarm", "is_bot": True}},
+            {"headRefName": "copilot/y", "author": {"login": "app/copilot-swe-agent", "is_bot": True}},
+            {"headRefName": "z", "author": {"login": "martins-vds", "is_bot": False}}]) + "'\n")
+        gh.chmod(0o755)
+        self.assertEqual(self.mod.app_pr_branches(str(gh)), {"afs/x"})
