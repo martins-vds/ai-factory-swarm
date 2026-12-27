@@ -1036,7 +1036,16 @@ def describe(when):
     return f"`{c['name']} {' '.join(str(a) for a in c.get('args') or [])}`".replace(" `", "`")
 
 
+DESCRIBED_THEN = {"replay", "schema", "sent", "status", "json", "empty", "headers", "text", "number", "not_text"}
+
+
 def describe_then(then):
+    """Every assertion `verdict` checks, in words, so the customer-facing page never hides one (M7, adopt#16: the
+    page said "then 404" for a case that also asserts an empty body). A `then` key with no wording here is an error,
+    not a silent omission; tests check DESCRIBED_THEN covers every key `verdict` reads."""
+    unknown = sorted(set(then) - DESCRIBED_THEN)
+    if unknown:
+        raise SpecError(f"render: no wording for then.{', then.'.join(unknown)}; the page would hide it")
     parts = []
     if "replay" in then:
         parts.append(f"the same status and body as recorded ({then['replay']['body']})")
@@ -1048,6 +1057,9 @@ def describe_then(then):
         parts.append(str(then["status"]))
     if "json" in then:
         parts.append(json.dumps(then["json"], ensure_ascii=False))
+    if then.get("empty"):
+        parts.append("an empty body")
+    parts += [f"header `{k}: {v}`" for k, v in (then.get("headers") or {}).items()]
     parts += [f"shows {t!r}" for t in then.get("text") or []]
     if "number" in then:
         n = then["number"]

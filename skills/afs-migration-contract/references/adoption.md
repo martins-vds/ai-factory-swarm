@@ -19,7 +19,10 @@ from it: `afs-adopt status` lists the unowned adopted entry points, the unmeasur
 - **Analyst:** maps the inventoried entry points to capabilities, as for any source. Each capability already ported
   gets a ledger entry with `status: adopted` (see afs-ledger), with `target.components` naming the code that's there.
 - **Planner:** plans `adopted` capabilities as **adoption slices**, which verify and never build. Each slice has:
-  - a Characterizer ticket: record the legacy behaviour and write the customer spec;
+  - a Characterizer ticket: record the legacy behaviour and write the customer spec. The target already exists, so
+    run the spec against it (`afs-spec run`) before finishing, as the PR check will. Each case starts from the
+    profile's `spec.serve.reset` state, which may seed rows (adopt#16: list cases that assumed an empty database
+    failed on CI). A case that fails against the adopted code is a finding, not a spec to bend;
   - one Migrator ticket per capability group, in `mode: adopt`: run the spec, the tests and the gates against the
     existing code, and fix only what fails;
   - the Verifier, then acceptance.
