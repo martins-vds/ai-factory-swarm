@@ -782,6 +782,31 @@ class HumanCheckTest(unittest.TestCase):
         self.assertEqual(csr.human_check_problems("o/r", subs, {"z.afs-program-orchestrator.yaml": orch}), [])
 
 
+    def test_a_requested_check_counts_once_its_pr_merged_with_an_approvers_review(self):
+        """M7 (adopt#4): #28 was approved and merged with the sign-off green, yet the epic reopened on `requested`."""
+        from unittest import mock
+        import check_signoff
+        import check_slice_returns as csr
+        subs = [{"number": 413}]
+        orch = {"role": "afs-program-orchestrator", "issue": "o/r#413", "pr": "o/r#28",
+                "acceptance": {"human_check": "requested"}}
+        reviews = [{"user": {"login": "martins-vds"}, "state": "APPROVED", "commit_id": "h1"}]
+
+        def gh(path, merged="2026-12-27T21:06:00Z", revs=reviews):
+            if path == "repos/o/r/pulls/28":
+                return {"merged_at": merged, "head": {"sha": "h1"}}
+            if path.startswith("repos/o/r/pulls/28/reviews"):
+                return revs
+            raise AssertionError(path)
+        cases = ((gh, []), (lambda p: gh(p, merged=None), 1), (lambda p: gh(p, revs=[]), 1),
+                 (lambda p: gh(p, revs=[dict(reviews[0], user={"login": "someone"})]), 1),
+                 (lambda p: gh(p, revs=[dict(reviews[0], commit_id="old")]), 1))
+        for fake, want in cases:
+            with mock.patch.object(check_signoff, "gh", side_effect=fake), \
+                    mock.patch.object(check_signoff, "approvers", return_value=["martins-vds"]):
+                found = csr.human_check_problems("o/r", subs, {"z.afs-program-orchestrator.yaml": orch})
+            self.assertEqual(len(found) if want else found, want)
+
 PLANNER = """role: afs-planner
 ticket: T1
 issue: {issue}
