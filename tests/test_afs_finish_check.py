@@ -70,6 +70,26 @@ class FinishCheckTest(unittest.TestCase):
         self.assertEqual(out["decision"], "block")
         self.assertIn(".migration/returns/BK-05D.afs-specialist-migrator.yaml", out["reason"])
 
+    def test_a_writer_that_touched_none_of_its_files_is_sent_back_to_do_the_ticket(self):
+        """M7 self-heal drill on adopt: the session stopped before creating its one file; the hook asked only for
+        the return, the agent wrote it, and stopped with the work undone."""
+        self.write(".migration/evidence/runs/BK-05D.md", "| journal |\n")
+        out, _ = self.run_hook()
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("You changed none of your ticket's files (`src/wizard.py`, `templates/wizard/`)", out["reason"])
+
+    def test_touching_a_ticket_folder_counts_and_adopt_mode_is_exempt(self):
+        self.write("templates/wizard/step.html")
+        out, _ = self.run_hook()
+        self.assertNotIn("none of your ticket's files", (out or {}).get("reason", ""))
+        plan = self.repo / ".migration/plan/booking.tickets.yaml"
+        doc = yaml.safe_load(plan.read_text())
+        doc["tickets"][0]["mode"] = "adopt"
+        plan.write_text(yaml.safe_dump(doc))
+        (self.repo / "templates/wizard/step.html").unlink()
+        out, _ = self.run_hook(session="s2")
+        self.assertNotIn("none of your ticket's files", (out or {}).get("reason", ""))
+
     def commit_all(self, msg="work"):
         git(self.repo, "add", "-A")
         git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
