@@ -65,6 +65,32 @@ class FlakyTest(unittest.TestCase):
         self.assertEqual([g["id"] for g in got], ["tests/fees/test_views.py::test_browser_pay"])
         self.assertIn("AFS harness check › Gates on `f00dfee`: failed on attempt 1", got[0]["evidence"])
 
+    def test_a_dotnet_failure_names_its_test(self):
+        log = ("2026-12-26T10:00:00.1Z   Failed BookCatalog.Functions.Tests.BooksHttpTests.GetBook_MissingId_Returns404WithEmptyBody [4 s]\n"
+               "2026-12-26T10:00:00.2Z   Error Message:\n"
+               "2026-12-26T10:00:01.0Z   Failed BookCatalog.Tests.T.Theory(x: 1) [12 ms]\n"
+               "2026-12-26T10:00:02.0Z Failed!  - Failed:     1, Passed:   120, Skipped: 0\n")
+        gh = FakeGitHub()
+        got = fl.ci_flakes("o/t", 7, call=gh, read_log=lambda r, j: log if j == 71 else "")
+        self.assertEqual([g["id"] for g in got],
+                         ["BookCatalog.Functions.Tests.BooksHttpTests.GetBook_MissingId_Returns404WithEmptyBody",
+                          "BookCatalog.Tests.T.Theory(x: 1)"])
+
+    def test_runs_are_read_past_the_first_page(self):
+        class Paged(FakeGitHub):
+            def __call__(self, path, method="GET", body=None):
+                if path.startswith("repos/o/t/actions/runs?"):
+                    if "&page=1&" in path:
+                        self.calls.append((method, path, body))
+                        return {"workflow_runs": [{"id": 1000 + i, "name": "x", "run_attempt": 1, "conclusion": "success",
+                                                   "head_sha": "a"} for i in range(100)]}
+                    return super().__call__(path.replace("&page=2", ""), method, body)
+                return super().__call__(path, method, body)
+        gh = Paged()
+        got = fl.ci_flakes("o/t", 7, call=gh)
+        self.assertEqual([g["id"] for g in got], ["tests/fees/test_views.py::test_browser_pay"])
+        self.assertEqual(sum("actions/runs?" in c[1] for c in gh.calls), 2)
+
     def test_one_issue_per_test_and_evidence_is_never_repeated(self):
         flakes = [{"id": "t::a", "source": "CI re-run", "evidence": "run 7"},
                   {"id": "t::b", "source": "CI re-run", "evidence": "run 7"}]

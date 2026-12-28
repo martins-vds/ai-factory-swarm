@@ -54,6 +54,9 @@ except ImportError:
     pass
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from gh_logs import LogError, job_log  # noqa: E402
+
 HARNESS = pathlib.Path(".migration/harness")
 
 
@@ -81,6 +84,7 @@ def gh(path, raw=False, tries=4, wait=2.0):
 
 
 MARK = re.compile(r"AFS-TOOL (\S+) exit=(-?\d+)")
+LEASE = re.compile(r"^afs:lease:[a-z0-9-]{1,20}:\d{8}T\d{4}Z$")   # afs-worker's lease label
 
 
 # ------------------------------------------------------------------------------------------ the universe
@@ -342,6 +346,7 @@ def main(argv=None):
                     f"agent session: {rec.get('session_id') or rec.get('log')}")
     steps = step_tools(u["workflows"], u["tools"])
     wf_conclusions = {}
+    unreadable = []
     if not a.offline and a.repo:
         for name in u["workflows"]:
             try:
@@ -355,7 +360,11 @@ def main(argv=None):
                 if run.get("conclusion") in ("success", "failure"):
                     saw(f"workflow:{name}", run["conclusion"], run.get("html_url") or f"run {run.get('id')}")
                 for job in (gh(f"repos/{a.repo}/actions/runs/{run['id']}/jobs") or {}).get("jobs", []):
-                    marks = MARK.findall(gh(f"repos/{a.repo}/actions/jobs/{job['id']}/logs", raw=True))
+                    try:
+                        marks = MARK.findall(job_log(a.repo, job["id"]) or "")   # None: GitHub no longer has it
+                    except LogError as e:          # a read that failed is not a log that expired: say so
+                        unreadable.append(f"{name} job {job['id']}: {e}")
+                        marks = []
                     for t, code in marks:          # exact: the tool said it ran, and how it ended
                         if t in u["tools"]:
                             (passed if code == "0" else failed)[t] += 1
@@ -369,6 +378,11 @@ def main(argv=None):
                             for t in steps.get((name, st.get("name")), []):
                                 unconfirmed[t] += 1
                                 where[t].add(f"{name}, step only")
+    if unreadable:
+        print(f"::warning::harness_coverage: {len(unreadable)} job log(s) couldn't be read, so their tools count as "
+              f"step only; first: {unreadable[0]}", file=sys.stderr)
+        out.append(f"\n**{len(unreadable)} job log(s) couldn't be read** (not expired: the read failed), so their tools "
+                   f"count as step only. First: {unreadable[0]}\n")
     out.append("\n## Harness tools (seen passing and failing)\n")
     def merged(key):
         both = dict(kept.get(key) or {})
@@ -407,7 +421,12 @@ def main(argv=None):
         labels = [lb["name"] for lb in gh(f"repos/{a.repo}/labels?per_page=100") or []
                   if lb["name"].startswith(("afs:", "wayfinder:"))]
         out.append("\n## Labels (issues ever labelled)\n")
-        for lb in sorted(labels):
+        # A lease label is one worker's claim with its expiry (afs-worker), made when a worker takes an issue and
+        # left behind when the lease lapses: one path, `afs:lease:*`, that any such label shows was taken.
+        leases = [lb for lb in labels if LEASE.match(lb)]
+        if leases:
+            line(True, f"`afs:lease:<worker>:<expiry>`: {len(leases)} lease label(s) made by workers", "label:afs:lease:*")
+        for lb in sorted(set(labels) - set(leases)):
             n = len(gh(f"repos/{a.repo}/issues?state=all&labels={lb}&per_page=100") or [])
             line(n > 0, f"`{lb}`: {n} issue(s)", f"label:{lb}")
     if a.keep:

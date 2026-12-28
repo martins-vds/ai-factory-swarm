@@ -272,6 +272,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 - `check_runtime.py`: runtimes match the profile
 - `afs-acceptance`: run the acceptance gates outside an agent session
 - `afs_trace.py`: every tool prints `AFS-TOOL <tool> exit=<code>` when it ends
+- `gh_logs.py`: reads a job's log through `gh api`, with `--allow-escape-sequences` when gh 2.108 refuses a coloured log; a log GitHub no longer has is None, any other failed read raises (harness_coverage, afs-drill, afs-flaky, afs-eval)
 
 **Code graph**
 
