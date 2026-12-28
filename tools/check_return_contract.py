@@ -217,6 +217,41 @@ def github_issue_title(ref):
         return None
 
 
+def has_decision_map(repo):
+    """True/False: the repo has an open `wayfinder:map` issue (the one the fog re-walk uses); None when it can't be read."""
+    import urllib.request
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token or not repo:
+        return None
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues?labels=wayfinder:map&state=open&per_page=1",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return bool(json.load(r))
+    except (OSError, ValueError):
+        return None
+
+
+def decision_map_problem(base, repo, root=".", head="HEAD", lookup=None):
+    """Phase 4 (Chart) comes before the Planner: the slice plan is cut against the decision map, and each slice
+    acceptance's fog re-walk graduates questions from it (ADR-0022). M7: neither the stand-in nor the adopt repo
+    ever had a `wayfinder:map` issue, the Planner ran straight after the Analyst, and the re-walk found nothing to
+    re-walk. So a PR that adds a Planner return needs the repo to have a decision map."""
+    r = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=A", f"{base}...{head}", "--",
+                        ".migration/returns/"], capture_output=True, text=True)
+    if not any(n.endswith(".afs-planner.yaml") for n in r.stdout.split()):
+        return None
+    found = (lookup or has_decision_map)(repo)
+    if found:
+        return None
+    if found is None:
+        return ("this PR adds a Planner return, and the decision map (a `wayfinder:map` issue) couldn't be checked: "
+                "run in CI with `issues: read`")
+    return ("this PR adds a Planner return, but the repo has no decision map (a `wayfinder:map` issue). Chart comes "
+            "first (Phase 4): the orchestrator runs `wayfinder` with the operator to chart the map, then dispatches "
+            "the Planner (ADR-0022)")
+
+
 def deleted_draft_problems(base, root=".", head="HEAD", title_of=None):
     """A quirk draft is an outbox the orchestrator empties with afs-quirk-open: it opens the issue, adds it to the
     `quirks` of each ledger capability the draft's *Impact* names, and deletes the file. M7 (adopt#35): a Copilot
@@ -553,6 +588,10 @@ def main():
     for problem in drafts:
         print(f"::error title=Quirk draft deleted without being opened::{problem}")
     if drafts:
+        return 1
+    map_problem = decision_map_problem(base, os.environ.get("GITHUB_REPOSITORY"), head=head)
+    if map_problem:
+        print(f"::error title=No decision map before planning::{map_problem}")
         return 1
     adopted_problem = adopted_to_migrated_problem(base, head=head)
     if adopted_problem:
