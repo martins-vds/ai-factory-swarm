@@ -82,6 +82,16 @@ class AfsCrapTest(unittest.TestCase):
         code, out, calls = self.run_tool()
         self.assertEqual((code, calls), (0, ["src/App/New.cs --crap-threshold 30"]))
 
+    def test_all_measures_every_project_even_with_nothing_changed(self):
+        code, out, calls = self.run_tool("--all")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, ["src/App/Book.cs --crap-threshold 30", "src/Lib/Util.cs --crap-threshold 30"])
+        self.assertIn("base=all", out)
+        self.calls.unlink()
+        self.env["AFS_CRAP_SCOPE"] = "all"
+        code, out, calls = self.run_tool()
+        self.assertEqual(len(calls), 2)
+
     def test_no_changed_csharp_is_a_named_pass_without_a_run(self):
         self.write({"README.md": "x\n"})
         code, out, calls = self.run_tool()

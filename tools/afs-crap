@@ -15,6 +15,10 @@ a session that runs it before committing measures its own work too. `bin/` and `
 crap4csharp refuses files that span projects, so the files go in one run per owning `.csproj` (the nearest one
 above each file). The threshold is the profile's `thresholds.crap_max_per_method` unless --threshold is given.
 
+Slice acceptance measures the whole app: `--all`, or `AFS_CRAP_SCOPE=all` in the environment (afs-acceptance sets
+it for its CRAP steps), takes every C# file under --src, as `mutation_full` does. On main, a branch diff is empty and
+the acceptance CRAP gate passed without measuring anything (M7 drill acceptance-gate-fails).
+
 Exit 0: every project's methods are within the threshold, or no C# file changed (`reason=no-csharp-changed`).
 Exit 1: a method is over it (crap4csharp exit 2), or crap4csharp failed (exit 1: no test project, no coverage…).
 Prints `AFS-RESULT gate=crap …`.
@@ -47,6 +51,14 @@ def changed_files(src, since=None):
     return None, None
 
 
+def all_files(src):
+    """Every C# file under src, tracked or new: what slice acceptance measures, as mutation_full does."""
+    out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", src],
+                         capture_output=True, text=True).stdout.split()
+    return sorted(p for p in set(out) if p.endswith(".cs") and not {"bin", "obj"} & set(pathlib.PurePosixPath(p).parts)
+                  and pathlib.Path(p).is_file())
+
+
 def owning_project(path):
     """The folder of the nearest .csproj above `path` (None if there is none)."""
     for d in pathlib.PurePosixPath(path).parents:
@@ -70,15 +82,20 @@ def main(argv=None):
     ap.add_argument("--since", help="compare with the merge base of this ref (default $AFS_BASE, origin/main, main)")
     ap.add_argument("--threshold", type=float)
     ap.add_argument("--profile", default=".migration/profile.yaml")
+    ap.add_argument("--all", action="store_true",
+                    help="every C# file under --src, not only the changed ones (slice acceptance; also $AFS_CRAP_SCOPE=all)")
     a = ap.parse_args(argv)
     threshold = a.threshold if a.threshold is not None else profile_threshold(a.profile)
-    ref, files = changed_files(a.src, a.since)
+    if a.all or os.environ.get("AFS_CRAP_SCOPE") == "all":
+        ref, files = "all", all_files(a.src)
+    else:
+        ref, files = changed_files(a.src, a.since)
     if ref is None:
         print("afs-crap: no base ref found (tried --since, $AFS_BASE, origin/main, main)", file=sys.stderr)
         print("AFS-RESULT gate=crap verdict=error reason=no-base")
         return 1
     if not files:
-        print(f"afs-crap: no C# file under {a.src}/ differs from {ref}")
+        print(f"afs-crap: no C# file under {a.src}/" + ("" if ref == "all" else f" differs from {ref}"))
         print(f"AFS-RESULT gate=crap verdict=pass reason=no-csharp-changed base={ref}")
         return 0
     tool = shutil.which("crap4csharp")
