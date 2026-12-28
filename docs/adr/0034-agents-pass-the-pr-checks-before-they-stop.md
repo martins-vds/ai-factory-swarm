@@ -81,6 +81,12 @@ operator resume (adopt#50). So `self_heal.enabled` is on by default: the profile
 default is true, and the hook treats a profile without the key as on. `enabled: false` opts a target out. The drills
 remain the way to check the hook on a new target; they are no longer a gate before turning it on.
 
+On means the hook needs #443: `afs-orchestrate` sets `AFS_SESSION_ROLE` and the hook skips the orchestrator.
+A harness without it checks an orchestrator session as a guessed ticket and role. On the stand-in (pin `c826343`,
+`self_heal: true` set by hand in #210) it blocked the Chart session as an `afs-auditor` and wrote a bogus handoff
+(afs-debug#1). The default can't cause this, since any harness that defaults on has #443. Only an explicit
+`true` on an older pin can, so turn it on by re-pinning, not by editing the profile of an old pin.
+
 ## Consequences
 - The common mechanical miss is fixed inside the session, with no operator comment and no new session.
   CI stays the authority: a hook can be skipped (a local session without hooks, a hook error), and CI
