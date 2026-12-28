@@ -125,6 +125,7 @@ class DotnetTargetTest(TargetTest):
         prof = yaml.safe_load(self.read(".migration/profile.yaml"))
         self.assertIn("Server=afs-drill-no-such-host,1", prof["data"]["snapshot"][0])
         self.assertIn("Server=127.0.0.1,1433", prof["spec"]["serve"]["env"]["ConnectionStrings__BookCatalog"])
+        self.assertIn("  snapshot_owner: x\n", self.read(".migration/profile.yaml"))     # the rest is untouched text
 
     def test_a_skipped_drill_is_reported_and_doesnt_fail_the_run(self):
         text = drill.report([{"id": "s", "caught": None, "evidence": "skipped: x"}])

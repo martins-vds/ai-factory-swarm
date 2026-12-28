@@ -42,7 +42,7 @@
         },
         {
           "op": "require_changed",
-          "why": "a python, dotnet or java runtime in the profile's target stacks"
+          "why": "python, dotnet or java runtime in the profile's target stacks"
         }
       ],
       "trigger": "pr",
@@ -306,7 +306,7 @@
         },
         {
           "op": "require_changed",
-          "why": "a JDBC URL or a SQL Server connection string in the profile's data.snapshot commands"
+          "why": "JDBC URL or a SQL Server connection string in the profile's data.snapshot commands"
         }
       ],
       "trigger": "dispatch",

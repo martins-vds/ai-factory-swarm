@@ -106,8 +106,11 @@ def op_replace(root, file, pattern, optional=False, **kw):
         for pat in patterns:
             hits = [re.subn(pat, kw["with"], str(v)) for v in items]
             if any(n for _, n in hits):
-                node[last] = [v for v, _ in hits] if isinstance(value, list) else hits[0][0]
-                f.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+                # rewrite only the changed strings in the file's own text, so its comments and layout stay
+                for (old_v, (new_v, n)) in zip(items, hits):
+                    if n:
+                        text = text.replace(str(old_v), new_v, 1)
+                f.write_text(text, encoding="utf-8")
                 return f.relative_to(root)
         patterns = [f"{p} in {key}" for p in patterns]
     else:
