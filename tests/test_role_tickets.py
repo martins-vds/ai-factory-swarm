@@ -30,5 +30,19 @@ class RoleTicketsTest(unittest.TestCase):
         self.assertIsNone(role_tickets.disposition(None))
 
 
+    def test_open_blockers_or_an_unfinished_verdict_keep_it_open(self):
+        """M7 (adopt#43): a gaps-remain audit would have closed the acceptance ticket #34, blocked by #47 and #48."""
+        issue = {"state": "open", "parent_issue_url": "x"}
+        blocked = {**issue, "issue_dependencies_summary": {"blocked_by": 2, "total_blocked_by": 4}}
+        self.assertEqual(role_tickets.disposition(blocked), "keep")
+        self.assertEqual(role_tickets.disposition({**issue, "issue_dependencies_summary": {"blocked_by": 0}}), "close")
+        self.assertEqual(role_tickets.disposition(issue, "role: afs-auditor\nverdict: gaps-remain\n"), "keep")
+        self.assertEqual(role_tickets.disposition(issue, "verdict: null\n"), "keep")
+        self.assertEqual(role_tickets.disposition(issue, "role: afs-verifier\nverdict: fail\n"), "keep")
+        self.assertEqual(role_tickets.disposition(issue, "verdict: complete\n"), "close")
+        self.assertEqual(role_tickets.disposition(issue, 'verdict: "pass"\n'), "close")
+        self.assertEqual(role_tickets.disposition(issue, "role: afs-planner\n"), "close")
+
+
 if __name__ == "__main__":
     unittest.main()

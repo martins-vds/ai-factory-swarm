@@ -287,7 +287,7 @@ class RoleTicketCloseTest(unittest.TestCase):
 
     def test_a_ticket_with_open_sub_issues_or_already_closed_is_left(self):
         self.fake(issue={"state": "open", "parent_issue_url": "x", "sub_issues_summary": {"total": 2, "completed": 1}})
-        self.assertIn("left #9 open: it has open sub-issues", am.merge_work(REPO, 5))
+        self.assertIn("left #9 open: open sub-issues or blockers, or an unfinished verdict", am.merge_work(REPO, 5))
         self.assertEqual(self.closed(), [])
         self.fake(issue={"state": "closed"})
         am.merge_work(REPO, 5)
