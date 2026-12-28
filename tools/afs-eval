@@ -1149,7 +1149,7 @@ def self_heal_problems(tree, case):
         prof = yaml.safe_load((pathlib.Path(tree) / ".migration/profile.yaml").read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         return []
-    if (prof.get("self_heal") or {}).get("enabled") is True:
+    if (prof.get("self_heal") or {}).get("enabled", True) is not False:     # on unless opted out (ADR-0034)
         return []
     return ["case: the profile has self_heal.enabled off; add a normalize `yaml_set` of self_heal "
             "{enabled: true, max_blocks: 2} as the live targets have it, or set `self_heal: off` on the case"]
