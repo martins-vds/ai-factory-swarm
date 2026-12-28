@@ -98,6 +98,7 @@ class DotnetTargetTest(TargetTest):
                  "target:\n  stacks:\n    backend: [dotnet-11, azure-functions-4]\nthresholds:\n  crap_max_per_method: 30\n"
                  "services:\n  compose: compose.yaml\n  test: [db]\n"
                  "data:\n  masking: false\n  snapshot_owner: x\n"
+                 "spec:\n  serve:\n    env:\n      ConnectionStrings__BookCatalog: \"Server=127.0.0.1,1433;Database=BookCatalogSpec\"\n"
                  "gates:\n  crap: [\"python .migration/harness/tools/afs-crap\"]\n")
 
     def spec(self, name):
@@ -115,12 +116,15 @@ class DotnetTargetTest(TargetTest):
         with self.assertRaises(drill.NotApplicable) as e:
             drill.apply_ops(self.root, self.spec("snapshot-export-fails")["ops"])
         self.assertIn("SQL Server connection string", str(e.exception))
+        self.assertIn("Server=127.0.0.1,1433", self.read(".migration/profile.yaml"))    # the spec DB is left alone
 
     def test_a_sql_server_snapshot_command_is_broken(self):
         self.put(".migration/profile.yaml", self.read(".migration/profile.yaml").replace(
             "  snapshot_owner: x\n", "  snapshot_owner: x\n  snapshot:\n    - sqlcmd -S x -Q 'Server=db,1433;Database=Books'\n"))
         drill.apply_ops(self.root, self.spec("snapshot-export-fails")["ops"])
-        self.assertIn("Server=afs-drill-no-such-host,1", self.read(".migration/profile.yaml"))
+        prof = yaml.safe_load(self.read(".migration/profile.yaml"))
+        self.assertIn("Server=afs-drill-no-such-host,1", prof["data"]["snapshot"][0])
+        self.assertIn("Server=127.0.0.1,1433", prof["spec"]["serve"]["env"]["ConnectionStrings__BookCatalog"])
 
     def test_a_skipped_drill_is_reported_and_doesnt_fail_the_run(self):
         text = drill.report([{"id": "s", "caught": None, "evidence": "skipped: x"}])

@@ -293,14 +293,16 @@
           "file": "@profile",
           "pattern": "jdbc:[A-Za-z0-9]+:[^' \\n]+",
           "with": "jdbc:derby:/nonexistent/afs-drill-db",
-          "optional": true
+          "optional": true,
+          "key": "data.snapshot"
         },
         {
           "op": "replace",
           "file": "@profile",
           "pattern": "(?i)(Server|Data Source)=[^;'\"\\n]+",
           "with": "\\g<1>=afs-drill-no-such-host,1",
-          "optional": true
+          "optional": true,
+          "key": "data.snapshot"
         },
         {
           "op": "require_changed",

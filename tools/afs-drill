@@ -94,11 +94,28 @@ def op_replace(root, file, pattern, optional=False, **kw):
     f = resolve(root, file)
     text = f.read_text(encoding="utf-8")
     patterns = [pattern] if isinstance(pattern, str) else list(pattern)
-    for pat in patterns:
-        new, n = re.subn(pat, kw["with"], text)
-        if n:
-            f.write_text(new, encoding="utf-8")
-            return f.relative_to(root)
+    key = kw.get("key")
+    if key:                                    # only inside one profile key (M7: `Server=` also matched the spec DB)
+        doc = yaml.safe_load(text) or {}
+        node = doc
+        *path, last = key.split(".")
+        for part in path:
+            node = node.get(part) if isinstance(node, dict) else None
+        value = node.get(last) if isinstance(node, dict) else None
+        items = value if isinstance(value, list) else [value] if isinstance(value, str) else []
+        for pat in patterns:
+            hits = [re.subn(pat, kw["with"], str(v)) for v in items]
+            if any(n for _, n in hits):
+                node[last] = [v for v, _ in hits] if isinstance(value, list) else hits[0][0]
+                f.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+                return f.relative_to(root)
+        patterns = [f"{p} in {key}" for p in patterns]
+    else:
+        for pat in patterns:
+            new, n = re.subn(pat, kw["with"], text)
+            if n:
+                f.write_text(new, encoding="utf-8")
+                return f.relative_to(root)
     if optional:
         return None
     raise NotApplicable(f"nothing to break here: no match for {' or '.join(map(repr, patterns))} in {file}")
