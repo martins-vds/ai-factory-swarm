@@ -1120,6 +1120,25 @@ class PrefixAliasTest(unittest.TestCase):
         self.assertIsNone(alias("POST /books", prefixes=()), "no Functions host: no alias")
         self.assertIsNone(alias("POST /books", prefixes=("v2",)), "the host's prefix is v2, not api")
 
+    def test_model_endpoint_names_with_a_function_and_other_parameter_names_are_dropped_too(self):
+        """M7 (adopt#56): the LLM pass named them `ListBooks (GET /books)` and `UpdateBook (PUT /books/{bookId})`
+        beside the pack's `GET /api/books` and `PUT /api/books/{id}`; none was recognised, and ownership failed 5."""
+        import enrich_graph as eg
+        f = "src/BooksFunctions.cs"
+        tag = [eg.TAG, "azure-functions/http-trigger-route"]
+        doc = {"nodes": [
+            {"id": "r1", "type": "endpoint", "name": "GET /api/books", "filePath": f, "tags": tag},
+            {"id": "r2", "type": "endpoint", "name": "PUT /api/books/{id}", "filePath": f, "tags": tag},
+            {"id": "m1", "type": "endpoint", "name": "ListBooks (GET /books)", "filePath": f, "tags": ["http", "get"]},
+            {"id": "m2", "type": "endpoint", "name": "UpdateBook (PUT /books/{bookId})", "filePath": f, "tags": []},
+            {"id": "m3", "type": "endpoint", "name": "Health (GET /health)", "filePath": f, "tags": []}],
+            "edges": []}
+        g = eg.Graph(doc)
+        self.assertEqual(eg.drop_restated_endpoints(g), 2)
+        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["m3", "r1", "r2"], "a route the pack lacks stays")
+        self.assertEqual(eg._route("ListBooks (GET /books)"), ("GET", "/books"))
+        self.assertEqual(eg._route("GET /api/books/{id}/"), ("GET", "/api/books/{}"))
+
     def test_model_endpoints_restating_a_rule_packs_are_dropped_and_their_edges_kept(self):
         """M7: the model added `GET books` / `GET /books` beside the Functions pack's `GET /api/books`."""
         import enrich_graph as eg

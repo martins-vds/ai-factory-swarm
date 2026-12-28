@@ -90,6 +90,17 @@ class FinishCheckTest(unittest.TestCase):
         out, _ = self.run_hook(session="s2")
         self.assertNotIn("none of your ticket's files", (out or {}).get("reason", ""))
 
+    def test_the_orchestrator_session_is_not_checked_as_a_ticket(self):
+        """M7 (adopt): the local orchestrator was checked as a Planner on whatever journal it found, then blocked."""
+        self.write(".migration/evidence/runs/BK-05D.md", "| journal |\n")
+        env = {**os.environ, "COPILOT_AGENT_PROMPT": "", "AFS_SESSION_ROLE": "afs-program-orchestrator"}
+        env.pop("AFS_TICKET", None)
+        r = subprocess.run([sys.executable, str(TOOL), "--hook"], cwd=self.repo, env=env, capture_output=True,
+                           text=True, input=json.dumps({"sessionId": "orch"}))
+        self.assertEqual(r.stdout.strip(), "")
+        self.assertIn("the local orchestrator session", r.stderr)
+        self.assertFalse((self.repo / ".migration/handoffs").exists())
+
     def commit_all(self, msg="work"):
         git(self.repo, "add", "-A")
         git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
