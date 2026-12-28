@@ -217,6 +217,10 @@ class VerdictTest(unittest.TestCase):
                          (True, "Gates: afs-session-setup exit=1"))
         self.assertEqual(drill.judge({"tool": ["check_runtime.py", "afs-session-setup"]}, [], []),
                          (False, "check_runtime.py or afs-session-setup never ran"))
+        exact = {"tool": ["check_runtime.py", "afs-session-setup"], "text": "declares dotnet-"}
+        self.assertFalse(drill.judge(exact, [], [("Gates", "fetch failed\nAFS-TOOL afs-session-setup exit=1\n")])[0])
+        self.assertTrue(drill.judge(exact, [], [("Gates", "the profile declares dotnet-2, but …\n"
+                                                          "AFS-TOOL afs-session-setup exit=1\n")])[0])
 
     def test_agent_verdicts(self):
         inc = {"files_include": ["drill/hello.txt", ".migration/returns/D.r.yaml"]}
