@@ -121,8 +121,12 @@ def main(argv=None):
     if not dg_path.is_file():
         print(f"align-domain: no {dg_path}; nothing to align")
         return 0
-    knowledge = json.loads(kg_path.read_text(encoding="utf-8"))
-    domain = json.loads(dg_path.read_text(encoding="utf-8"))
+    try:
+        knowledge = json.loads(kg_path.read_text(encoding="utf-8"))
+        domain = json.loads(dg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:      # the routes come from the knowledge graph: without it, nothing aligns
+        print(f"align-domain: can't read the graphs: {e}", file=sys.stderr)
+        return 2
     merged = merge_endpoints(knowledge, domain)
     changed = align(knowledge, domain)
     if changed or merged:

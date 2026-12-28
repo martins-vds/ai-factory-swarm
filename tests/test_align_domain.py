@@ -56,5 +56,16 @@ class MergeEndpoints(unittest.TestCase):
                          [("d:flow", "endpoint:f.cs:GET /api/books"), ("endpoint:f.cs:GET /api/books/{id}", "d:flow")])
 
 
+    def test_an_unreadable_knowledge_graph_is_a_clean_error_not_a_traceback(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            dg = pathlib.Path(d) / "domain-graph.json"
+            dg.write_text(json.dumps({"nodes": [flow("GET /books")], "edges": []}))
+            self.assertEqual(align_domain.main([str(pathlib.Path(d) / "missing.json"), str(dg)]), 2)
+            (pathlib.Path(d) / "bad.json").write_text("{not json")
+            self.assertEqual(align_domain.main([str(pathlib.Path(d) / "bad.json"), str(dg)]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
