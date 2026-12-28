@@ -223,6 +223,30 @@ def prompt_role(prompt):
     return min(at)[1] if at else None
 
 
+def planned_ticket(ticket):
+    """The plan's entry for a ticket, or None."""
+    for _, (_, doc) in check_plan.load_plans(MIG, schemas_dir(), []).items():
+        for t in doc["tickets"]:
+            if t["id"] == ticket:
+                return t
+    return None
+
+
+def untouched_ticket_files(ticket, role, changed, handed_off):
+    """A writer that changed none of its plan ticket's `files` hasn't done the ticket (M7 self-heal drill on adopt:
+    the session stopped before creating `drill/hello.txt`; the hook sent it back for its return file only, it wrote
+    that and stopped again, the work undone). Not for `mode: adopt` (verifying adopted code may change nothing), a
+    handed-off session, or a ticket outside the plan."""
+    if role not in ("afs-migrator", "afs-specialist-migrator") or handed_off:
+        return None
+    t = planned_ticket(ticket)
+    if not t or t.get("mode") == "adopt" or not t.get("files"):
+        return None
+    files = [str(f) for f in t["files"]]
+    hit = any(c == f or c.startswith(f.rstrip("/") + "/") for c in changed for f in files)
+    return None if hit else files
+
+
 def planned_role(ticket):
     """The role the plan gives a ticket, when nothing else names it."""
     for _, (_, doc) in check_plan.load_plans(MIG, schemas_dir(), []).items():
@@ -453,6 +477,11 @@ def findings(ticket, role, changed, prompt):
     ret = MIG / "returns" / f"{ticket}.{role}.yaml"
     ret_rel = ret.as_posix()
     if not ret.exists():
+        untouched = untouched_ticket_files(ticket, role, changed, False)
+        if untouched:
+            found.append(("mechanical", "ticket-files-untouched",
+                          f"You changed none of your ticket's files ({', '.join(f'`{f}`' for f in untouched)}), so the "
+                          "ticket isn't done. Do what the ticket asks first, then write your return."))
         found.append(("mechanical", "no-return",
                       f"No return file. Write and commit `{ret_rel}` with `role: {role}`, `ticket: {ticket}`, "
                       "`issue:` this ticket's issue, `pr:` this PR, and every gate copied from your `afs-run` journal "
@@ -490,6 +519,12 @@ def findings(ticket, role, changed, prompt):
             found.append(("mechanical", "no-verdict",
                           f"`{ret_rel}` has no `verdict:` and no `handoff:`. Finish the work and give its verdict, or "
                           "write a handoff (afs-handoff), set `handoff:` in your return, and stop."))
+        untouched = untouched_ticket_files(ticket, role, changed, not no_handoff)
+        if untouched:
+            found.append(("mechanical", "ticket-files-untouched",
+                          f"You changed none of your ticket's files ({', '.join(f'`{f}`' for f in untouched)}), so the "
+                          "ticket isn't done. Do what the ticket asks and commit it, or, if it can't be done, write a "
+                          "handoff saying why (afs-handoff) and set `handoff:` in your return."))
         if not no_handoff:
             hpath = str(handoff).split("#")[0]
             if hpath not in changed:
