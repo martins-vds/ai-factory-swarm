@@ -146,7 +146,7 @@ def universe():
             if NO_VERDICT_WF in text:
                 no_verdict.add(p.name)
     fields = role_fields(ret)
-    # A retired role (ADR-0042, ADR-0046) stays in the schema so its old returns validate, but no agent file is
+    # A retired role (ADR-0042, ADR-0046, ADR-0050) stays in the schema so its old returns validate, but no agent file is
     # installed for it, so nothing can exercise it: it isn't a path. Without an agents folder, count them all.
     installed = {p.name[:-len(".agent.md")] for p in pathlib.Path(".github/agents").glob("*.agent.md")}
     retired = sorted(r for r in roles if installed and r not in installed)
