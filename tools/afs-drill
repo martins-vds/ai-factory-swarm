@@ -42,6 +42,9 @@ except ImportError:
     pass
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from gh_logs import job_log  # noqa: E402
+
 HERE = pathlib.Path(__file__).resolve().parent
 PROFILE = ".migration/profile.yaml"
 TOOL_LINE = r"AFS-TOOL {tool} exit=(\d+)"
@@ -254,10 +257,11 @@ class Drill:
         out = []
         for r in runs:
             for job in gh(f"repos/{self.repo}/actions/runs/{r['id']}/jobs?per_page=100")["jobs"]:
-                try:
-                    out.append((f"{r['name']} / {job['name']}", gh(f"repos/{self.repo}/actions/jobs/{job['id']}/logs", raw=True)))
-                except RuntimeError:
-                    pass
+                # gh_logs: a log with colours needs --allow-escape-sequences on gh 2.108; swallowing that refusal made
+                # every tool drill "never ran". A log that's gone is skipped; any other failed read is an error.
+                log = job_log(self.repo, job["id"])
+                if log is not None:
+                    out.append((f"{r['name']} / {job['name']}", log))
         return out
 
     def run_agent(self, default_sha):

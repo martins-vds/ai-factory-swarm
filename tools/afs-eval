@@ -1357,13 +1357,27 @@ def setup_failure(eval_repo, head_ref):
 MODEL = re.compile(r"assistant\.usage: model=([A-Za-z0-9._-]+)")
 
 
+def eval_job_log(repo, job_id):
+    """A job's log text, or "" when it can't be had (gh_logs handles gh 2.108's escape-sequence refusal).
+    Through `sh`, like the eval's other gh calls, so its tests can fake it."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    from gh_logs import LogError, job_log
+
+    def run(args):
+        return sh(["gh", "api", *args], check=False)
+    try:
+        return job_log(repo, job_id, run=run) or ""
+    except LogError:
+        return ""
+
+
 def session_models(eval_repo, head_ref):
     """{model: turns} from the Copilot session's job logs on this branch (ADR-0060), first run first."""
     runs = (gh_api(f"repos/{eval_repo}/actions/runs?event=dynamic&branch={head_ref}&per_page=20", check=False) or {})
     counts = {}
     for run in sorted(runs.get("workflow_runs") or [], key=lambda r: r.get("created_at") or ""):
         for job in (gh_api(f"repos/{eval_repo}/actions/runs/{run['id']}/jobs", check=False) or {}).get("jobs") or []:
-            log = sh(["gh", "api", f"repos/{eval_repo}/actions/jobs/{job['id']}/logs"], check=False).stdout or ""
+            log = eval_job_log(eval_repo, job["id"])
             for m in MODEL.findall(log):
                 counts[m] = counts.get(m, 0) + 1
     return counts
@@ -1380,7 +1394,7 @@ def rate_limited_setup(eval_repo, head_ref):
     runs = (gh_api(f"repos/{eval_repo}/actions/runs?event=dynamic&branch={head_ref}&per_page=20", check=False) or {})
     for run in sorted(runs.get("workflow_runs") or [], key=lambda r: r.get("created_at") or "")[:1]:
         for job in (gh_api(f"repos/{eval_repo}/actions/runs/{run['id']}/jobs", check=False) or {}).get("jobs") or []:
-            log = sh(["gh", "api", f"repos/{eval_repo}/actions/jobs/{job['id']}/logs"], check=False).stdout or ""
+            log = eval_job_log(eval_repo, job["id"])
             setup = log.split("[cca-engine]", 1)[0]          # everything before the agent's first turn
             for line in setup.splitlines():
                 if RATE_LIMIT.search(line):

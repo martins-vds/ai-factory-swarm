@@ -549,13 +549,13 @@ class EvalEnvironmentTest(unittest.TestCase):
         runs = {"workflow_runs": [{"id": 1, "created_at": "t"}]}
         jobs = {"jobs": [{"id": 2}]}
         with mock.patch.object(ev, "gh_api", side_effect=[runs, jobs]), \
-                mock.patch.object(ev, "sh", return_value=mock.Mock(stdout=log)):
+                mock.patch.object(ev, "sh", return_value=mock.Mock(stdout=log, stderr="", returncode=0)):
             self.assertEqual(ev.rate_limited_setup("o/e", "b"), "Fetch the newest data snapshot (API rate limit)")
 
     def test_a_rate_limit_inside_the_agents_session_does_not_count(self):
         log = "x [cca-engine] turn=1 start\nx tool: API rate limit exceeded\n"
         with mock.patch.object(ev, "gh_api", side_effect=[{"workflow_runs": [{"id": 1}]}, {"jobs": [{"id": 2}]}]), \
-                mock.patch.object(ev, "sh", return_value=mock.Mock(stdout=log)):
+                mock.patch.object(ev, "sh", return_value=mock.Mock(stdout=log, stderr="", returncode=0)):
             self.assertIsNone(ev.rate_limited_setup("o/e", "b"))
 
 

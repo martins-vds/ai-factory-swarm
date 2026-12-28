@@ -23,6 +23,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from gh_logs import LogError, job_log  # noqa: E402
+
 LABEL = "afs-flaky"
 FAILED_TEST = re.compile(r"(?:^|\s)(?:FAILED|ERROR) (\S+::\S+)")
 SECTION = re.compile(r"^## `(?P<cmd>.+)`\n- failed: (?P<failed>[^\n]+)\n- passed: (?P<passed>[^\n]+)\n"
@@ -59,8 +62,12 @@ def records(folder=".migration/evidence/flaky"):
     return out
 
 
-def ci_flakes(repo, days, call=api):
-    """[{id, source, evidence}] for jobs that failed on one attempt and passed on a later one, same commit."""
+def ci_flakes(repo, days, call=api, read_log=None):
+    """[{id, source, evidence}] for jobs that failed on one attempt and passed on a later one, same commit.
+    Logs come through gh_logs (a coloured log needs --allow-escape-sequences on gh 2.108); a test's fake `call`
+    answers them too."""
+    if read_log is None:
+        read_log = job_log if call is api else (lambda r, job_id: call(f"repos/{r}/actions/jobs/{job_id}/logs"))
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%d")
     runs = (call(f"repos/{repo}/actions/runs?per_page=100&created=%3E%3D{since}") or {}).get("workflow_runs", [])
     out = []
@@ -75,8 +82,10 @@ def ci_flakes(repo, days, call=api):
                 if job.get("conclusion") != "failure" or job["name"] not in passed:
                     continue
                 try:
-                    log = call(f"repos/{repo}/actions/jobs/{job['id']}/logs") or ""
-                except RuntimeError:
+                    log = read_log(repo, job["id"]) or ""
+                except (LogError, RuntimeError) as e:
+                    print(f"::warning::afs-flaky: job {job['id']}'s log couldn't be read ({e}); no test ids from it",
+                          file=sys.stderr)
                     log = ""
                 tests = sorted({m.group(1) for m in FAILED_TEST.finditer(log if isinstance(log, str) else "")})
                 where = f"{run.get('name')} › {job['name']} on `{run['head_sha'][:7]}`"
