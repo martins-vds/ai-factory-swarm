@@ -70,7 +70,8 @@ another agent turn, with its `reason` as the prompt. That turn counts against th
    - a session that edits a file outside its list escalates without retrying.
 
    Blocking is switched on for a target only after both drills pass on it; until then bootstrap
-   installs the hook disabled. From then on it covers every new ticket.
+   installs the hook disabled. From then on it covers every new ticket. *(Superseded by the amendment
+   below: on by default since M7.)*
 
 ## Amendment (M7, 2026-12-28): on by default
 Both drills passed on a target (`martins-vds/ai-factory-dotnet-adopt`, `afs-drill --only
