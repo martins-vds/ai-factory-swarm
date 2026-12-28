@@ -40,12 +40,13 @@ Scope (one slice, or the whole migration), the ledger, both graphs, the target, 
 - **Your own graph check (ADR-0095).** `python .migration/harness/tools/afs-understand --side target --deterministic --working-tree --gate` builds the target graph from your files as they are now (Graphify and the profile's enrichers, no LLM, seconds) into `.afs-graphs/` and runs the graph gate on it, ownership enforced as at acceptance. It is for checking your work, never evidence: don't commit it or cite it.
 
 **Slice acceptance (gate 7):** for every ledger entry of the slice — target components exist, evidence
-exists and passes now, the flow connects end to end. A data path line shows the shortest path, then every data node the
+exists and passed in the verified acceptance run, the flow connects end to end. A data path line shows the shortest path, then every data node the
 anchor reaches (`reaches N data node(s): …`): check each entry's table against that list, never against the
 shortest path alone. Classify every delta with the five gap classes.
 
-Full mutation comes from the **AFS acceptance gates** run, never a restarted `afs-mutation --all` in your
-session: verify its artifact as `afs-evidence`'s durable Actions procedure says. An interrupted, partial or
+Tests, spec and full mutation come from the **AFS acceptance gates** run, never a re-run in your session: verify
+its artifact as `afs-evidence`'s durable Actions procedure says. Locally, run only what needs no test services; a
+service-backed gate `afs-gates` skips here isn't a blocker when that run is verified (adopt ABW-304). An interrupted, partial or
 missing result is a blocker, never a score. A green workflow proves gates only, not capabilities.
 
 **Final verification:** with both graphs fresh (above);

@@ -240,7 +240,8 @@ def data_path(anchor, nodes, edges, by_id):
                 cur = parent
             chain.append(f"`{by_id.get(cur, {}).get('name', cur)}`")
             reached = data_reached(starts, edges, by_id)
-            more = f" — reaches {len(reached)} data node(s): {', '.join(reached)}" if len(reached) > 1 else ""
+            # always, even for one: the Auditor checks each ledger table against this list (adopt ABW-304)
+            more = f" — reaches {len(reached)} data node(s): {', '.join(reached)}" if reached else ""
             return " ".join(reversed(chain)) + more
         for nxt, et, d in adj[cur]:
             if nxt not in prev:
