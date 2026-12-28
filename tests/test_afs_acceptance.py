@@ -282,6 +282,17 @@ class AcceptanceTest(unittest.TestCase):
         self.assertEqual(self.run_gates().returncode, 0)
         self.assertFalse((self.out / "mutants.md").exists())
 
+    def test_the_crap_gate_measures_the_whole_app(self):
+        """M7 drill acceptance-gate-fails: afs-crap diffs against origin/main, which on main is empty; acceptance
+        sets AFS_CRAP_SCOPE=all for its CRAP steps, as it runs mutation_full."""
+        self.configure("crap", 'test "$AFS_CRAP_SCOPE" = all || { echo "scope=${AFS_CRAP_SCOPE:-branch}" >&2; exit 3; }')
+        run = self.run_gates()
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        self.configure("tests", 'test -z "$AFS_CRAP_SCOPE" || exit 4')       # other gates don't get it
+        self.out = self.out.with_name(self.out.name + "-2")                 # a run never overwrites one
+        run = self.run_gates()
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+
     def test_failed_gate_is_preserved_and_full_mutation_is_not_run(self):
         self.configure("tests", "echo intentional-failure >&2; exit 7")
         run = self.run_gates()

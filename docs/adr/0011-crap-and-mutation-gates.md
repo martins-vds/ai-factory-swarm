@@ -47,3 +47,6 @@ files" (BWC-103). The gate had never measured a method. `tools/afs-crap` picks t
 under `src/` that differ from the merge base with `$AFS_BASE`, then origin/main. It runs crap4csharp once per owning
 `.csproj`, with the profile's `crap_max_per_method`. A branch with no changed C# file passes as
 `reason=no-csharp-changed`, which is named, not silent. `validate.py` refuses `crap4csharp --changed` in `gates.crap`.
+Slice acceptance measures the whole app: afs-acceptance sets `AFS_CRAP_SCOPE=all` for its CRAP steps, so afs-crap takes
+every C# file under `src/`, as `mutation_full` does. Without it, acceptance on main diffed nothing and passed (M7 drill
+`acceptance-gate-fails`).

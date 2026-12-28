@@ -235,6 +235,8 @@ def run(ticket, out):
                    "--", *item["command"]]
             env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
             env.pop("AFS_SPEC_EXCHANGES", None)
+            if item["name"].startswith("crap-"):    # acceptance measures the whole app, as mutation_full does (afs-crap)
+                env["AFS_CRAP_SCOPE"] = "all"
             if item["name"].startswith("spec-"):    # the target's own exchanges, for the human side-by-side check
                 env["AFS_SPEC_EXCHANGES"] = str((out / "exchanges" / f"{item['name']}.json").resolve())
             process = subprocess.Popen(cmd, start_new_session=True, env=env)
