@@ -55,7 +55,7 @@ except ImportError:
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gh_logs import RATE_LIMITED, LogError, job_log, rate_wait  # noqa: E402
+from gh_logs import RATE_LIMITED, LogError, job_log, quota_reset, rate_wait  # noqa: E402
 
 HARNESS = pathlib.Path(".migration/harness")
 
@@ -76,9 +76,9 @@ def gh(path, raw=False, tries=7, wait=2.0):
         if not r.returncode or attempt == tries - 1:
             break
         if RATE_LIMITED.search(r.stderr):
-            print(f"harness_coverage: rate limited on {path}; waiting {rate_wait(attempt, base=wait * 30):.0f}s",
-                  file=sys.stderr, flush=True)
-            time.sleep(rate_wait(attempt, base=wait * 30))
+            pause = rate_wait(attempt, base=wait * 30, reset=quota_reset())
+            print(f"harness_coverage: rate limited on {path}; waiting {pause:.0f}s", file=sys.stderr, flush=True)
+            time.sleep(pause)
             continue
         if not TRANSIENT.search(r.stderr) or attempt >= 3:
             break

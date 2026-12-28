@@ -56,6 +56,13 @@ class JobLogTest(unittest.TestCase):
         with self.assertRaises(gh_logs.LogError):
             gh_logs.job_log("o/r", 7, wait=0, run=run)
         self.assertEqual([gh_logs.rate_wait(a) for a in range(6)], [60, 120, 240, 480, 600, 600])
+        self.assertEqual(gh_logs.rate_wait(0, reset=1000 + 2100, now=1000), 2105)      # until the reset
+        self.assertEqual(gh_logs.rate_wait(0, reset=1000 + 99999, now=1000), 3600)     # at most an hour
+        self.assertEqual(gh_logs.rate_wait(3, reset=1010, now=1000), 480)              # never under the ladder
+        exhausted = lambda a: subprocess.CompletedProcess(a, 0, '{"resources":{"core":{"remaining":0,"reset":77}}}', "")
+        left = lambda a: subprocess.CompletedProcess(a, 0, '{"resources":{"core":{"remaining":9,"reset":77}}}', "")
+        self.assertEqual(gh_logs.quota_reset(exhausted), 77)
+        self.assertIsNone(gh_logs.quota_reset(left))
 
     def test_an_old_gh_without_the_flag_falls_back(self):
         run, calls = fake((1, "", REFUSED), (1, "", "unknown flag: --allow-escape-sequences"), (0, "ok", ""))
