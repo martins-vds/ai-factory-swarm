@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""afs-crap — the CRAP gate for C#: crap4csharp on the files this branch changed (ADR-0011, M7).
+
+  python .migration/harness/tools/afs-crap [--src src] [--since REF] [--threshold N] [--profile FILE]
+
+`crap4csharp --changed` takes its files from `git status --porcelain`: only uncommitted changes. A gate runs on a
+committed branch, in CI always, so it found no file, took its "no files" shortcut and exited 0. On the M7 stand-in
+every CRAP gate run passed in under four seconds without building anything, and a Verifier noted that the command
+"reports no C# files" (BWC-103). The gate had never measured a method.
+
+This tool picks the files the way afs-mutation does (ADR-0055): C# files under --src that differ from the merge base
+with $AFS_BASE (CI sets it to the PR's base), then origin/main, then main: committed, uncommitted and untracked, so
+a session that runs it before committing measures its own work too. `bin/` and `obj/` are left out.
+
+crap4csharp refuses files that span projects, so the files go in one run per owning `.csproj` (the nearest one
+above each file). The threshold is the profile's `thresholds.crap_max_per_method` unless --threshold is given.
+
+Exit 0: every project's methods are within the threshold, or no C# file changed (`reason=no-csharp-changed`).
+Exit 1: a method is over it (crap4csharp exit 2), or crap4csharp failed (exit 1: no test project, no coverage…).
+Prints `AFS-RESULT gate=crap …`.
+"""
+import argparse
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+
+def changed_files(src, since=None):
+    """(base ref, [C# files under src that differ from the merge base]); (None, None) without a base."""
+    for ref in ([since] if since else []) + [os.environ.get("AFS_BASE", ""), "origin/main", "main"]:
+        if not ref:
+            continue
+        mb = subprocess.run(["git", "merge-base", ref, "HEAD"], capture_output=True, text=True)
+        if mb.returncode != 0:
+            continue
+        diff = subprocess.run(["git", "diff", "--name-only", "--diff-filter=AM", mb.stdout.strip(), "--", src],
+                              capture_output=True, text=True)
+        if diff.returncode != 0:
+            continue
+        new = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "--", src],
+                             capture_output=True, text=True)
+        paths = set(diff.stdout.split()) | set(new.stdout.split() if new.returncode == 0 else [])
+        return ref, sorted(p for p in paths if p.endswith(".cs") and not {"bin", "obj"} & set(pathlib.PurePosixPath(p).parts)
+                           and pathlib.Path(p).is_file())
+    return None, None
+
+
+def owning_project(path):
+    """The folder of the nearest .csproj above `path` (None if there is none)."""
+    for d in pathlib.PurePosixPath(path).parents:
+        if any(pathlib.Path(d or ".").glob("*.csproj")):
+            return d.as_posix()
+    return None
+
+
+def profile_threshold(profile):
+    try:
+        import yaml
+        doc = yaml.safe_load(pathlib.Path(profile).read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001 (no profile or no PyYAML: crap4csharp's own default)
+        return None
+    return (doc.get("thresholds") or {}).get("crap_max_per_method")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--src", default="src")
+    ap.add_argument("--since", help="compare with the merge base of this ref (default $AFS_BASE, origin/main, main)")
+    ap.add_argument("--threshold", type=float)
+    ap.add_argument("--profile", default=".migration/profile.yaml")
+    a = ap.parse_args(argv)
+    threshold = a.threshold if a.threshold is not None else profile_threshold(a.profile)
+    ref, files = changed_files(a.src, a.since)
+    if ref is None:
+        print("afs-crap: no base ref found (tried --since, $AFS_BASE, origin/main, main)", file=sys.stderr)
+        print("AFS-RESULT gate=crap verdict=error reason=no-base")
+        return 1
+    if not files:
+        print(f"afs-crap: no C# file under {a.src}/ differs from {ref}")
+        print(f"AFS-RESULT gate=crap verdict=pass reason=no-csharp-changed base={ref}")
+        return 0
+    tool = shutil.which("crap4csharp")
+    if not tool:
+        print("afs-crap: crap4csharp isn't installed (the dotnet stack pack's tool; session setup installs it)",
+              file=sys.stderr)
+        print(f"AFS-RESULT gate=crap verdict=error reason=no-crap4csharp files={len(files)} base={ref}")
+        return 1
+    groups = {}
+    for f in files:
+        groups.setdefault(owning_project(f), []).append(f)
+    over, failed = [], []
+    for project, group in sorted(groups.items(), key=lambda kv: kv[0] or ""):
+        if project is None:
+            print(f"afs-crap: no .csproj owns {', '.join(group)}; not measured", file=sys.stderr)
+            failed.append("(no project)")
+            continue
+        cmd = [tool, *group] + (["--crap-threshold", f"{threshold:g}"] if threshold is not None else [])
+        print(f"$ {' '.join(cmd)}", flush=True)
+        code = subprocess.run(cmd).returncode
+        if code == 2:
+            over.append(project)
+        elif code != 0:
+            failed.append(project)
+    verdict = "error" if failed else "fail" if over else "pass"
+    print(f"AFS-RESULT gate=crap verdict={verdict} projects={len(groups)} files={len(files)} over={len(over)} "
+          f"errors={len(failed)} threshold={threshold if threshold is not None else 'default'} base={ref}")
+    return 1 if (over or failed) else 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import afs_trace
+    afs_trace.run(main)
