@@ -17,6 +17,12 @@ Owned by a role:
 
 A file the base branch already has with the same content (merged in from it) isn't a change. A file no passing
 check ever recorded makes no claim: without that evidence, the rule can't say who wrote it.
+
+The records are written in the session, so CI checks what it can re-derive (record_problems, M7): a PR may only
+append finish-check entries, never edit or drop ones its base has, so the history the rule reads can't be rewritten.
+Only the latest entry per file counts, and `problems` already requires it to match the PR's head, so re-hashing older
+entries proves nothing (it only flags honest records of a check that ran before a later edit). What no CI check can
+prove is which role wrote an entry: a session's own writes can't, short of a signed session identity.
 """
 import json
 import pathlib
@@ -91,4 +97,28 @@ def problems(base, head="HEAD", root="."):
         out.append(f"`{path}` changed after {role}'s finish check passed on {ticket} ({at}), and no later check "
                    f"by {role} saw the change. A session writes only its own role's files: revert the change and "
                    f"send it back to {role} (a continuation of {ticket}) (ADR-0111).")
+    return out
+
+
+def _entries(text):
+    try:
+        runs = json.loads(text or "[]")
+    except ValueError:
+        return None
+    return runs if isinstance(runs, list) else None
+
+
+def record_problems(base, head="HEAD", root="."):
+    """Finish-check record files this PR edits instead of appending to (module docstring)."""
+    out = []
+    names = [n for n in _git(root, "diff", "--name-only", f"{base}...{head}", "--", RECORDS).splitlines()
+             if n.endswith(".json")]
+    for name in names:
+        before = _entries(_git(root, "show", f"{base}:{name}")) if _blob_at(root, base, name) else []
+        after = _entries(_git(root, "show", f"{head}:{name}")) if _blob_at(root, head, name) else []
+        if after is None:
+            out.append(f"`{name}` isn't a JSON list of finish-check entries")
+        elif before is not None and after[:len(before)] != before:
+            out.append(f"`{name}` edits or drops finish-check entries its base already has. Records are append-only: "
+                       "a session adds an entry by re-running afs-finish-check, never rewrites one (ADR-0111)")
     return out
