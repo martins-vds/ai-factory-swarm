@@ -65,7 +65,7 @@ def map_ok(role, repo):
     """The Planner runs after Chart: refuse it when the repo has no `wayfinder:map` issue (ADR-0022, M7)."""
     if role != "afs-planner":
         return
-    if gh(f"repos/{repo}/issues?labels=wayfinder:map&state=all&per_page=1"):
+    if gh(f"repos/{repo}/issues?labels=wayfinder:map&state=open&per_page=1"):
         return
     raise SystemExit("afs-dispatch-cloud: refused: the Planner cuts slices against the decision map, and this repo "
                      "has no `wayfinder:map` issue. Chart first (Phase 4): run `wayfinder` with the operator, then "

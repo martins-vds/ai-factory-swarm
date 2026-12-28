@@ -218,12 +218,12 @@ def github_issue_title(ref):
 
 
 def has_decision_map(repo):
-    """True/False: the repo has a `wayfinder:map` issue (open or closed); None when it can't be read."""
+    """True/False: the repo has an open `wayfinder:map` issue (the one the fog re-walk uses); None when it can't be read."""
     import urllib.request
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token or not repo:
         return None
-    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues?labels=wayfinder:map&state=all&per_page=1",
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues?labels=wayfinder:map&state=open&per_page=1",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:

@@ -39,6 +39,6 @@ session is a ticket on the frontier rather than a memory.
 ## Amendment (M7, 2026-12-28): the Planner needs a decision map
 Neither M7 target ever had a `wayfinder:map` issue: the Planner was dispatched straight after the Analyst, so Chart
 (Phase 4) was skipped, and each slice acceptance's fog re-walk reported "nothing to re-walk". Nothing enforced the
-order. Now `afs-dispatch-cloud` refuses to dispatch `afs-planner` on a repo with no `wayfinder:map` issue, and the PR
+order. Now `afs-dispatch-cloud` refuses to dispatch `afs-planner` on a repo with no open `wayfinder:map` issue (the one the re-walk reads), and the PR
 check (`check_return_contract.py`) fails a PR that adds a Planner return there, so a locally run Planner is caught
 too. Charting stays the orchestrator's job with the operator (`wayfinder`); the check only makes it come first.
