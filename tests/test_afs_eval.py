@@ -569,6 +569,8 @@ class SelfHealCaseTest(unittest.TestCase):
             self.assertEqual(ev.self_heal_problems(d, case(self_heal="off")), [])
             prof.write_text("self_heal: {enabled: true, max_blocks: 2}\n")
             self.assertEqual(ev.self_heal_problems(d, case()), [])
+            prof.write_text("project: x\n")
+            self.assertEqual(ev.self_heal_problems(d, case()), [], "on by default (ADR-0034 amendment)")
 
 
 class RefactorGradeTest(unittest.TestCase):

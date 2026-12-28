@@ -101,6 +101,24 @@ class FinishCheckTest(unittest.TestCase):
         self.assertIn("the local orchestrator session", r.stderr)
         self.assertFalse((self.repo / ".migration/handoffs").exists())
 
+    def test_a_profile_without_self_heal_is_on_by_default(self):
+        """ADR-0034 amendment (M7): on unless the profile opts out."""
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("fc", str(TOOL))
+        fc = importlib.util.module_from_spec(importlib.util.spec_from_loader("fc", loader))
+        loader.exec_module(fc)
+        prof = self.repo / ".migration/profile.yaml"
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        try:
+            for text, want in (("{}\n", True), ("self_heal: {max_blocks: 3}\n", True),
+                               ("self_heal: {enabled: false}\n", False), ("self_heal: {enabled: true}\n", True)):
+                prof.write_text(text)
+                self.assertEqual(fc.profile_self_heal()[0], want, text)
+        finally:
+            os.chdir(cwd)
+
     def commit_all(self, msg="work"):
         git(self.repo, "add", "-A")
         git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)

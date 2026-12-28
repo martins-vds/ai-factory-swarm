@@ -27,8 +27,8 @@ by hand. It checks the session's own work, with the same rules CI applies:
 
 As a hook it reads the hook payload on stdin and prints `{"decision": "block", "reason": …}` to send the
 agent back with the exact fix, or nothing to let it stop. It allows the stop:
-  * when the profile's `self_heal.enabled` is not true (the hook is installed off until the drills pass on
-    the target; it then only reports what it would have blocked);
+  * when the profile sets `self_heal.enabled: false` (on by default since the ADR-0034 amendment; opted out,
+    it only reports what it would have blocked);
   * after `self_heal.max_blocks` blocks in this session (default 2), or when the same failure repeats.
     It then appends a `self-check failed` handoff for the ticket, so the work routes to the Slice
     Coordinator and then the operator like any other handoff;
@@ -701,7 +701,7 @@ def profile_self_heal():
     except (OSError, yaml.YAMLError):
         prof = {}
     sh = prof.get("self_heal") or {}
-    return bool(sh.get("enabled")), int(sh.get("max_blocks", 2))
+    return sh.get("enabled", True) is not False, int(sh.get("max_blocks", 2))   # on unless opted out (ADR-0034)
 
 
 def state_path(session):

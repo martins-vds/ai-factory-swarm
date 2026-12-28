@@ -540,11 +540,11 @@
     "self_heal": {
       "type": "object",
       "additionalProperties": false,
-      "description": "ADR-0034: the stop hook (afs-finish-check) sends an agent back to fix what CI would reject. Installed off; turn on after the self-heal drills pass on this target.",
+      "description": "ADR-0034: the stop hook (afs-finish-check) sends an agent back to fix what CI would reject. On by default (ADR-0034 amendment, M7: both self-heal drills passed on the adopt target); `enabled: false` opts a target out.",
       "properties": {
         "enabled": {
           "type": "boolean",
-          "default": false
+          "default": true
         },
         "max_blocks": {
           "type": "integer",

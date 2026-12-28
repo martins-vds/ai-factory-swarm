@@ -72,6 +72,14 @@ another agent turn, with its `reason` as the prompt. That turn counts against th
    Blocking is switched on for a target only after both drills pass on it; until then bootstrap
    installs the hook disabled. From then on it covers every new ticket.
 
+## Amendment (M7, 2026-12-28): on by default
+Both drills passed on a target (`martins-vds/ai-factory-dotnet-adopt`, `afs-drill --only
+self-heal-return-file,self-heal-scope`: `caught=true` each), and on the same target the hook, while still off, had
+logged "would have blocked" for a Migrator that edited its return after its finish check, a miss that then cost an
+operator resume (adopt#50). So `self_heal.enabled` is on by default: the profile template sets it, the schema's
+default is true, and the hook treats a profile without the key as on. `enabled: false` opts a target out. The drills
+remain the way to check the hook on a new target; they are no longer a gate before turning it on.
+
 ## Consequences
 - The common mechanical miss is fixed inside the session, with no operator comment and no new session.
   CI stays the authority: a hook can be skipped (a local session without hooks, a hook error), and CI
