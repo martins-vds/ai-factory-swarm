@@ -193,6 +193,17 @@ class TransientTest(unittest.TestCase):
     def test_retries_a_5xx(self):
         self.assertEqual(self.run_gh([(1, "gh: Server Error (HTTP 502)", ""), (0, "", '{"ok": 1}')]), {"ok": 1})
 
+    def test_a_rate_limit_is_waited_out(self):
+        # M7: two coverage runs at once got 403 "API rate limit exceeded" on actions/runs and both died
+        limited = (1, "gh: API rate limit exceeded for installation (HTTP 403)", "")
+        self.assertEqual(self.run_gh([limited, limited, (0, "", '{"ok": 2}')]), {"ok": 2})
+        self.assertEqual(self.run_gh([(1, "gh: You have exceeded a secondary rate limit (HTTP 403)", ""),
+                                      (0, "", '{"ok": 3}')]), {"ok": 3})
+
+    def test_a_403_that_is_not_a_rate_limit_is_not_retried(self):
+        with self.assertRaises(RuntimeError):
+            self.run_gh([(1, "gh: Resource not accessible by integration (HTTP 403)", ""), (0, "", "{}")])
+
     def test_a_404_is_not_retried(self):
         with self.assertRaises(RuntimeError):
             self.run_gh([(1, "gh: Not Found (HTTP 404)", ""), (0, "", "{}")])

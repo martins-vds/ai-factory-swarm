@@ -15,7 +15,15 @@ import time
 
 ESCAPES = "--allow-escape-sequences"
 TRANSIENT = re.compile(r"HTTP 5\d\d|timed? ?out|connection reset|EOF", re.I)
-GONE = re.compile(r"HTTP 40[49]|HTTP 410|Not Found|Gone|expired", re.I)
+GONE = re.compile(r"HTTP 404|HTTP 410|Not Found|Gone|expired", re.I)
+# GitHub's primary, secondary and concurrency limits: a 403 or 429 that says "rate limit" (M7: two coverage runs at
+# once got 403 on actions/runs with the core quota at 4950/5000, and both lost an hour of reading). Wait, don't fail.
+RATE_LIMITED = re.compile(r"rate limit|HTTP 429|abuse detection|retry later", re.I)
+
+
+def rate_wait(attempt, base=60.0, cap=600.0):
+    """Seconds to wait after the attempt-th rate-limited answer: 1, 2, 4, 8 minutes, then 10."""
+    return min(cap, base * 2 ** attempt)
 
 
 class LogError(RuntimeError):
@@ -26,7 +34,7 @@ def _gh(args):
     return subprocess.run(["gh", "api", *args], capture_output=True, text=True)
 
 
-def job_log(repo, job_id, tries=3, wait=2.0, run=_gh):
+def job_log(repo, job_id, tries=5, wait=2.0, run=_gh):
     path = f"repos/{repo}/actions/jobs/{job_id}/logs"
     flags = []
     r = None
@@ -40,6 +48,9 @@ def job_log(repo, job_id, tries=3, wait=2.0, run=_gh):
             continue
         if flags and "unknown flag" in err:          # an older gh: the refusal can't have come from it
             flags = []
+            continue
+        if RATE_LIMITED.search(err) and attempt < tries - 1:
+            time.sleep(rate_wait(attempt, base=wait * 30))
             continue
         if GONE.search(err):
             return None
