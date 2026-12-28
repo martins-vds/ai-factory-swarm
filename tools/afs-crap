@@ -35,7 +35,7 @@ def changed_files(src, since=None):
         mb = subprocess.run(["git", "merge-base", ref, "HEAD"], capture_output=True, text=True)
         if mb.returncode != 0:
             continue
-        diff = subprocess.run(["git", "diff", "--name-only", "--diff-filter=AM", mb.stdout.strip(), "--", src],
+        diff = subprocess.run(["git", "diff", "--name-only", "--diff-filter=AMR", mb.stdout.strip(), "--", src],
                               capture_output=True, text=True)
         if diff.returncode != 0:
             continue

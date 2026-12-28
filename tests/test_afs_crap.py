@@ -69,6 +69,14 @@ class AfsCrapTest(unittest.TestCase):
         self.assertEqual(calls, ["src/App/Book.cs --crap-threshold 30", "src/Lib/Util.cs --crap-threshold 30"])
         self.assertIn("AFS-RESULT gate=crap verdict=pass projects=2 files=2 over=0 errors=0 threshold=30 base=main", out)
 
+    def test_a_renamed_and_edited_file_is_measured(self):
+        self.git("mv", "src/App/Book.cs", "src/App/Volume.cs")
+        self.write({"src/App/Volume.cs": "class Volume { int X; }\n"})
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "rename")
+        code, out, calls = self.run_tool()
+        self.assertEqual((code, calls), (0, ["src/App/Volume.cs --crap-threshold 30"]))
+
     def test_uncommitted_and_untracked_files_count_too(self):
         self.write({"src/App/New.cs": "class New {}\n"})
         code, out, calls = self.run_tool()
