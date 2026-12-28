@@ -606,7 +606,7 @@ def write_copilot_files(target, lock, version, commit, profile=None, packs=None)
     tpl = ROOT / "templates/target"
     for name in ("copilot-setup-steps.yml", "afs-harness-check.yml", "afs-understand.yml", "afs-acceptance.yml", "afs-costs.yml",
                  "afs-map-fog.yml", "afs-ticket-guard.yml", "afs-signoff.yml", "afs-snapshot.yml", "afs-stack-refresh.yml",
-                 "afs-flaky.yml", "afs-refactor.yml", "afs-self-hosted.yml"):
+                 "afs-flaky.yml", "afs-refactor.yml", "afs-self-hosted.yml", "afs-spec-mutation.yml"):
         write(target / ".github/workflows" / name, (tpl / name).read_text(encoding="utf-8").format(**fmt))
     rec = stack_packs.recorder(packs, profile)
     if rec:   # ADR-0104: the legacy app is recorded on the runner its source pack names
