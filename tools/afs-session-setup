@@ -116,6 +116,11 @@ def find_jdk(want, env=None, jvm_dir=pathlib.Path("/usr/lib/jvm")):
 DOTNET_INSTALL = "https://dot.net/v1/dotnet-install.sh"
 
 
+def _major(version):
+    m = re.match(r"(\d+)", str(version))
+    return int(m.group(1)) if m else 0
+
+
 def dotnet_sdk(root, want):
     """The SDK version under `root`/sdk that matches `want` (`11`, `8.0`), or None."""
     sdk = pathlib.Path(root) / "sdk"
@@ -297,6 +302,13 @@ class Setup:
         """The .NET SDK the profile declares (ADR-0100). SDKs install side by side: use the PATH's dotnet when it
         has one for `want`, else install that channel into DIR/dotnet with Microsoft's dotnet-install.sh."""
         import check_runtime
+        floor = self.dotnet_floor()
+        if floor and _major(want) < _major(floor[0]):
+            # M7 drill: dotnet-2 installed SDK 2.1.202, then building crap4csharp with it crashed on ICU, and the
+            # profile's real mistake never showed. Refuse first, naming what needs the newer SDK.
+            raise SetupError(f"runtimes: the profile declares dotnet-{want}, but {floor[1]} (a stack pack tool) is built "
+                             f"with the target's SDK and needs .NET {floor[0]} or later; declare dotnet-{_major(floor[0])} "
+                             "or newer in target.stacks")
         if check_runtime.matches(want, check_runtime.actual("dotnet", want)):
             self.out(f"runtimes: dotnet SDK {check_runtime.actual('dotnet', want)} on the PATH")
             return
@@ -399,6 +411,12 @@ class Setup:
                      build["version"], "--add-source", str(feed)], env={**os.environ, **self.env})
             self.out(f"tools: {t['name']} installed")
         self.add_path(tool_dir)
+
+    def dotnet_floor(self):
+        """(version, tool): the newest .NET runtime a pinned tool that is built from source targets, or None."""
+        built = [(str(t.get("runtime")), t.get("name", "a tool")) for t in (self.pins or {}).get("dotnet_tools") or []
+                 if t.get("build") and t.get("runtime")]
+        return max(built, key=lambda b: _major(b[0])) if built else None
 
     def dotnet_runtime(self, want):
         """The .NET runtime a tool targets (crap4csharp: 8.0), beside the SDK. The PATH's dotnet may be a system one
