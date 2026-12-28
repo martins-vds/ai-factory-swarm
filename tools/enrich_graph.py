@@ -93,11 +93,18 @@ class Graph:
         self.added[f"edge:{etype}"] += 1
 
 
+VERBS = r"GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS"
+
+
 def _route(name):
-    """(VERB or None, path starting with /) of an endpoint name: `GET /api/books`, `GET books`, `/api/x`."""
-    m = re.fullmatch(r"([A-Z]+)\s+(\S+)", str(name or "").strip())
-    verb, path = (m[1], m[2]) if m else (None, str(name or "").strip())
-    return verb, path if path.startswith("/") else "/" + path
+    """(VERB or None, path starting with /) of an endpoint name: `GET /api/books`, `GET books`, `/api/x`, or a model's
+    `ListBooks (GET /books)` (M7, adopt#56: those weren't recognised, so they weren't dropped and failed ownership).
+    Route parameters are normalised to `{}`: a model may name `{bookId}` what the code calls `{id}`."""
+    text = str(name or "").strip()
+    m = re.fullmatch(r"([A-Z]+)\s+(\S+)", text) or re.search(rf"\b({VERBS})\s+(/?[^\s()]+)", text)
+    verb, path = (m[1], m[2]) if m else (None, text)
+    path = path if path.startswith("/") else "/" + path
+    return verb, re.sub(r"\{[^}]*\}", "{}", path.rstrip("/") or "/")
 
 
 def drop_restated_endpoints(g):

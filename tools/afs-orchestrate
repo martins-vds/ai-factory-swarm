@@ -44,6 +44,9 @@ def session_env(base, env_file, path_file):
             env[key] = value
     dirs = [d for d in pathlib.Path(path_file).read_text(encoding="utf-8").splitlines() if d]
     env["PATH"] = os.pathsep.join([*reversed(dirs), env.get("PATH", "")])
+    # the stop hook (afs-finish-check) reads this: an orchestrator session has no ticket of its own to check, and
+    # guessing one from a journal checked it as a Planner on a closed ticket (M7, adopt: a bogus handoff, ABR-304)
+    env["AFS_SESSION_ROLE"] = "afs-program-orchestrator"
     return env
 
 

@@ -319,3 +319,15 @@ class ParkJournalTest(SessionRecord):
         self.assertEqual(_git("status", "--porcelain", "--", str(j), cwd=self.clone), "")
         parked = list((self.clone / ".migration/runs/ABR-301").glob("orchestrator-*.md"))
         self.assertEqual(parked[0].read_text(), "| committed |\n| probe |\n")
+
+
+class OrchestratorSessionRoleTest(SessionRecord):
+    """The stop hook needs to know the session is the orchestrator's (adopt: checked as a Planner, then blocked)."""
+
+    def test_the_session_env_names_the_orchestrator(self):
+        env_file, path_file = self.clone / "env", self.clone / "path"
+        env_file.write_text("A=1\n")
+        path_file.write_text("")
+        env = self.mod.session_env({"PATH": "/usr/bin"}, env_file, path_file)
+        self.assertEqual(env["AFS_SESSION_ROLE"], "afs-program-orchestrator")
+        self.assertEqual(env["A"], "1")

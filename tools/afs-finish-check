@@ -814,6 +814,12 @@ def decide(args, payload, session, prompt, trace):
     if IMPORT_ERROR:
         trace.update(decision="allow", why=f"missing package: {IMPORT_ERROR}")
         return None
+    if os.environ.get("AFS_SESSION_ROLE") == "afs-program-orchestrator":
+        # afs-orchestrate's session dispatches and merges; it has no ticket of its own here. Its PRs are checked in
+        # CI. M7 (adopt): with self_heal on, a guessed ticket made it a Planner on ABR-302, blocked it, and wrote a
+        # bogus handoff for ABR-304.
+        trace.update(decision="allow", why="the local orchestrator session: no ticket of its own to check")
+        return None
     enabled, max_blocks = profile_self_heal()
     restore_hidden_snapshot()
     changed = branch_changes()
