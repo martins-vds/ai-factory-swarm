@@ -55,7 +55,7 @@ except ImportError:
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gh_logs import LogError, job_log  # noqa: E402
+from gh_logs import RATE_LIMITED, LogError, job_log, rate_wait  # noqa: E402
 
 HARNESS = pathlib.Path(".migration/harness")
 
@@ -68,12 +68,19 @@ def git(*args):
 TRANSIENT = re.compile(r"HTTP 5\d\d|timed out|connection reset", re.I)
 
 
-def gh(path, raw=False, tries=4, wait=2.0):
+def gh(path, raw=False, tries=7, wait=2.0):
     """`gh api`, retried on a transient GitHub error (5xx, timeout): one bad response must not end a report
-    that reads hundreds of runs (pilot: HTTP 502 on one jobs list)."""
+    that reads hundreds of runs (pilot: HTTP 502 on one jobs list). A rate limit waits minutes, not seconds."""
     for attempt in range(tries):
         r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
-        if not r.returncode or not TRANSIENT.search(r.stderr) or attempt == tries - 1:
+        if not r.returncode or attempt == tries - 1:
+            break
+        if RATE_LIMITED.search(r.stderr):
+            print(f"harness_coverage: rate limited on {path}; waiting {rate_wait(attempt, base=wait * 30):.0f}s",
+                  file=sys.stderr, flush=True)
+            time.sleep(rate_wait(attempt, base=wait * 30))
+            continue
+        if not TRANSIENT.search(r.stderr) or attempt >= 3:
             break
         time.sleep(wait * 2 ** attempt)
     if r.returncode:

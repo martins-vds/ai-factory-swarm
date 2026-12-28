@@ -49,6 +49,14 @@ class JobLogTest(unittest.TestCase):
         self.assertEqual(gh_logs.job_log("o/r", 7, wait=0, run=run), "ok")
         self.assertEqual(len(calls), 2)
 
+    def test_a_rate_limit_waits_and_a_403_is_not_taken_for_an_expired_log(self):
+        run, calls = fake((1, "", "gh: API rate limit exceeded (HTTP 403)"), (0, "log", ""))
+        self.assertEqual(gh_logs.job_log("o/r", 7, wait=0, run=run), "log")
+        run, _ = fake((1, "", "gh: Must have admin rights to Repository. (HTTP 403)"))
+        with self.assertRaises(gh_logs.LogError):
+            gh_logs.job_log("o/r", 7, wait=0, run=run)
+        self.assertEqual([gh_logs.rate_wait(a) for a in range(6)], [60, 120, 240, 480, 600, 600])
+
     def test_an_old_gh_without_the_flag_falls_back(self):
         run, calls = fake((1, "", REFUSED), (1, "", "unknown flag: --allow-escape-sequences"), (0, "ok", ""))
         self.assertEqual(gh_logs.job_log("o/r", 7, run=run), "ok")
