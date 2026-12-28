@@ -18,7 +18,7 @@ ledger reconciled, evidence report written. A slice with a customer spec also ge
 report (`afs-mutation --all --spec` through `afs-run`, ADR-0063): record its score as
 `spec_mutation_score` in the report, link `.migration/evidence/mutants/<ticket>.spec.md`, and list each
 survivor as a behaviour the customer's cases don't pin down. It is a report, not a gate. For C# it runs a sample of source mutants (`--max-mutants`, default 20; each spec run stops at its first failing case), each
-building and starting the host, so allow time for it: the run prints its estimate after a baseline spec run. When it reports `score=n/a reason=no-runner-for-language` (a language with no spec runner), record `spec_mutation_score: n/a` with that reason as not measured; it is not an acceptance gap, and no gap issue is filed for it. Then request the human side-by-side check
+building and starting the host, so allow time for it: the run prints its estimate after a baseline spec run. When it reports `score=n/a reason=no-runner-for-language` (a language with no spec runner) or `reason=services-unavailable` (the test services can't run on this machine, `afs-where`), record `spec_mutation_score: n/a` with that reason as not measured and disclose it in the report; it is not an acceptance gap, no gap issue is filed for it, and it never blocks the acceptance PR (M7, adopt ABW-304). Then request the human side-by-side check
 (`human_check: requested`). Point the checker at the acceptance run's `exchanges/spec-*.json` on its
 `afs/acceptance/<run>-<attempt>` branch: the target's own requests and responses from the spec step (HTTP adapter),
 to compare with the legacy recordings, so the check can be done on a machine that can't run the target.
