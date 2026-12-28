@@ -45,7 +45,7 @@ The operator's request; once started: `.migration/source.lock`, `.migration/prof
 4. **Chart (Phase 4).** With the operator, run `wayfinder` to chart the decision map: target architecture
    and bounded contexts, idiom mappings, data strategy, cross-cutting concerns, and the UI direction (a
    `wayfinder:prototype` ticket). The map's **Notes** say slices run outside it and every slice acceptance
-   is followed by a fog re-walk that graduates sharp questions into tickets (ADR-0022).
+   is followed by a fog re-walk (ADR-0022). **Not yet specified**: one patch per bullet.
 5. **Plan.** Dispatch `afs-planner` for the slice plan. Present it; on approval the operator runs
    `to-tickets` to publish. Each slice's parent issue gets `afs:slice`, and its number goes into the slice
    spec as `epic: <n>` (ADR-0022).
