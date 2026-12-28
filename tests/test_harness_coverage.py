@@ -43,6 +43,26 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
+    def test_a_retired_role_is_not_a_gap(self):
+        # ADR-0042/0046: the schema keeps retired roles so old returns validate, but no agent file is installed
+        agents = self.d / ".github/agents"
+        agents.mkdir(parents=True)
+        for r in ("afs-migrator", "afs-verifier"):
+            (agents / f"{r}.agent.md").write_text("---\nname: x\n---\n")
+        self.commit({"README.md": "x"}, "base")
+        out = self.report()
+        self.assertIn("Retired, not counted (no agent file installed): ", out)
+        self.assertIn("`afs-specialist-migrator`", out.split("Retired, not counted")[1].split("\n")[0])
+        self.assertNotIn("role:afs-specialist-migrator", out)
+        self.assertNotIn("`afs-specialist-migrator` `specialty", out)
+        self.assertIn("`afs-migrator`: 0 return file version(s)", out)
+
+    def test_without_an_agents_folder_every_role_counts(self):
+        self.commit({"README.md": "x"}, "base")
+        out = self.report()
+        self.assertNotIn("Retired, not counted", out)
+        self.assertIn("`afs-specialist-migrator`: 0 return file version(s)", out)
+
     def test_history_counts_every_version_and_both_paths(self):
         row = "| 2026-11-01T00:00:00+00:00 | {g} | {code} | 1.0 | `python .migration/harness/tools/{t}` | `x` |  |  |\n"
         head = "| UTC | Gate | Exit | Seconds | Command | Log SHA-256 | First highlight | Result |\n|---|---|---|---|---|---|---|---|\n"

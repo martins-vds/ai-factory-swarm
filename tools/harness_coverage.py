@@ -145,8 +145,15 @@ def universe():
             wf[p.name] = yaml.safe_load(text) or {}
             if NO_VERDICT_WF in text:
                 no_verdict.add(p.name)
-    return {"roles": roles, "role_fields": role_fields(ret), "ledger": ledger, "tools": tools, "workflows": wf,
-            "no_verdict": no_verdict}
+    fields = role_fields(ret)
+    # A retired role (ADR-0042, ADR-0046, ADR-0050) stays in the schema so its old returns validate, but no agent file is
+    # installed for it, so nothing can exercise it: it isn't a path. Without an agents folder, count them all.
+    installed = {p.name[:-len(".agent.md")] for p in pathlib.Path(".github/agents").glob("*.agent.md")}
+    retired = sorted(r for r in roles if installed and r not in installed)
+    roles = [r for r in roles if r not in retired]
+    fields = {r: f for r, f in fields.items() if r not in retired}
+    return {"roles": roles, "role_fields": fields, "ledger": ledger, "tools": tools, "workflows": wf,
+            "no_verdict": no_verdict, "retired": retired}
 
 
 def step_tools(workflows, tools):
@@ -288,6 +295,8 @@ def main(argv=None):
     returns = history(".migration/returns")
     ledger = history(".migration/ledger")
     out.append("## Agent roles (a committed return file)\n")
+    if u.get("retired"):
+        out.append("Retired, not counted (no agent file installed): " + ", ".join(f"`{r}`" for r in u["retired"]) + "\n")
     seen_roles = collections.Counter(r.get("role") for r in returns)
     for role in u["roles"]:
         line(seen_roles[role] > 0, f"`{role}`: {seen_roles[role]} return file version(s)", f"role:{role}")
