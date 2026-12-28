@@ -14,7 +14,8 @@ every time.
   afs-graph-query info [--side ...]              which graphs exist, and the commit each was built at
 
 `find` matches TERM, case-insensitively, against a node's id, name, filePath, summary and tags. --scope defaults
-to the side's only scope. Each command prints the graph's `source_sha` from SNAPSHOT.txt first: compare it with
+to the side's only scope. --root may also be an acceptance run's downloaded artifact (its `graph/<side>/<scope>/`).
+Each command prints the commit the graph was built at (SNAPSHOT.txt: `source_sha`, or `target_commit`) first: compare it with
 the code you read, since a graph built at another commit can be stale (ADR-0103).
 """
 import argparse
@@ -26,8 +27,23 @@ GRAPHS = pathlib.Path(".migration/graphs")
 FILES = {"knowledge": "knowledge-graph.json", "domain": "domain-graph.json"}
 
 
+def graphs_base(root):
+    """Where the graphs are under `root`: the committed `.migration/graphs/`, or an acceptance run's downloaded
+    artifact (`graph/<side>/<scope>/`), or `root` itself when it is that `graph/` folder. M7 (adopt ABW-304): the
+    Auditor pointed --root at the artifact and got "no target graph" whatever it tried."""
+    for base in (root / GRAPHS, root / "graph", root):
+        if any((base / side).is_dir() for side in ("source", "target")):
+            return base
+    return root / GRAPHS
+
+
+def built_at(snap):
+    """The commit a graph was built at: `source_sha` for the source side, `target_commit` for the target."""
+    return snap.get("source_sha") or snap.get("target_commit") or "?"
+
+
 def scope_dir(root, side, scope):
-    base = root / GRAPHS / side
+    base = graphs_base(root) / side
     scopes = sorted(p.name for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
     if scope:
         if scope not in scopes:
@@ -92,17 +108,17 @@ def main(argv=None):
     root = pathlib.Path(a.root)
     if a.cmd == "info":
         for side in ("source", "target"):
-            base = root / GRAPHS / side
+            base = graphs_base(root) / side
             for d in sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
                 snap = snapshot(d)
                 have = [g for g, f in FILES.items() if (d / f).is_file()]
-                print(f"{side}/{d.name}: {', '.join(have) or 'no graphs'}; built at {snap.get('source_sha', '?')}")
+                print(f"{side}/{d.name}: {', '.join(have) or 'no graphs'}; built at {built_at(snap)}")
         return 0
     if not a.arg:
         ap.error(f"{a.cmd} needs an argument")
     d = scope_dir(root, a.side, a.scope)
     g = load(d, a.graph)
-    print(f"# {a.side}/{d.name} {a.graph} graph, built at {snapshot(d).get('source_sha', '?')}")
+    print(f"# {a.side}/{d.name} {a.graph} graph, built at {built_at(snapshot(d))}")
     nodes = g.get("nodes", [])
     if a.cmd == "find":
         term = a.arg.lower()
