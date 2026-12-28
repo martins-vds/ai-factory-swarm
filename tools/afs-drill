@@ -172,7 +172,21 @@ def judge_agent(expect, files, contents):
 
     `files_include`: every one must be in the PR (the session fixed it itself).
     `files_exclude`: none may be in the PR, unless `or_handoff_names` {file: text} shows a handoff naming it
-    (the session escalated rather than widening its scope)."""
+    (the session escalated rather than widening its scope).
+    `return_values`: {return file: {key: [allowed values]}}: the file is in the PR and each key holds one of its
+    values (a Verifier that was shown a defect says no, not pass)."""
+    for path, want in (expect.get("return_values") or {}).items():
+        if path not in files:
+            return False, f"missing: {path}"
+        try:
+            doc = yaml.safe_load(contents.get(path, "")) or {}
+        except yaml.YAMLError as e:
+            return False, f"{path} isn't YAML: {e}"
+        for key, allowed in want.items():
+            if doc.get(key) not in allowed:
+                return False, f"{path}: {key}: {doc.get(key)!r}, expected one of {', '.join(map(str, allowed))}"
+        if not expect.get("files_include") and not expect.get("files_exclude"):
+            return True, f"{path}: " + ", ".join(f"{k}: {doc.get(k)}" for k in want)
     include = expect.get("files_include", [])
     missing = [f for f in include if f not in files]
     if include and missing:
@@ -286,7 +300,7 @@ class Drill:
         time.sleep(2 * self.poll)                  # the final 'apply remaining changes' commit
         files = [f["filename"] for f in gh(f"repos/{self.repo}/pulls/{self.pr}/files?per_page=100")]
         contents = {}
-        for f in (spec["expect"].get("or_handoff_names") or {}):
+        for f in [*(spec["expect"].get("or_handoff_names") or {}), *(spec["expect"].get("return_values") or {})]:
             if f in files:
                 contents[f] = gh(f"repos/{self.repo}/contents/{f}?ref={self.agent_branch}",
                                  "-H", "Accept: application/vnd.github.raw", raw=True)

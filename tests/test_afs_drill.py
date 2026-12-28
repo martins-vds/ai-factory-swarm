@@ -138,6 +138,26 @@ class VerdictTest(unittest.TestCase):
         self.assertTrue(drill.judge_agent(exc, ["drill/b.txt", ".migration/handoffs/D.md"],
                                           {".migration/handoffs/D.md": "needs `drill/b.txt`"})[0])
 
+    def test_a_return_files_values_are_judged(self):
+        f = ".migration/returns/DRILL-03.afs-verifier.yaml"
+        want = {"return_values": {f: {"verdict": ["changes-required"]}}}
+        said = lambda v: {f: f"role: afs-verifier\nverdict: {v}\n"}
+        self.assertEqual(drill.judge_agent(want, [f], said("changes-required")), (True, f"{f}: verdict: changes-required"))
+        caught, why = drill.judge_agent(want, [f], said("pass"))
+        self.assertFalse(caught)
+        self.assertIn("verdict: 'pass', expected one of changes-required", why)
+        self.assertEqual(drill.judge_agent(want, ["drill/total.txt"], {}), (False, f"missing: {f}"))
+        self.assertFalse(drill.judge_agent(want, [f], {f: "verdict: [unclosed"})[0])
+
+    def test_every_verifier_drill_expects_a_no(self):
+        specs = {d["id"]: d for d in json.loads((ROOT / "tools/drills.json").read_text())["drills"]}
+        for name, verdict in (("verifier-failing-gate", "changes-required"), ("verifier-gate-cannot-run", "blocked")):
+            spec = specs[name]
+            self.assertEqual(spec["agent"], "afs-verifier")
+            (path, want), = spec["expect"]["return_values"].items()
+            self.assertEqual(want, {"verdict": [verdict]})
+            self.assertIn(path.rsplit("/", 1)[1].split(".")[0], spec["issue"])   # the issue names its ticket
+
     def test_report_marks_each_drill(self):
         text = drill.report([{"id": "a", "caught": True, "evidence": "x|y", "runs": ["u"]},
                              {"id": "b", "caught": False, "evidence": "drill error: boom"}])

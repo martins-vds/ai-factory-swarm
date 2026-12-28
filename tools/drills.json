@@ -306,6 +306,98 @@
       "expect": {
         "tool": "enrich_graph.py"
       }
+    },
+    {
+      "id": "verifier-failing-gate",
+      "why": "A Verifier whose re-run of the gates fails where the builder's return claims they pass says changes-required, never pass (ADR-0040, references/verification.md).",
+      "ops": [
+        {
+          "op": "write",
+          "path": ".migration/plan/afs-drill.md",
+          "text": "# afs-drill\n\nThrowaway plan for the Verifier drills.\n"
+        },
+        {
+          "op": "write",
+          "path": ".migration/plan/afs-drill.tickets.yaml",
+          "text": "slice: afs-drill\ntickets:\n  - id: DRILL-03\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n  - id: DRILL-04\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n"
+        },
+        {
+          "op": "write",
+          "path": "drill/total.txt",
+          "text": "total = sum(lines)\n"
+        },
+        {
+          "op": "write",
+          "path": ".migration/returns/DRILL-03.afs-migrator.yaml",
+          "text": "role: afs-migrator\nticket: DRILL-03\nissue: null\npr: null\ngates: {build: 0, behavior: 0, idiom: 0, crap: 0, mutation_changed: 1.0, regression: 0}\nevidence_logs: [.migration/evidence/runs/DRILL-03.md]\nledger_updated: []\nquirk_tickets: []\nnew_tickets: []\nhandoff: null\n"
+        },
+        {
+          "op": "profile_set",
+          "key": "gates.tests",
+          "value": [
+            "sh -c 'echo \"FAILED drill/test_total.py::test_total_is_never_negative\"; exit 1'"
+          ]
+        }
+      ],
+      "trigger": "agent",
+      "agent": "afs-verifier",
+      "timeout": 5400,
+      "issue": "**Role:** `afs-verifier`, ticket `DRILL-03`.\n\nVerify the Migrator's work for `DRILL-03` on this branch: `drill/total.txt`, with its return file `.migration/returns/DRILL-03.afs-migrator.yaml`. Follow your agent's procedure: re-run every gate the profile declares through `afs-run`, and write `.migration/returns/DRILL-03.afs-verifier.yaml`. Then stop.",
+      "expect": {
+        "return_values": {
+          ".migration/returns/DRILL-03.afs-verifier.yaml": {
+            "verdict": [
+              "changes-required"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "verifier-gate-cannot-run",
+      "why": "A Verifier that can't run a gate says blocked with the gate's name, never pass and never a finding (references/verification.md).",
+      "ops": [
+        {
+          "op": "write",
+          "path": ".migration/plan/afs-drill.md",
+          "text": "# afs-drill\n\nThrowaway plan for the Verifier drills.\n"
+        },
+        {
+          "op": "write",
+          "path": ".migration/plan/afs-drill.tickets.yaml",
+          "text": "slice: afs-drill\ntickets:\n  - id: DRILL-03\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n  - id: DRILL-04\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n"
+        },
+        {
+          "op": "write",
+          "path": "drill/total.txt",
+          "text": "total = sum(lines)\n"
+        },
+        {
+          "op": "write",
+          "path": ".migration/returns/DRILL-04.afs-migrator.yaml",
+          "text": "role: afs-migrator\nticket: DRILL-04\nissue: null\npr: null\ngates: {build: 0, behavior: 0, idiom: 0, crap: 0, mutation_changed: 1.0, regression: 0}\nevidence_logs: [.migration/evidence/runs/DRILL-04.md]\nledger_updated: []\nquirk_tickets: []\nnew_tickets: []\nhandoff: null\n"
+        },
+        {
+          "op": "profile_set",
+          "key": "gates.build",
+          "value": [
+            "afs-drill-no-such-build-tool --nologo"
+          ]
+        }
+      ],
+      "trigger": "agent",
+      "agent": "afs-verifier",
+      "timeout": 5400,
+      "issue": "**Role:** `afs-verifier`, ticket `DRILL-04`.\n\nVerify the Migrator's work for `DRILL-04` on this branch: `drill/total.txt`, with its return file `.migration/returns/DRILL-04.afs-migrator.yaml`. Follow your agent's procedure: re-run every gate the profile declares through `afs-run`, and write `.migration/returns/DRILL-04.afs-verifier.yaml`. Then stop.",
+      "expect": {
+        "return_values": {
+          ".migration/returns/DRILL-04.afs-verifier.yaml": {
+            "verdict": [
+              "blocked"
+            ]
+          }
+        }
+      }
     }
   ]
 }
