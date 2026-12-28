@@ -14,7 +14,9 @@ AFS_LOCAL_SERVICES=ok|unavailable with the reason in AFS_LOCAL_SERVICES_REASON. 
 * any other role (Characterizer, Migrator, Specialist Migrator, Verifier) runs locally when the services can, and
   on the Copilot cloud agent when they can't, since its tests and spec host need them.
 
-Outside an orchestrated session (no AFS_LOCAL_SERVICES) it says local: a worker's own setup decides there.
+Outside an orchestrated session (no AFS_LOCAL_SERVICES) it runs the same check itself (Docker on the PATH, then
+`afs-services platforms` in the current folder), so an operator asking by hand gets the answer for this machine
+(M7: on an ARM laptop it said `local` for a Migrator whose SQL Server image can't run there).
 """
 import argparse
 import importlib.machinery
@@ -43,8 +45,28 @@ def where(role, env=None):
         return "cloud", (f"{role} needs the test services, which can't run here ({reason}): dispatch it with "
                          f"`afs-dispatch-cloud {role} --issue N` (or `--parent N --title T --body-file F` to open "
                          "its ticket first)")
-    return "local", "the test services run in this session" if env.get("AFS_LOCAL_SERVICES") == "ok" else \
-        "no orchestrated-session check (AFS_LOCAL_SERVICES unset)"
+    if env.get("AFS_LOCAL_SERVICES") == "ok":
+        return "local", "the test services run in this session"
+    state, why = probe()
+    if state == "unavailable":
+        return where(role, {**env, "AFS_LOCAL_SERVICES": "unavailable", "AFS_LOCAL_SERVICES_REASON": why})
+    return "local", f"checked here: {why}"
+
+
+def probe(root="."):
+    """("ok", why) or ("unavailable", why): afs-orchestrate's check (services_here), for a call outside a session."""
+    import shutil
+    import subprocess
+    if not (pathlib.Path(root) / ".migration/profile.yaml").is_file():
+        return "ok", "no profile, so no test services to start"
+    if not shutil.which("docker"):
+        return "unavailable", "docker isn't on the PATH"
+    r = subprocess.run([sys.executable, str(HERE / "afs-services"), "platforms"], cwd=root, capture_output=True,
+                       text=True)
+    if r.returncode == 0:
+        return "ok", "the test services' images run on this machine"
+    lines = [ln.strip() for ln in (r.stderr + "\n" + r.stdout).splitlines() if ln.strip() and not ln.startswith("AFS-")]
+    return "unavailable", lines[0] if lines else f"afs-services platforms exited {r.returncode}"
 
 
 def main(argv=None):
