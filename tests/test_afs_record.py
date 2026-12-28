@@ -135,6 +135,16 @@ class Record(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("source stack pack", r.stderr)
 
+    def test_without_the_source_folder_it_says_so_instead_of_a_traceback(self):
+        d = self.repo()
+        import shutil
+        shutil.rmtree(d / "src")
+        r = self.run_tool(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no source app at src", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("reason=no-source", r.stdout)
+
     def test_a_request_without_a_path_is_refused(self):
         d = self.repo("exchanges:\n  bad:\n    request: {method: GET}\n")
         r = self.run_tool(d)

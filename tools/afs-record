@@ -203,6 +203,11 @@ def main(argv=None):
         if a.base_url:
             client = Client(a.base_url)
         else:
+            if not pathlib.Path(a.source).is_dir():   # a missing folder was a FileNotFoundError traceback from Popen
+                print(f"afs-record: no source app at {a.source} (session setup checks the pinned source out there; "
+                      f"or pass --base-url for an app that's already running)", file=sys.stderr)
+                print(f"AFS-RESULT gate=record files={len(files)} added=0 drift=0 reason=no-source")
+                return 1
             rec = load_recorder(a.recorder)
             if not a.no_build:
                 for cmd in rec.get("build") or []:
