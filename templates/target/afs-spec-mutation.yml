@@ -59,6 +59,8 @@ jobs:
           python .migration/harness/tools/afs-mutation --all --spec 2>&1 | tee "$OUT/afs-mutation.txt"
           code=${{PIPESTATUS[0]}}
           set -e
+          # the survivors list is written in the tree, not in $OUT (WSL on #448)
+          cp .migration/evidence/mutants/*.spec.md "$OUT/" 2>/dev/null || true
           line=$(grep -E '^AFS-RESULT gate=' "$OUT/afs-mutation.txt" | tail -1)
           printf '%s\n' "${{line:-AFS-RESULT gate=mutation_spec score=n/a error=no-result}}" > "$OUT/result.txt"
           printf 'ticket: %s\ncommit: %s\nrun: %s-%s\nexit: %s\n' "$AFS_TICKET" "$GITHUB_SHA" \

@@ -265,6 +265,7 @@ class BootstrapTest(unittest.TestCase):
         run = next(st["run"] for st in sm["jobs"]["report"]["steps"] if st.get("name") == "Run the spec-mutation report")
         self.assertIn("afs-mutation --all --spec", run)
         self.assertIn("${PIPESTATUS[0]}", run)
+        self.assertIn('cp .migration/evidence/mutants/*.spec.md "$OUT/"', run)
         self.assertIn("copilot-setup-steps", yaml.safe_load(
             (self.target / ".github/workflows/copilot-setup-steps.yml").read_text())["jobs"])
         checks = yaml.safe_load((self.target / ".github/workflows/afs-harness-check.yml").read_text())["jobs"]
