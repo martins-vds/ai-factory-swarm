@@ -107,39 +107,58 @@ def _route(name):
     return verb, re.sub(r"\{[^}]*\}", "{}", path.rstrip("/") or "/")
 
 
+TAG_VERBS = {"get": "GET", "list": "GET", "read": "GET", "post": "POST", "create": "POST", "put": "PUT",
+             "update": "PUT", "edit": "PUT", "patch": "PATCH", "delete": "DELETE", "remove": "DELETE"}
+
+
+def _model_verb(n):
+    """A model endpoint's HTTP verb: from its name (`GET /x`, `Fn (GET /x)`), else from its tags (`post`, `update`)."""
+    verb, _ = _route(n.get("name"))
+    if verb:
+        return verb
+    found = {TAG_VERBS[t.lower()] for t in (n.get("tags") or []) if str(t).lower() in TAG_VERBS}
+    return found.pop() if len(found) == 1 else None
+
+
 def drop_restated_endpoints(g):
-    """Remove model-made endpoint nodes that restate a rule pack's endpoint from the same file: the same route, or
-    the same route without its first segment (the host's route prefix). M7: Understand Anything, a model, added
-    `GET books` and `GET /books` beside the Functions pack's `GET /api/books`, differently from build to build of an
-    identical tree, and the ownership gate failed on them. The rule pack reads the code; its node is the endpoint.
-    A dropped node's edges move to the rule's node, so nothing it reached is lost. Returns how many were dropped."""
+    """In a file where a rule pack found the endpoints (`afs-enriched`), the pack's nodes are the endpoints: every
+    model-made endpoint node in that file is dropped. The pack reads the code; a model names the same routes
+    differently from build to build. M7: `GET books` beside `GET /api/books` (#418); `ListBooks (GET /books)`
+    (adopt#56); then a bare `CreateBook` tagged `post` (adopt run 52235005214), each failing ownership. A model
+    endpoint in a file no pack covered stays. A dropped node's edges move to the pack's node with the same route,
+    else the one with the same verb, else the file's only one; otherwise they go, since the pack's nodes carry their
+    own edges. Returns how many were dropped."""
     nodes = g.doc.get("nodes") or []
     ruled = collections.defaultdict(dict)       # file -> {(verb, path): node id}
     for n in nodes:
         if n.get("type") == "endpoint" and TAG in (n.get("tags") or []) and n.get("filePath"):
             ruled[n["filePath"]][_route(n.get("name"))] = n["id"]
-    replace = {}
+    replace, dropped = {}, set()
     for n in nodes:
         if n.get("type") != "endpoint" or TAG in (n.get("tags") or []) or n.get("filePath") not in ruled:
             continue
+        dropped.add(n["id"])
         verb, path = _route(n.get("name"))
         candidates = ruled[n["filePath"]]
-        exact = candidates.get((verb, path))                # an exact restatement first (WSL review of #418)
-        if exact:
-            replace[n["id"]] = exact
-            continue
-        for (rverb, rpath), rid in candidates.items():
-            if rverb == verb and re.fullmatch(r"/[^/]+" + re.escape(path), rpath):
-                replace[n["id"]] = rid
-                break
-    if not replace:
+        target = candidates.get((verb, path))               # an exact restatement first (WSL review of #418)
+        if not target:
+            target = next((rid for (rverb, rpath), rid in candidates.items()
+                           if rverb == verb and re.fullmatch(r"/[^/]+" + re.escape(path), rpath)), None)
+        if not target:
+            mverb = _model_verb(n)
+            same = [rid for (rverb, _), rid in candidates.items() if mverb and rverb == mverb]
+            target = same[0] if len(same) == 1 else (next(iter(candidates.values())) if len(candidates) == 1 else None)
+        if target:
+            replace[n["id"]] = target
+    if not dropped:
         return 0
-    g.doc["nodes"] = [n for n in nodes if n["id"] not in replace]
+    g.doc["nodes"] = [n for n in nodes if n["id"] not in dropped]
     g.nodes = {n["id"]: n for n in g.doc["nodes"]}
-    edges = [e for e in g.doc.get("edges") or [] if e["source"] not in replace and e["target"] not in replace]
+    edges = [e for e in g.doc.get("edges") or [] if e["source"] not in dropped and e["target"] not in dropped]
     keys = {(e["source"], e["target"], e["type"]) for e in edges}
     for e in g.doc.get("edges") or []:              # only the moved edges are de-duplicated (WSL review of #418)
-        if e["source"] in replace or e["target"] in replace:
+        if (e["source"] in replace or e["target"] in replace) and not (
+                (e["source"] in dropped and e["source"] not in replace) or (e["target"] in dropped and e["target"] not in replace)):
             e = dict(e, source=replace.get(e["source"], e["source"]), target=replace.get(e["target"], e["target"]))
             key = (e["source"], e["target"], e["type"])
             if e["source"] != e["target"] and key not in keys:
@@ -147,7 +166,7 @@ def drop_restated_endpoints(g):
                 edges.append(e)
     g.doc["edges"] = edges
     g.edge_keys = keys
-    return len(replace)
+    return len(dropped)
 
 
 def rel(path, root):

@@ -1134,10 +1134,33 @@ class PrefixAliasTest(unittest.TestCase):
             {"id": "m3", "type": "endpoint", "name": "Health (GET /health)", "filePath": f, "tags": []}],
             "edges": []}
         g = eg.Graph(doc)
-        self.assertEqual(eg.drop_restated_endpoints(g), 2)
-        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["m3", "r1", "r2"], "a route the pack lacks stays")
+        self.assertEqual(eg.drop_restated_endpoints(g), 3)
+        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["r1", "r2"],
+                         "in a file the pack covered, the pack's nodes are the endpoints (adopt run 52235005214)")
         self.assertEqual(eg._route("ListBooks (GET /books)"), ("GET", "/books"))
         self.assertEqual(eg._route("GET /api/books/{id}/"), ("GET", "/api/books/{}"))
+
+    def test_bare_function_named_model_endpoints_are_dropped_and_edges_follow_the_verb(self):
+        """adopt run 52235005214: `CreateBook`, `EditBook`, `DeleteBook`, no route, the verb only in a tag."""
+        import enrich_graph as eg
+        c, e = "src/BooksCreateFunctions.cs", "src/BooksEditDeleteFunctions.cs"
+        tag = [eg.TAG, "azure-functions/http-trigger-route"]
+        doc = {"nodes": [
+            {"id": "rc", "type": "endpoint", "name": "POST /api/books", "filePath": c, "tags": tag},
+            {"id": "re", "type": "endpoint", "name": "PUT /api/books/{id}", "filePath": e, "tags": tag},
+            {"id": "rd", "type": "endpoint", "name": "DELETE /api/books/{id}", "filePath": e, "tags": tag},
+            {"id": "mc", "type": "endpoint", "name": "CreateBook", "filePath": c, "tags": ["endpoint", "post"]},
+            {"id": "me", "type": "endpoint", "name": "EditBook", "filePath": e, "tags": ["endpoint", "update"]},
+            {"id": "md", "type": "endpoint", "name": "DeleteBook", "filePath": e, "tags": ["endpoint"]},
+            {"id": "t", "type": "table", "name": "Book", "filePath": "db", "tags": []}],
+            "edges": [{"source": "mc", "target": "t", "type": "writes_to"},
+                      {"source": "me", "target": "t", "type": "writes_to"},
+                      {"source": "md", "target": "t", "type": "writes_to"}]}
+        g = eg.Graph(doc)
+        self.assertEqual(eg.drop_restated_endpoints(g), 3)
+        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["rc", "rd", "re", "t"])
+        self.assertEqual(sorted((x["source"], x["target"]) for x in g.doc["edges"]), [("rc", "t"), ("re", "t")],
+                         "the only pack node in the file, or the one with the tag's verb; an ambiguous one's edge goes")
 
     def test_model_endpoints_restating_a_rule_packs_are_dropped_and_their_edges_kept(self):
         """M7: the model added `GET books` / `GET /books` beside the Functions pack's `GET /api/books`."""
@@ -1155,9 +1178,9 @@ class PrefixAliasTest(unittest.TestCase):
             "edges": [{"source": "m1", "target": "t", "type": "reads_from"},
                       {"source": "r", "target": "t", "type": "reads_from"}]}
         g = eg.Graph(doc)
-        self.assertEqual(eg.drop_restated_endpoints(g), 2)
-        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["m3", "m4", "r", "r2", "t"],
-                         "another verb or another file stays")
+        self.assertEqual(eg.drop_restated_endpoints(g), 3)
+        self.assertEqual(sorted(n["id"] for n in g.doc["nodes"]), ["m4", "r", "r2", "t"],
+                         "a file no pack covered keeps its model endpoints; a covered file keeps only the pack's")
         self.assertEqual(g.doc["edges"], [{"source": "r", "target": "t", "type": "reads_from"},
                                           {"source": "r2", "target": "t", "type": "reads_from"}],
                          "`GET books` restates `GET /books` exactly, so its edge moves there, not to /api/books")
