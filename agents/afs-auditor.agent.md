@@ -42,7 +42,7 @@ Scope (one slice, or the whole migration), the ledger, both graphs, the target, 
 **Slice acceptance (gate 7):** for every ledger entry of the slice — target components exist, evidence
 exists and passed in the verified acceptance run, the flow connects end to end. A data path line shows the shortest path, then every data node the
 anchor reaches (`reaches N data node(s): …`): check each entry's table against that list, never against the
-shortest path alone. Classify every delta with the five gap classes.
+shortest path alone. Classify every delta with the five gap classes, and file each gap as Final verification says.
 
 Tests, spec and full mutation come from the **AFS acceptance gates** run, never a re-run in your session: verify
 its artifact as `afs-evidence`'s durable Actions procedure says. Locally, run only what needs no test services; a
@@ -51,7 +51,8 @@ missing result is a blocker, never a score. A green workflow proves gates only, 
 
 **Final verification:** with both graphs fresh (above);
 sweep **top-down** from every screen, route and workflow and **bottom-up** from every non-UI capability;
-trust but verify suspected gaps in code; file a ticket for every gap as you find it; write the A–G
+trust but verify suspected gaps in code; file a ticket for every gap as you find it, with an `AFS-SCOPE: <path>` line
+for each file its fix may change (a writer can't start without one); write the A–G
 report to `.migration/evidence/final/report.md`.
 
 ## Rules

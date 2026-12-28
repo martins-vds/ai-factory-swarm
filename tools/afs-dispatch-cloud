@@ -18,6 +18,9 @@ PR was tied to no issue and authored by the operator. This does the assignment, 
   again starts no new session (M7: two re-dispatches of #131 did nothing). A fresh session is a sub-issue:
   `--parent N --base <that PR's head>`.
 * It runs under the operator's `gh` sign-in, which the assignment needs (a person's token), and prints the issue.
+* A role that writes files (Characterizer, Migrator, Specialist Migrator) needs an approved scope: the ticket is a plan
+  ticket (its title starts with a plan ticket's id) or its body has `AFS-SCOPE: <path>` lines. Otherwise it refuses
+  (M7, adopt#48: an Auditor's gap ticket had neither, and the Migrator stopped on it, correctly, after a session).
 * Before it opens or assigns anything, it checks the paths the ticket names against the branch the agent will start
   from (`check_inputs.py --ref origin/<base>`), and refuses with the missing ones (M7: three continuations in a row
   were dispatched onto a base without the handoff they named, and each stopped in its first minute). Paths the
@@ -41,6 +44,36 @@ def gh(path, method="GET", data=None):
     if r.returncode:
         raise SystemExit(f"afs-dispatch-cloud: gh api {method} {path} failed: {(r.stderr or r.stdout).strip()[:300]}")
     return json.loads(r.stdout) if r.stdout.strip() else {}
+
+
+WRITERS = {"afs-characterizer", "afs-migrator", "afs-specialist-migrator"}
+
+
+def plan_ids(root="."):
+    import yaml
+    ids = set()
+    for f in pathlib.Path(root, ".migration/plan").glob("*.tickets.yaml"):
+        try:
+            ids |= {str(t.get("id")) for t in (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("tickets") or []
+                    if isinstance(t, dict) and t.get("id")}
+        except (OSError, yaml.YAMLError):
+            continue
+    return ids
+
+
+def scope_ok(role, title, body, ids=None):
+    """Refuse a writing role's ticket with no approved scope: not a plan ticket and no `AFS-SCOPE:` line."""
+    if role not in WRITERS:
+        return
+    if re.search(r"(?m)^AFS-SCOPE:\s*\S", body or ""):
+        return
+    ids = plan_ids() if ids is None else ids
+    first = re.match(r"\s*([A-Za-z0-9][\w.-]*)", title or "")
+    if first and first.group(1).rstrip(":") in ids:
+        return
+    raise SystemExit(f"afs-dispatch-cloud: refused: {role} writes files, and this ticket has no approved scope: it "
+                     "isn't a plan ticket (its title doesn't start with a plan ticket's id) and its body has no "
+                     "`AFS-SCOPE: <path>` lines. Add the paths it may change to the issue body, then dispatch again.")
 
 
 def inputs_ok(body, base, ignore):
@@ -113,6 +146,7 @@ def main(argv=None):
             ap.error("--parent needs --title and --body-file")
         body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
         inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
+        scope_ok(role, a.title, body)
         issue = gh(f"repos/{repo}/issues", "POST", {"title": a.title, "body": body})
         gh(f"repos/{repo}/issues/{a.parent}/sub_issues", "POST", {"sub_issue_id": issue["id"]})
         number = issue["number"]
@@ -123,6 +157,7 @@ def main(argv=None):
         if issue.get("pull_request"):
             raise SystemExit(f"afs-dispatch-cloud: #{number} is a pull request; assign an issue")
         already_dispatched(repo, issue)
+        scope_ok(role, issue.get("title"), issue.get("body"))
     base = a.base or gh(f"repos/{repo}")["default_branch"]
     inputs_ok(body if a.parent else issue.get("body") or "", base, a.ignore)
     assignment = {"target_repo": repo, "base_branch": base, "custom_agent": role,
