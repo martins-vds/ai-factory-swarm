@@ -183,12 +183,12 @@ class TransientTest(unittest.TestCase):
         def fake(cmd, capture_output, text):
             code, err, out = next(calls)
             return subprocess.CompletedProcess(cmd, code, out, err)
-        orig_run, orig_sleep = hc.subprocess.run, hc.time.sleep
-        hc.subprocess.run, hc.time.sleep = fake, lambda s: None
+        orig_run, orig_sleep, orig_reset = hc.subprocess.run, hc.time.sleep, hc.quota_reset
+        hc.subprocess.run, hc.time.sleep, hc.quota_reset = fake, lambda s: None, lambda: None
         try:
             return hc.gh("repos/o/r/x")
         finally:
-            hc.subprocess.run, hc.time.sleep = orig_run, orig_sleep
+            hc.subprocess.run, hc.time.sleep, hc.quota_reset = orig_run, orig_sleep, orig_reset
 
     def test_retries_a_5xx(self):
         self.assertEqual(self.run_gh([(1, "gh: Server Error (HTTP 502)", ""), (0, "", '{"ok": 1}')]), {"ok": 1})

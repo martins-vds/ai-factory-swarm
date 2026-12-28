@@ -43,7 +43,7 @@ except ImportError:
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gh_logs import RATE_LIMITED, job_log, rate_wait  # noqa: E402
+from gh_logs import RATE_LIMITED, job_log, quota_reset, rate_wait  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 PROFILE = ".migration/profile.yaml"
@@ -58,7 +58,7 @@ def gh(*args, data=None, raw=False, tries=6):
         r = subprocess.run(cmd, input=json.dumps(data) if data is not None else None, capture_output=True, text=True)
         if not r.returncode or not RATE_LIMITED.search(r.stderr or "") or attempt == tries - 1:
             break
-        time.sleep(rate_wait(attempt))
+        time.sleep(rate_wait(attempt, reset=quota_reset()))
     if r.returncode:
         raise RuntimeError(f"gh api {' '.join(args)}: {r.stderr.strip() or r.stdout.strip()}")
     if raw:
