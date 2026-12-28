@@ -250,6 +250,10 @@ def judge(expect, runs, logs):
     """(caught, evidence) from the finished runs and their job logs."""
     if "tool" in expect:                           # one tool, or a list: any of them failing is the catch
         names = [expect["tool"]] if isinstance(expect["tool"], str) else list(expect["tool"])
+        # `text`: the failing log must also say this, so an unrelated failure of a named tool (a network fetch in
+        # session setup) isn't taken for the catch (WSL on #462)
+        texts = [expect["text"]] if isinstance(expect.get("text"), str) else list(expect.get("text") or [])
+        logs = [(name, log) for name, log in logs if not texts or any(t in log for t in texts)]
         exits = [(name, t, code) for name, log in logs for t in names for code in tool_exits(log, t)]
         failed = [f"{n}: {t} exit={c}" for n, t, c in exits if c != 0]
         if failed:

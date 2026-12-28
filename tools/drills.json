@@ -50,6 +50,10 @@
         "tool": [
           "check_runtime.py",
           "afs-session-setup"
+        ],
+        "text": [
+          "declares dotnet-",
+          "runtimes MISMATCH"
         ]
       }
     },
