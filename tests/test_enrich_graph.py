@@ -457,6 +457,15 @@ class DjangoHttpMethodsTest(unittest.TestCase):
         line = path(g, "command=import_orders")
         self.assertIn("reaches 2 data node(s): orders_auditmodel, shop_orders", line)
 
+    def test_data_path_lists_a_single_table_reached_too(self):
+        # adopt ABW-304: the slice reached one table, the list was left out, and the Auditor couldn't check it
+        g = enrich_graph.Graph({"project": {}, "nodes": [
+            {"id": "e", "type": "endpoint", "name": "POST /api/books"},
+            {"id": "m", "type": "function", "name": "CreateAsync"},
+            {"id": "t", "type": "table", "name": "Book"}],
+            "edges": [{"source": "e", "target": "m", "type": "calls"}, {"source": "m", "target": "t", "type": "writes_to"}]})
+        self.assertIn("reaches 1 data node(s): Book", path(g, "endpoint=POST /api/books"))
+
     def test_module_level_views_built_by_a_factory_are_routed(self):
         # pilot admin live map: `live_map, live_map_markers = compose_admin_map_views()`, then path('', live_map)
         for urls in ("from shop.orders.composition import compose_order_view\n"
