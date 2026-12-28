@@ -529,6 +529,13 @@ def main():
             # C# spec mutants are made and run here (cs_spec_mutation.py)
             sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
             import cs_spec_mutation
+            if os.environ.get("AFS_LOCAL_SERVICES") == "unavailable" and not os.environ.get("GITHUB_ACTIONS"):
+                # M7 (adopt ABW-304): the spec host needs the test services, which can't run on this machine; the
+                # baseline then failed as `error=spec-baseline` and the orchestrator read a report as a failed gate
+                why = os.environ.get("AFS_LOCAL_SERVICES_REASON") or "the test services can't run on this machine"
+                print(f"afs-mutation: spec mutation not measured here: {why}", file=sys.stderr)
+                print(f"AFS-RESULT gate={gate} score=n/a reason=services-unavailable files={len(cs_paths)} base={base}")
+                return 0
             defaults, _ = services_env(a.profile)
             try:
                 cs = cs_spec_mutation.run(cs_paths, [sys.executable, str(SPEC_TOOL), "run", "--fail-fast"],

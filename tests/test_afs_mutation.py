@@ -270,6 +270,31 @@ class SpecMutationTest(unittest.TestCase):
             os.chdir(cwd)
         return code, out.getvalue(), seen
 
+    def test_cs_spec_mutation_where_the_services_cant_run_is_not_measured(self):
+        """M7 (adopt ABW-304): on an arm64 host the baseline failed as `error=spec-baseline`, read as a failed gate."""
+        import contextlib
+        import io
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, ".migration").mkdir()
+            pathlib.Path(d, "src").mkdir()
+            pathlib.Path(d, "src/Books.cs").write_text("class B {}\n")
+            cwd = os.getcwd()
+            os.chdir(d)
+            env = {"AFS_TICKET": "34", "AFS_LOCAL_SERVICES": "unavailable",
+                   "AFS_LOCAL_SERVICES_REASON": "db: no linux/arm64 build"}
+            try:
+                with mock.patch.object(sys, "argv", ["afs-mutation", "--paths", "src/Books.cs", "--spec"]), \
+                        mock.patch.dict(os.environ, env), mock.patch.dict(os.environ, {}, clear=False), \
+                        contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                    os.environ.pop("GITHUB_ACTIONS", None)
+                    code = m.main()
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(code, 0)
+            self.assertIn("score=n/a reason=services-unavailable", out.getvalue())
+            self.assertIn("db: no linux/arm64 build", err.getvalue())
+
     def test_the_spec_runs_each_mutant_and_a_low_score_is_a_report_not_a_failure(self):
         with tempfile.TemporaryDirectory() as d:
             pathlib.Path(d, ".migration").mkdir()
