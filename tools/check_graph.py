@@ -47,6 +47,28 @@ REQUIRED_EDGES = {
     "flow_step": "flow → step",
 }
 DATA_TYPES = {"table", "schema"}
+# Understand Anything's own working folders. The analysis runs over the whole directory, so a scratch file it
+# leaves there (`.ua/.trash-*/tmp/gen.cjs` on the stand-in's source graph) becomes nodes of the legacy app.
+TOOL_DIRS = (".understand-anything", ".ua")
+
+
+def own_file(node):
+    """True for a node that comes from the graph tool's own working folders, not from the analyzed code."""
+    path = str(node.get("filePath") or "")
+    if not path:
+        ident = str(node.get("id") or "")
+        path = ident.split(":", 1)[1] if ":" in ident else ident
+    return path.split("/", 1)[0] in TOOL_DIRS
+
+
+def drop_own_files(graph):
+    """Remove the tool's own nodes and every edge that touches one. Returns how many nodes went."""
+    gone = {n.get("id") for n in graph.get("nodes", []) if isinstance(n, dict) and own_file(n)}
+    if gone:
+        graph["nodes"] = [n for n in graph["nodes"] if n.get("id") not in gone]
+        graph["edges"] = [e for e in graph.get("edges", [])
+                          if e.get("source") not in gone and e.get("target") not in gone]
+    return len(gone)
 
 
 def load(path):
@@ -137,6 +159,11 @@ def main():
         p(f"- **{anchor}**: " + " ".join(reversed(chain)))
 
     failures = []
+    own = sorted(n["id"] for n in nodes if own_file(n))
+    if own:
+        p(f"\n## Nodes from the graph tool's own files\n\n{len(own)} node(s), e.g. `{own[0]}`: rebuild the graph")
+        failures.append(f"{len(own)} node(s) come from the graph tool's own working files "
+                        f"({', '.join(d + '/' for d in TOOL_DIRS)}), not the analyzed code")
     for tname in a.require_node:
         if not ntypes.get(tname):
             failures.append(f"required node type `{tname}` is absent")
