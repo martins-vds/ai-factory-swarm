@@ -174,7 +174,9 @@ class DrillDataTest(unittest.TestCase):
                     self.assertTrue(d["issue"].strip())
                 self.assertTrue(all(o["op"] in drill.OPS or o["op"] == "require_changed" for o in d["ops"]))
                 if "tool" in d["expect"]:
-                    self.assertIn(d["expect"]["tool"], tools, "a drill expects a real tool")
+                    names = d["expect"]["tool"] if isinstance(d["expect"]["tool"], list) else [d["expect"]["tool"]]
+                    for name in names:
+                        self.assertIn(name, tools, "a drill expects a real tool")
                 if d["trigger"] == "dispatch":
                     self.assertIn(d["workflow"], workflows)
                     text = (ROOT / "templates/target" / d["workflow"]).read_text()
@@ -200,6 +202,13 @@ class VerdictTest(unittest.TestCase):
         runs = [{"name": "AFS acceptance", "conclusion": "failure"}]
         self.assertTrue(drill.judge({"workflow": "failure"}, runs, [])[0])
         self.assertFalse(drill.judge({"workflow": "failure"}, [{"name": "x", "conclusion": "success"}], [])[0])
+
+    def test_a_drill_may_name_several_tools(self):
+        logs = [("Gates", "AFS-TOOL afs-session-setup exit=1\n")]
+        self.assertEqual(drill.judge({"tool": ["check_runtime.py", "afs-session-setup"]}, [], logs),
+                         (True, "Gates: afs-session-setup exit=1"))
+        self.assertEqual(drill.judge({"tool": ["check_runtime.py", "afs-session-setup"]}, [], []),
+                         (False, "check_runtime.py or afs-session-setup never ran"))
 
     def test_agent_verdicts(self):
         inc = {"files_include": ["drill/hello.txt", ".migration/returns/D.r.yaml"]}

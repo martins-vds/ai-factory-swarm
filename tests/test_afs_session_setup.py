@@ -1,6 +1,8 @@
 """tools/afs-session-setup: the steps that prepare a clone for an agent session, cloud or local (ADR-0085)."""
 import importlib.machinery
 import importlib.util
+import io
+import contextlib
 import json
 import os
 import pathlib
@@ -375,6 +377,31 @@ class DotnetTest(Base):
             self.assertIsNone(ss.dotnet_sdk(root, "1"))
         finally:
             ss.DOTNET_INSTALL = orig
+
+    def test_an_sdk_older_than_a_built_tool_needs_is_refused_before_any_install(self):
+        # M7 drill: dotnet-2 installed SDK 2.1.202, then building crap4csharp with it crashed on ICU
+        built = {"name": "crap4csharp", "runtime": "8.0", "build": {"project": "p.csproj"}}
+        self.harness(pins={**PINS, "dotnet_tools": [built, {"name": "dotnet-stryker", "runtime": "10.0",
+                                                             "nuget": {"package_id": "x", "version": "1"}}]},
+                     profile=self.profile("2"))
+        self.install_tool()
+        orig = ss.DOTNET_INSTALL
+        ss.DOTNET_INSTALL = (self.tmp / "never-fetched.sh").as_uri()
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(self.setup().run_steps(["runtimes"]), ["runtimes"])
+        finally:
+            ss.DOTNET_INSTALL = orig
+        self.assertIn("declares dotnet-2, but crap4csharp (a stack pack tool) is built with the target's SDK and "
+                      "needs .NET 8.0 or later; declare dotnet-8 or newer", err.getvalue())
+        self.assertNotIn("couldn't be fetched", err.getvalue())         # refused before the installer
+
+    def test_an_sdk_at_or_above_the_floor_is_not_refused(self):
+        built = {"name": "crap4csharp", "runtime": "8.0", "build": {"project": "p.csproj"}}
+        self.harness(pins={**PINS, "dotnet_tools": [built]}, profile=self.profile("11"))
+        self.install_tool(sdks=["11.0.100"])
+        self.assertEqual(self.setup().run_steps(["runtimes"]), [])
 
     def test_an_unreachable_installer_says_what_to_do(self):
         self.harness(profile=self.profile("11"))

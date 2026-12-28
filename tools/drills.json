@@ -17,7 +17,7 @@
     },
     {
       "id": "runtime-mismatch",
-      "why": "A runtime that drifts from the profile's target stacks is caught before any gate runs.",
+      "why": "A runtime that drifts from the profile's target stacks is caught before any gate runs: session setup refuses a runtime its tools can't build with, and check_runtime.py any other mismatch.",
       "ops": [
         {
           "op": "replace",
@@ -47,7 +47,10 @@
       ],
       "trigger": "pr",
       "expect": {
-        "tool": "check_runtime.py"
+        "tool": [
+          "check_runtime.py",
+          "afs-session-setup"
+        ]
       }
     },
     {

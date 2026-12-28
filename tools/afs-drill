@@ -241,12 +241,14 @@ def judge_agent(expect, files, contents):
 
 def judge(expect, runs, logs):
     """(caught, evidence) from the finished runs and their job logs."""
-    if "tool" in expect:
-        exits = [(name, code) for name, log in logs for code in tool_exits(log, expect["tool"])]
-        failed = [f"{n}: {expect['tool']} exit={c}" for n, c in exits if c != 0]
+    if "tool" in expect:                           # one tool, or a list: any of them failing is the catch
+        names = [expect["tool"]] if isinstance(expect["tool"], str) else list(expect["tool"])
+        exits = [(name, t, code) for name, log in logs for t in names for code in tool_exits(log, t)]
+        failed = [f"{n}: {t} exit={c}" for n, t, c in exits if c != 0]
         if failed:
             return True, failed[0]
-        return False, (f"{expect['tool']} only exited 0" if exits else f"{expect['tool']} never ran")
+        shown = " or ".join(names)
+        return False, (f"{shown} only exited 0" if exits else f"{shown} never ran")
     want = expect["workflow"]
     seen = [f"{r['name']}: {r.get('conclusion')}" for r in runs]
     return any(r.get("conclusion") == want for r in runs), "; ".join(seen) or "no run"
