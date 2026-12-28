@@ -23,7 +23,26 @@
           "op": "replace",
           "file": "@profile",
           "pattern": "\\bpython-\\d+(\\.\\d+)?\\b",
-          "with": "python-2.7"
+          "with": "python-2.7",
+          "optional": true
+        },
+        {
+          "op": "replace",
+          "file": "@profile",
+          "pattern": "\\bdotnet-\\d+(\\.\\d+)?\\b",
+          "with": "dotnet-2",
+          "optional": true
+        },
+        {
+          "op": "replace",
+          "file": "@profile",
+          "pattern": "\\bjava-\\d+(\\.\\d+)?\\b",
+          "with": "java-1",
+          "optional": true
+        },
+        {
+          "op": "require_changed",
+          "why": "a python, dotnet or java runtime in the profile's target stacks"
         }
       ],
       "trigger": "pr",
@@ -118,7 +137,8 @@
           "op": "replace",
           "file": "@profile",
           "pattern": "(crap\\.py\\b[^\"\\]]*?--max[ =]+)[0-9.]+",
-          "with": "\\g<1>0"
+          "with": "\\g<1>0",
+          "optional": true
         }
       ],
       "trigger": "dispatch",
@@ -272,7 +292,21 @@
           "op": "replace",
           "file": "@profile",
           "pattern": "jdbc:[A-Za-z0-9]+:[^' \\n]+",
-          "with": "jdbc:derby:/nonexistent/afs-drill-db"
+          "with": "jdbc:derby:/nonexistent/afs-drill-db",
+          "optional": true,
+          "key": "data.snapshot"
+        },
+        {
+          "op": "replace",
+          "file": "@profile",
+          "pattern": "(?i)(Server|Data Source)=[^;'\"\\n]+",
+          "with": "\\g<1>=afs-drill-no-such-host,1",
+          "optional": true,
+          "key": "data.snapshot"
+        },
+        {
+          "op": "require_changed",
+          "why": "a JDBC URL or a SQL Server connection string in the profile's data.snapshot commands"
         }
       ],
       "trigger": "dispatch",

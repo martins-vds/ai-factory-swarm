@@ -6,6 +6,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -53,11 +54,12 @@ class OperationsTest(TargetTest):
         self.assertEqual(str(drill.op_edit_installed(self.root, "agent")), ".github/agents/afs-a.agent.md")
         self.assertIn("afs-drill", self.read(".github/agents/afs-a.agent.md"))
 
-    def test_replace_works_on_the_profile_and_refuses_a_miss(self):
+    def test_replace_works_on_the_profile_and_a_miss_is_not_applicable(self):
         drill.op_replace(self.root, "@profile", r"\bpython-\d+(\.\d+)?\b", **{"with": "python-2.7"})
         self.assertIn("python-2.7", self.read(".migration/profile.yaml"))
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(drill.NotApplicable):
             drill.op_replace(self.root, "@profile", "no-such-text", **{"with": "x"})
+        self.assertIsNone(drill.op_replace(self.root, "@profile", "no-such-text", optional=True, **{"with": "x"}))
 
     def test_drop_healthcheck_uses_the_profile_services(self):
         drill.op_drop_healthcheck(self.root)
@@ -87,6 +89,77 @@ class OperationsTest(TargetTest):
                 drill.apply_ops(self.root, spec["ops"])
 
 
+class DotnetTargetTest(TargetTest):
+    """M7: the stand-in's profile (.NET, SQL Server, crap4csharp) broke three drills' Python/Java patterns."""
+
+    def setUp(self):
+        super().setUp()
+        self.put(".migration/profile.yaml",
+                 "target:\n  stacks:\n    backend: [dotnet-11, azure-functions-4]\nthresholds:\n  crap_max_per_method: 30\n"
+                 "services:\n  compose: compose.yaml\n  test: [db]\n"
+                 "data:\n  masking: false\n  snapshot_owner: x\n"
+                 "spec:\n  serve:\n    env:\n      ConnectionStrings__BookCatalog: \"Server=127.0.0.1,1433;Database=BookCatalogSpec\"\n"
+                 "gates:\n  crap: [\"python .migration/harness/tools/afs-crap\"]\n")
+
+    def spec(self, name):
+        return next(d for d in drill.load() if d["id"] == name)
+
+    def test_the_runtime_drill_breaks_a_dotnet_runtime(self):
+        drill.apply_ops(self.root, self.spec("runtime-mismatch")["ops"])
+        self.assertIn("dotnet-2,", self.read(".migration/profile.yaml"))
+
+    def test_the_acceptance_drill_needs_only_the_threshold(self):
+        drill.apply_ops(self.root, self.spec("acceptance-gate-fails")["ops"])
+        self.assertIn("crap_max_per_method: 0", self.read(".migration/profile.yaml"))
+
+    def test_a_snapshot_drill_without_a_snapshot_command_is_skipped(self):
+        with self.assertRaises(drill.NotApplicable) as e:
+            drill.apply_ops(self.root, self.spec("snapshot-export-fails")["ops"])
+        self.assertIn("SQL Server connection string", str(e.exception))
+        self.assertIn("Server=127.0.0.1,1433", self.read(".migration/profile.yaml"))    # the spec DB is left alone
+
+    def test_a_sql_server_snapshot_command_is_broken(self):
+        self.put(".migration/profile.yaml", self.read(".migration/profile.yaml").replace(
+            "  snapshot_owner: x\n", "  snapshot_owner: x\n  snapshot:\n    - sqlcmd -S x -Q 'Server=db,1433;Database=Books'\n"))
+        drill.apply_ops(self.root, self.spec("snapshot-export-fails")["ops"])
+        prof = yaml.safe_load(self.read(".migration/profile.yaml"))
+        self.assertIn("Server=afs-drill-no-such-host,1", prof["data"]["snapshot"][0])
+        self.assertIn("Server=127.0.0.1,1433", prof["spec"]["serve"]["env"]["ConnectionStrings__BookCatalog"])
+
+    def test_a_skipped_drill_is_reported_and_doesnt_fail_the_run(self):
+        text = drill.report([{"id": "s", "caught": None, "evidence": "skipped: x"}])
+        self.assertIn("⏭️ skipped", text)
+
+
+class DispatchClockTest(unittest.TestCase):
+    def test_a_dispatched_run_is_found_by_id_whatever_the_local_clock(self):
+        d = drill.Drill.__new__(drill.Drill)
+        d.repo, d.spec, d.timeout, d.poll, d.default, d.branch = "o/r", {
+            "id": "x", "ops": [], "trigger": "dispatch", "workflow": "afs-understand.yml", "inputs": {},
+            "expect": {"workflow": "failure"}}, 5, 0, "main", "b"
+        d.pr = d.base = d.issue = d.agent_branch = None
+        d.clone = pathlib.Path(".")
+        old = {"id": 1, "name": "AFS understand", "path": ".github/workflows/afs-understand.yml", "status": "completed", "conclusion": "failure",
+               "html_url": "u1"}
+        new = dict(old, id=2, html_url="u2")
+        listings = iter([[old], [old, new], [old, new], [old, new], [old, new]])
+        queries = []
+
+        def fake_gh(path, *args, data=None, raw=False):
+            if path.endswith("/dispatches"):
+                return None
+            if "/actions/runs?" in path:
+                queries.append(path)
+                return {"workflow_runs": next(listings)}
+            if path.endswith("/jobs?per_page=100"):
+                return {"jobs": []}
+            return {"sha": "s"}
+        with mock.patch.object(drill, "gh", side_effect=fake_gh), mock.patch.object(drill, "git", return_value=""):
+            res = d.run()
+        self.assertEqual(res["runs"], ["u2"])                  # the run that was there before isn't this drill's
+        self.assertTrue(res["caught"])
+
+
 class DrillDataTest(unittest.TestCase):
     def test_drills_are_well_formed(self):
         tools = {p.name for p in (ROOT / "tools").iterdir()}
@@ -99,7 +172,7 @@ class DrillDataTest(unittest.TestCase):
                 if d["trigger"] == "agent":
                     self.assertTrue((ROOT / "agents" / f"{d['agent']}.agent.md").exists())
                     self.assertTrue(d["issue"].strip())
-                self.assertTrue(all(o["op"] in drill.OPS for o in d["ops"]))
+                self.assertTrue(all(o["op"] in drill.OPS or o["op"] == "require_changed" for o in d["ops"]))
                 if "tool" in d["expect"]:
                     self.assertIn(d["expect"]["tool"], tools, "a drill expects a real tool")
                 if d["trigger"] == "dispatch":
