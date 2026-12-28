@@ -147,3 +147,36 @@ class VerdictTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentPrTest(unittest.TestCase):
+    """M7 (adopt#55): the coding agent's PR was authored by the assigning user, so a Copilot-login filter never found
+    it and the drill timed out. Any PR into the drill's own branch is the agent's."""
+
+    def test_the_agent_pr_is_found_whoever_authored_it(self):
+        from unittest import mock
+        spec = {"id": "self-heal-return-file", "issue": "Create drill/hello.txt", "agent": "afs-migrator",
+                "expect": {"files_include": ["drill/hello.txt", ".migration/returns/DRILL-01.afs-migrator.yaml"]}}
+        calls = []
+
+        def gh(path, *a, data=None, raw=False):
+            calls.append(path)
+            if path == "repos/o/t":
+                return {"default_branch": "main"}
+            if path.startswith("repos/o/t/issues") and data is not None and "title" in data:
+                return {"number": 54}
+            if "/assignees" in path:
+                return {}
+            if path.startswith("repos/o/t/pulls?state=all"):
+                return [{"number": 55, "title": "Record DRILL-01 return", "user": {"login": "martins-vds"},
+                         "head": {"ref": "copilot/drill-01"}}]
+            if path.startswith("repos/o/t/pulls/55/files"):
+                return [{"filename": ".migration/returns/DRILL-01.afs-migrator.yaml"}]
+            raise AssertionError(path)
+        with mock.patch.object(drill, "gh", side_effect=gh), mock.patch.object(drill.time, "sleep"):
+            d = drill.Drill("o/t", spec, ".", timeout=5, poll=0)
+            d.make_branch = lambda sha: ("abc", [])
+            out = d.run_agent("abc")
+        self.assertEqual(out["pr"], 55)
+        self.assertFalse(out["caught"])
+        self.assertIn("missing: drill/hello.txt", out["evidence"])

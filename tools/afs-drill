@@ -272,8 +272,11 @@ class Drill:
                                  "custom_instructions": "Follow the issue body."}})
         deadline = time.time() + self.timeout
         while time.time() < deadline:
+            # Any PR into the drill's own branch, which exists only for this run, is the agent's: on some accounts
+            # the coding agent's PRs are authored by the person who assigned it (M7, adopt#55: authored by
+            # martins-vds), so filtering by a Copilot login never found it and the drill timed out.
             prs = [p for p in gh(f"repos/{self.repo}/pulls?state=all&base={self.branch}&per_page=10")
-                   if p["user"]["login"] in ("Copilot", "copilot-swe-agent[bot]")]
+                   if p["head"]["ref"] != self.branch]
             if prs and not prs[0]["title"].startswith("[WIP]"):
                 self.pr, self.agent_branch = prs[0]["number"], prs[0]["head"]["ref"]
                 break
