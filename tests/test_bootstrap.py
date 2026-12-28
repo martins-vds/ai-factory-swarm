@@ -253,9 +253,19 @@ class BootstrapTest(unittest.TestCase):
                   ".github/skills/django-patterns/LICENSE", ".github/skills/afs-wayfinder/PROVENANCE.md"]:
             self.assertTrue((self.target / f).exists(), f)
         self.assertTrue(os.access(self.target / ".migration/harness/tools/afs-run", os.X_OK))
-        for wf in ("copilot-setup-steps.yml", "afs-harness-check.yml", "afs-understand.yml", "afs-acceptance.yml"):
+        for wf in ("copilot-setup-steps.yml", "afs-harness-check.yml", "afs-understand.yml", "afs-acceptance.yml",
+                   "afs-spec-mutation.yml"):
             doc = yaml.safe_load((self.target / ".github/workflows" / wf).read_text())
             self.assertIn("jobs", doc)
+        # M7: the spec-mutation report on GitHub's x64 runner, a report the operator dispatches, never a gate
+        sm = yaml.safe_load((self.target / ".github/workflows/afs-spec-mutation.yml").read_text())
+        self.assertEqual(sorted(sm["jobs"]), ["publish", "report"])
+        steps = [st.get("name") or st.get("uses") for st in sm["jobs"]["report"]["steps"]]
+        self.assertIn("Start real test services", steps)
+        run = next(st["run"] for st in sm["jobs"]["report"]["steps"] if st.get("name") == "Run the spec-mutation report")
+        self.assertIn("afs-mutation --all --spec", run)
+        self.assertIn("${PIPESTATUS[0]}", run)
+        self.assertIn('cp .migration/evidence/mutants/*.spec.md "$OUT/"', run)
         self.assertIn("copilot-setup-steps", yaml.safe_load(
             (self.target / ".github/workflows/copilot-setup-steps.yml").read_text())["jobs"])
         checks = yaml.safe_load((self.target / ".github/workflows/afs-harness-check.yml").read_text())["jobs"]
