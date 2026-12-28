@@ -113,8 +113,9 @@ def record_problems(base, head="HEAD", root="."):
     out = []
     names = [n for n in _git(root, "diff", "--name-only", f"{base}...{head}", "--", RECORDS).splitlines()
              if n.endswith(".json")]
+    fork = _git(root, "merge-base", base, head).strip() or base   # where the branch left `base` (WSL on #449)
     for name in names:
-        before = _entries(_git(root, "show", f"{base}:{name}")) if _blob_at(root, base, name) else []
+        before = _entries(_git(root, "show", f"{fork}:{name}")) if _blob_at(root, fork, name) else []
         after = _entries(_git(root, "show", f"{head}:{name}")) if _blob_at(root, head, name) else []
         if after is None:
             out.append(f"`{name}` isn't a JSON list of finish-check entries")
