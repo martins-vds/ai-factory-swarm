@@ -37,3 +37,13 @@ and their mutants "survived" untested: LL-04's two small views scored 0.375, 5 o
 `@require_GET` decorators and mutated `urlpatterns`. Earlier Django slices showed the same survivors. A
 file with import-time code now also runs its bounded context's test folder (`tests/<context>/`, for
 `src/<context>/…` as well as `src/<pkg>/<context>/…`), or the whole suite when it has none.
+
+## Amendment (M7, 2026-12-28): the C# CRAP gate measures the branch
+
+`crap4csharp --changed` takes its files from `git status --porcelain`, so it sees only uncommitted files. A gate
+runs on a committed branch, and in CI always does, so it found no file and exited 0. On the M7 stand-in every CRAP
+gate run passed in under four seconds without building, and a Verifier recorded that the command "reports no C#
+files" (BWC-103). The gate had never measured a method. `tools/afs-crap` picks the files as afs-mutation does: C# files
+under `src/` that differ from the merge base with `$AFS_BASE`, then origin/main. It runs crap4csharp once per owning
+`.csproj`, with the profile's `crap_max_per_method`. A branch with no changed C# file passes as
+`reason=no-csharp-changed`, which is named, not silent. `validate.py` refuses `crap4csharp --changed` in `gates.crap`.

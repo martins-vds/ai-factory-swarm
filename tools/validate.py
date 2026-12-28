@@ -777,6 +777,17 @@ def check_thresholds(path, profile, errors):
                               f"is {limit}; make them equal (the threshold is the source of truth)")
 
 
+def check_crap_changed(path, profile, errors):
+    """`crap4csharp --changed` reads `git status --porcelain`: uncommitted files only. On a committed branch (CI
+    always) it finds none and exits 0, so the M7 stand-in's CRAP gate never measured a method. afs-crap diffs
+    against the branch's base, as afs-mutation does."""
+    for cmd in (profile.get("gates") or {}).get("crap") or []:
+        if re.search(r"crap4csharp\b.*--changed\b", str(cmd)):
+            errors.append(f"{path}: gates.crap runs `crap4csharp --changed`, which sees only uncommitted files, so on "
+                          f"a committed branch it measures nothing and passes; use "
+                          f"`python .migration/harness/tools/afs-crap`, which diffs against the branch's base")
+
+
 def check_mutation_base(path, profile, errors):
     """gates.mutation_changed lets afs-mutation take its base from $AFS_BASE, which CI sets to the PR's base. A
     hardcoded `--changed-since origin/main` mutates a stacked PR's parent too, and on the eval repo (whose
@@ -870,6 +881,7 @@ def main():
                 if not a.sample:
                     check_layering_declared(folder / name, load_yaml(folder / name) or {}, folder.resolve().parent, errors)
                 check_mutation_base(folder / name, load_yaml(folder / name) or {}, errors)
+                check_crap_changed(folder / name, load_yaml(folder / name) or {}, errors)
                 check_enrichers(folder / name, load_yaml(folder / name) or {}, errors)
                 check_source_lock(folder, load_yaml(folder / name) or {}, errors)
             else:
