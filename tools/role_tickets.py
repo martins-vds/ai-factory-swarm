@@ -5,12 +5,17 @@ A merged role PR into the default branch closes the ticket each return file it a
 - the issue is in this repository and still open;
 - it is a sub-issue, a ticket, never an epic or a slice. An Analyst runs on the epic before any ticket exists, and a
   later slice isn't planned yet, so "no open sub-issues" can't tell done from not planned (WSL on #425);
-- it has no open sub-issues of its own: then its work goes on, and it is reported instead.
+- it has no open sub-issues of its own, and nothing still blocks it (`blocked_by`): then its work goes on, and it is
+  reported instead;
+- the return finished its job: a `verdict` other than `complete` or `pass` (an Auditor's `gaps-remain`, a Verifier's
+  `fail`) leaves the ticket open. M7 (adopt#43): a gaps-remain audit would have closed the acceptance ticket.
 """
 import re
 
 RETURNS = re.compile(r"\.migration/returns/[^/]+\.ya?ml")
 RETURN_ISSUE = re.compile(r"""(?m)^issue:\s*["']?([\w.-]+/[\w.-]+)#(\d+)["']?\s*$""")
+VERDICT = re.compile(r"""(?m)^verdict:\s*["']?([^"'\s#]*)["']?""")
+FINISHED = {"complete", "pass"}
 
 
 def added_returns(files):
@@ -25,9 +30,23 @@ def return_issue(text, repo):
     return int(m.group(2)) if m and m.group(1).lower() == repo.lower() else None
 
 
-def disposition(issue):
-    """"close", "keep" (open sub-issues: report it) or None (closed already, or an epic or slice)."""
+def unfinished(text):
+    """The return's verdict when it isn't a finished one (`complete`, `pass`), else None. A return with no verdict
+    (most roles) is finished when it merges."""
+    m = VERDICT.search(text or "")
+    if not m:
+        return None
+    v = m.group(1).strip().lower()
+    return None if v in FINISHED else (v or "null")
+
+
+def disposition(issue, text=None):
+    """"close", "keep" (open sub-issues, open blockers or an unfinished verdict: report it) or None (closed already,
+    or an epic or slice)."""
     if (issue or {}).get("state") != "open" or not issue.get("parent_issue_url"):
         return None
     subs = issue.get("sub_issues_summary") or {}
-    return "keep" if (subs.get("total") or 0) > (subs.get("completed") or 0) else "close"
+    deps = issue.get("issue_dependencies_summary") or {}
+    if (subs.get("total") or 0) > (subs.get("completed") or 0) or (deps.get("blocked_by") or 0) > 0:
+        return "keep"
+    return "keep" if unfinished(text) else "close"

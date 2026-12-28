@@ -1154,8 +1154,9 @@ def role_ticket_closes(repo, pull):
             return out
         for name in role_tickets.added_returns(files):
             blob = gh(f"repos/{repo}/contents/{name}?ref={pull['head']['sha']}") or {}
-            n = role_tickets.return_issue(base64.b64decode(blob.get("content") or "").decode("utf-8", "replace"), repo)
-            if n is not None and role_tickets.disposition(gh(f"repos/{repo}/issues/{n}") or {}) == "close":
+            text = base64.b64decode(blob.get("content") or "").decode("utf-8", "replace")
+            n = role_tickets.return_issue(text, repo)
+            if n is not None and role_tickets.disposition(gh(f"repos/{repo}/issues/{n}") or {}, text) == "close":
                 out.add(n)
         if len(files) < 100:
             return out

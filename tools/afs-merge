@@ -174,10 +174,11 @@ def close_role_tickets(repo, number, pr):
     try:
         for name in role_tickets.added_returns(paged(f"repos/{repo}/pulls/{number}/files")):
             blob = api(f"repos/{repo}/contents/{name}?ref={pr['head']['sha']}")
-            n = role_tickets.return_issue(base64.b64decode(blob.get("content") or "").decode("utf-8", "replace"), repo)
+            text = base64.b64decode(blob.get("content") or "").decode("utf-8", "replace")
+            n = role_tickets.return_issue(text, repo)
             if n is None or n in closes(pr) or n in done or n in kept:
                 continue
-            what = role_tickets.disposition(api(f"repos/{repo}/issues/{n}"))
+            what = role_tickets.disposition(api(f"repos/{repo}/issues/{n}"), text)
             if what == "keep":
                 kept.append(n)
             elif what == "close":
@@ -190,7 +191,7 @@ def close_role_tickets(repo, number, pr):
         return f"; couldn't close the ticket its return names ({e}): close it by hand"
     out = f"; closed {', '.join(f'#{n}' for n in done)} (named by its return)" if done else ""
     if kept:
-        out += f"; left {', '.join(f'#{n}' for n in kept)} open: it has open sub-issues"
+        out += f"; left {', '.join(f'#{n}' for n in kept)} open: open sub-issues or blockers, or an unfinished verdict"
     return out
 
 
