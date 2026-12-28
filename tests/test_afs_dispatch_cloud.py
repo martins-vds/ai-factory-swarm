@@ -25,7 +25,8 @@ elif path.startswith("repos/o/r/pulls?"):
     print(json.dumps([{"number": 140, "body": "Fixes #139", "head": {"ref": "copilot/x"}}]))
 elif path.startswith("repos/o/r/issues/") and path.count("/") == 4:
     n = int(path.rsplit("/", 1)[1])
-    print(json.dumps({"number": n, "assignees": [{"login": "Copilot"}] if n == 131 else []}))
+    print(json.dumps({"number": n, "title": f"T-{n}", "body": "AFS-SCOPE: src/\n",
+                      "assignees": [{"login": "Copilot"}] if n == 131 else []}))
 else:
     print("{}")
 '''
@@ -111,3 +112,27 @@ class RefusesBrokenTickets(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import importlib.machinery as _m
+import importlib.util as _u
+_l = _m.SourceFileLoader("afs_dispatch_cloud", str(ROOT / "tools/afs-dispatch-cloud"))
+DC = _u.module_from_spec(_u.spec_from_loader("afs_dispatch_cloud", _l))
+_l.exec_module(DC)
+
+
+class ScopeTest(unittest.TestCase):
+    """M7 (adopt#48): an Auditor's gap ticket had no plan entry and no `AFS-SCOPE:` line; the Migrator stopped."""
+
+    def test_a_writer_needs_a_plan_ticket_or_scope_lines(self):
+        mod = DC
+        ids = {"ABW-302", "ABR-301"}
+        with self.assertRaises(SystemExit) as e:
+            mod.scope_ok("afs-migrator", "ABW: Isolate JSON binding errors", "## What\nrefactor", ids)
+        self.assertIn("no approved scope", str(e.exception))
+        mod.scope_ok("afs-migrator", "ABW-302: Verify adopted book writes", "", ids)
+        mod.scope_ok("afs-migrator", "ABW: Isolate", "AFS-SCOPE: src/BookCatalog.Functions/BookMutations.cs\n", ids)
+        mod.scope_ok("afs-verifier", "Verify ABW-302 (PR #41)", "", ids)
+        mod.scope_ok("afs-auditor", "anything", "", ids)
+        with self.assertRaises(SystemExit):
+            mod.scope_ok("afs-characterizer", "Reconcile optional fields", "mentions AFS-SCOPE: inline only", ids)
