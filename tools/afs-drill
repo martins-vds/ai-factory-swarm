@@ -80,14 +80,25 @@ def op_edit_installed(root, kind="agent"):
     return f.relative_to(root)
 
 
-def op_replace(root, file, pattern, **kw):
+class NotApplicable(Exception):
+    """The target has nothing this drill breaks (no such runtime, gate or connection): skipped, not missed."""
+
+
+def op_replace(root, file, pattern, optional=False, **kw):
+    """Replace the first of `pattern` (a regex, or a list of them, one per stack) that matches. No match: an
+    `optional` op is left out; otherwise the drill doesn't apply to this target (M7: a Python runtime pattern on a
+    .NET profile read as `caught=false`, a miss it wasn't)."""
     f = resolve(root, file)
     text = f.read_text(encoding="utf-8")
-    new, n = re.subn(pattern, kw["with"], text)
-    if not n:
-        raise RuntimeError(f"replace: no match for {pattern!r} in {file}")
-    f.write_text(new, encoding="utf-8")
-    return f.relative_to(root)
+    patterns = [pattern] if isinstance(pattern, str) else list(pattern)
+    for pat in patterns:
+        new, n = re.subn(pat, kw["with"], text)
+        if n:
+            f.write_text(new, encoding="utf-8")
+            return f.relative_to(root)
+    if optional:
+        return None
+    raise NotApplicable(f"nothing to break here: no match for {' or '.join(map(repr, patterns))} in {file}")
 
 
 def op_drop_healthcheck(root):
@@ -156,8 +167,14 @@ OPS = {"drop_domain_flow": op_drop_domain_flow, "edit_installed": op_edit_instal
 def apply_ops(root, ops):
     changed = []
     for o in ops:
+        if o["op"] == "require_changed":           # the optional ops before it: at least one must have applied
+            if not changed:
+                raise NotApplicable(f"nothing to break here: this target has no {o['why']}")
+            continue
         args = {k: v for k, v in o.items() if k != "op"}
-        changed.append(str(OPS[o["op"]](root, **args)))
+        done = OPS[o["op"]](root, **args)
+        if done is not None:
+            changed.append(str(done))
     return changed
 
 
@@ -315,12 +332,15 @@ class Drill:
             if self.spec["ops"]:
                 _, changed = self.make_branch(default_sha)
                 ref = self.branch
-            started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
+            # Which runs are new is told by id, not by the clock: a `created>=` stamp from this machine missed both
+            # graph drills' runs on a host 10 s ahead of GitHub (M7). The margin only bounds the query.
+            query = (f"event=workflow_dispatch&branch={ref}&created=>="
+                     + (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+            mine = lambda r: r["path"].endswith(self.spec["workflow"])
+            before = {r["id"] for r in gh(f"repos/{self.repo}/actions/runs?{query}&per_page=50")["workflow_runs"] if mine(r)}
             gh(f"repos/{self.repo}/actions/workflows/{self.spec['workflow']}/dispatches",
                data={"ref": ref, "inputs": self.spec.get("inputs", {})})
-            stamp = started.strftime("%Y-%m-%dT%H:%M:%SZ")
-            runs = self.wait_runs(f"event=workflow_dispatch&branch={ref}&created=>={stamp}",
-                                  lambda r: r["path"].endswith(self.spec["workflow"]))
+            runs = self.wait_runs(query, lambda r: mine(r) and r["id"] not in before)
         caught, evidence = judge(self.spec["expect"], runs, self.logs(runs))
         return {"id": self.spec["id"], "caught": caught, "evidence": evidence, "changed": changed,
                 "runs": [r["html_url"] for r in runs], "pr": self.pr}
@@ -352,7 +372,7 @@ def load(path=HERE / "drills.json"):
 def report(results):
     lines = ["# Failure drills", "", "| Drill | Caught | Evidence | Runs |", "|---|---|---|---|"]
     for r in results:
-        mark = "✅" if r.get("caught") else "❌"
+        mark = "⏭️ skipped" if r.get("caught") is None else "✅" if r.get("caught") else "❌"
         runs = " ".join(f"[run]({u})" for u in r.get("runs", []))
         lines.append(f"| `{r['id']}` | {mark} | {r.get('evidence', '').replace('|', '/')} | {runs} |")
     return "\n".join(lines) + "\n"
@@ -385,18 +405,21 @@ def main(argv=None):
         d = Drill(a.repo, spec, pathlib.Path.cwd(), max(a.timeout, spec.get("timeout", 0)))
         try:
             res = d.run()
+        except NotApplicable as e:
+            res = {"id": spec["id"], "caught": None, "evidence": f"skipped: {e}"}
         except Exception as e:                       # report and keep going; cleanup always runs
             res = {"id": spec["id"], "caught": False, "evidence": f"drill error: {e}"}
         finally:
             d.cleanup()
         results.append(res)
-        print(f"AFS-RESULT drill={spec['id']} caught={str(res['caught']).lower()} :: {res['evidence']}", flush=True)
+        verdict = "skipped" if res["caught"] is None else str(res["caught"]).lower()
+        print(f"AFS-RESULT drill={spec['id']} caught={verdict} :: {res['evidence']}", flush=True)
     text = report(results)
     if a.out:
         pathlib.Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         pathlib.Path(a.out).write_text(text, encoding="utf-8")
     print(text)
-    return 0 if all(r["caught"] for r in results) else 1
+    return 0 if all(r["caught"] is not False for r in results) else 1
 
 
 if __name__ == "__main__":
