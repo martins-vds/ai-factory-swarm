@@ -182,6 +182,64 @@ class CheckTest(unittest.TestCase):
         self.assertIn("mode=block", out.getvalue())
 
 
+class CSharpCheckTest(unittest.TestCase):
+    """M7: on a .NET target the AST scan saw no test file, so the guard always passed. C# lines are read too."""
+
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self._d.name)
+        (self.root / "src/Shop").mkdir(parents=True)
+        (self.root / "src/Shop/Billing.cs").write_text(
+            "namespace Shop;\npublic sealed class Billing { }\npublic interface IGateway { }\n"
+            "public record Invoice(int Id);\n")
+        (self.root / "tests/Shop.Tests").mkdir(parents=True)
+        (self.root / "tests/Shop.Tests/OldTests.cs").write_text("var b = new Mock<Billing>();\n")
+        for cmd in (["init", "-q", "-b", "main"], ["add", "-A"],
+                    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+            subprocess.run(["git", *cmd], cwd=self.root, check=True, capture_output=True)
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def test_own_class_mocks_private_reflection_and_verify_are_found_on_added_lines(self):
+        (self.root / "tests/Shop.Tests/BillingTests.cs").write_text(textwrap.dedent("""\
+            public class BillingTests
+            {
+                [Fact]
+                public void Pays()
+                {
+                    var billing = new Moq.Mock<Shop.Billing>();
+                    var gateway = new Mock<IGateway>();
+                    var clock = Substitute.For<TimeProvider>();
+                    var m = typeof(Billing).GetMethod("Round", BindingFlags.NonPublic | BindingFlags.Instance);
+                    gateway.Verify(g => g.ToString(), Times.Once());
+                    var url = "https://example.test/x.Verify(";   // .Verify( in a comment
+                    var inv = Mock.Of<Invoice>(); // afs: allow-mock an invoice built by hand is a value
+                    var b2 = A.Fake<Billing>(); // afs: allow-mock
+                }
+            }
+            """))
+        (self.root / "tests/Shop.Tests/obj").mkdir()
+        (self.root / "tests/Shop.Tests/obj/Generated.cs").write_text("var x = new Mock<Billing>();\n")
+        ref, found = th.check(self.root, "tests", "src", base="main")
+        got = [(f["file"].rsplit("/", 1)[1], f["line"], f["kind"]) for f in found]
+        self.assertEqual(got, [
+            ("BillingTests.cs", 6, "own-code patch"),         # a class under src
+            ("BillingTests.cs", 9, "private access"),
+            ("BillingTests.cs", 10, "interaction assertion"),
+            ("BillingTests.cs", 13, "own-code patch")])        # allow-mock needs a reason
+        # not: the interface (a port), TimeProvider (a boundary), the string, the reasoned allow, obj/, OldTests.cs
+
+    def test_the_message_names_the_c_sharp_comment(self):
+        import contextlib
+        import io
+        (self.root / "tests/Shop.Tests/NewTests.cs").write_text("var b = new Mock<Billing>();\n")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(th.main(["--check", "--root", str(self.root), "--base", "main"]), 0)
+        self.assertIn("`// afs: allow-mock <why>`", out.getvalue())
+        self.assertIn("files=1 findings=1 mode=report", out.getvalue())
+
+
 class BrowserTest(unittest.TestCase):
     """ADR-0065: the two LL-03 browser failures of eval step 2.4, as the guard sees them."""
 

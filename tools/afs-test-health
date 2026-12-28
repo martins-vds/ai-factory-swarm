@@ -17,7 +17,13 @@ In a test file that drives a browser (Playwright), it also flags (ADR-0065):
   or waits for the wrong thing. `expect(locator).to_be_visible()` / `.to_have_text()` retries until it holds.
 * a **header lookup with capitals**: Playwright lowercases header names, so `headers.get("HX-Request")` is
   always None. Use the lowercase name or `header_value("HX-Request")`.
-`# afs: allow-browser <why>` exempts such a line. With the profile's
+`# afs: allow-browser <why>` exempts such a line.
+
+**C# test files** (`*.cs`, M7) are read with patterns on the added lines: a mock (`new Mock<T>`, `Mock.Of<T>`,
+`Substitute.For<T>`, `A.Fake<T>`) of a class declared under --src is an own-code patch (an interface is a port, and
+another assembly's type a boundary); `BindingFlags.NonPublic`, `PrivateObject` or `[UnsafeAccessor]` is private
+access; `.Verify(`, `.Received(`, `MustHaveHappened` and the like are interaction assertions. `// afs: allow-mock <why>`
+exempts a line. With the profile's
 `test_health.block: true` a finding fails the check (exit 1); otherwise it is reported and the exit is 0.
 
 The full report (no --check) stays report-only (test-trust plan, step 0.1). For every test file under --tests (characterization excluded,
@@ -206,7 +212,7 @@ def scan_file(path, own, keep_boundary_interactions=True):
     return out, kept
 
 
-ALLOW = re.compile(r"#\s*afs:\s*allow-(?:mock|browser)\b(.*)$")
+ALLOW = re.compile(r"(?:#|//)\s*afs:\s*allow-(?:mock|browser)\b(.*)$")
 HINTS = {
     "own-code patch": "test through a public entry point instead, or patch only a boundary (clock, network, gateway)",
     "private access": "assert on what the code returns or shows, not on a private helper or attribute",
@@ -248,6 +254,42 @@ def merge_base(root, base=None):
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
+# C# (M7): the AST scan above reads Python only, so on a .NET target the guard saw no test file at all and
+# always passed. A C# test line is read with patterns, since the guard only ever looks at lines a branch added.
+CS_TYPE = re.compile(r"\b(?:class|record|struct)\s+([A-Z]\w*)")
+CS_MOCK = re.compile(r"(?:\bnew\s+(?:[\w.]+\.)?Mock|\bMock\.Of|\bSubstitute\.For(?:PartsOf)?|\bA\.Fake)\s*<\s*([\w.]+)")
+CS_PRIVATE = re.compile(r"BindingFlags\.NonPublic|\bPrivateObject\b|\bUnsafeAccessor\b")
+CS_INTERACTION = re.compile(r"\.(?:Verify|VerifyAll|VerifyNoOtherCalls|Received|DidNotReceive|ReceivedWithAnyArgs)\s*\(|"
+                            r"\bMustHaveHappened|\bMustNotHaveHappened")
+
+
+def cs_own_classes(root, src):
+    """Classes, records and structs declared under --src. A mock of one pins the code's own internals; an
+    interface is the code's port, and a type from elsewhere is a boundary, so neither counts."""
+    out = set()
+    for p in (pathlib.Path(root) / src).rglob("*.cs"):
+        if not {"bin", "obj"} & set(p.parts):
+            out.update(CS_TYPE.findall(p.read_text(encoding="utf-8", errors="ignore")))
+    return out
+
+
+def scan_cs_lines(text, lines, own):
+    """[(line, kind, what)] on the given lines of a C# test file."""
+    found = []
+    rows = text.splitlines()
+    for ln in sorted(lines):
+        if ln > len(rows):
+            continue
+        code = re.sub(r'@?"(?:\\.|[^"\\])*"', '""', rows[ln - 1]).split("//", 1)[0]   # strings, then the comment
+        for name in CS_MOCK.findall(code):
+            if name.rsplit(".", 1)[-1] in own:
+                found.append((ln, "own-code patch", f"mocks `{name.rsplit('.', 1)[-1]}`, a class of the code under test"))
+        if (m := CS_PRIVATE.search(code)):
+            found.append((ln, "private access", f"`{m.group(0)}` reaches a non-public member"))
+        if (m := CS_INTERACTION.search(code)):
+            found.append((ln, "interaction assertion", f"`{m.group(0).strip(' .(')}` asserts which call was made"))
+    return found
+
 
 def added_lines(root, tests, base=None):
     """{test file: set of line numbers this branch added}, against the merge base (None: no base found)."""
@@ -269,7 +311,8 @@ def added_lines(root, tests, base=None):
     keep = {}
     for rel, lines in out.items():
         parts = pathlib.PurePosixPath(rel).parts
-        if rel.endswith(".py") and not any(d in parts for d in EXCLUDED_DIRS):
+        if rel.endswith((".py", ".cs")) and not any(d in parts for d in EXCLUDED_DIRS) \
+                and not {"bin", "obj"} & set(parts):
             keep[rel] = lines
     return ref, keep
 
@@ -280,14 +323,20 @@ def check(root=".", tests="tests", src="src", base=None):
     if added is None:
         return None, []
     own = own_packages(root, src)
+    cs_own = cs_own_classes(root, src) if any(r.endswith(".cs") for r in added) else set()
     found = []
     for rel, lines in sorted(added.items()):
         path = pathlib.Path(root) / rel
-        got = scan_file(path, own, keep_boundary_interactions=False)
-        if got is None:
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-        for ln, kind, what in sorted(got[1]):
+        raw = path.read_text(encoding="utf-8", errors="ignore")
+        if rel.endswith(".cs"):
+            hits = scan_cs_lines(raw, lines, cs_own)
+        else:
+            got = scan_file(path, own, keep_boundary_interactions=False)
+            if got is None:
+                continue
+            hits = got[1]
+        text = raw.splitlines()
+        for ln, kind, what in sorted(hits):
             if ln not in lines:
                 continue
             allow = ALLOW.search(text[ln - 1]) if ln <= len(text) else None
@@ -444,8 +493,9 @@ def run_check(a):
     annotate = "error" if block else "warning"
     for f in found:
         marker = "allow-browser" if f["kind"] in BROWSER_KINDS else "allow-mock"
+        comment = "//" if f["file"].endswith(".cs") else "#"
         print(f"{f['file']}:{f['line']}: {f['kind']}: {f['what']} — {f['hint']}, or mark the line "
-              f"`# afs: {marker} <why>`")
+              f"`{comment} afs: {marker} <why>`")
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::{annotate} file={f['file']},line={f['line']},title=Coupled test ({f['kind']})::"
                   f"{f['what']}: {f['hint']} (ADR-0064)")
