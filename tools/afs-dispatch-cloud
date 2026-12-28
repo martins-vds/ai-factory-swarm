@@ -61,6 +61,17 @@ def plan_ids(root="."):
     return ids
 
 
+def map_ok(role, repo):
+    """The Planner runs after Chart: refuse it when the repo has no `wayfinder:map` issue (ADR-0022, M7)."""
+    if role != "afs-planner":
+        return
+    if gh(f"repos/{repo}/issues?labels=wayfinder:map&state=all&per_page=1"):
+        return
+    raise SystemExit("afs-dispatch-cloud: refused: the Planner cuts slices against the decision map, and this repo "
+                     "has no `wayfinder:map` issue. Chart first (Phase 4): run `wayfinder` with the operator, then "
+                     "dispatch the Planner (ADR-0022).")
+
+
 def scope_ok(role, title, body, ids=None):
     """Refuse a writing role's ticket with no approved scope: not a plan ticket and no `AFS-SCOPE:` line."""
     if role not in WRITERS:
@@ -147,6 +158,7 @@ def main(argv=None):
         body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
         inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
         scope_ok(role, a.title, body)
+        map_ok(role, repo)
         issue = gh(f"repos/{repo}/issues", "POST", {"title": a.title, "body": body})
         gh(f"repos/{repo}/issues/{a.parent}/sub_issues", "POST", {"sub_issue_id": issue["id"]})
         number = issue["number"]
@@ -158,6 +170,7 @@ def main(argv=None):
             raise SystemExit(f"afs-dispatch-cloud: #{number} is a pull request; assign an issue")
         already_dispatched(repo, issue)
         scope_ok(role, issue.get("title"), issue.get("body"))
+        map_ok(role, repo)
     base = a.base or gh(f"repos/{repo}")["default_branch"]
     inputs_ok(body if a.parent else issue.get("body") or "", base, a.ignore)
     assignment = {"target_repo": repo, "base_branch": base, "custom_agent": role,

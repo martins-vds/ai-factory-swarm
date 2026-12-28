@@ -136,3 +136,17 @@ class ScopeTest(unittest.TestCase):
         mod.scope_ok("afs-auditor", "anything", "", ids)
         with self.assertRaises(SystemExit):
             mod.scope_ok("afs-characterizer", "Reconcile optional fields", "mentions AFS-SCOPE: inline only", ids)
+
+
+class MapTest(unittest.TestCase):
+    """M7: the Planner was dispatched on both M7 repos with no decision map."""
+
+    def test_the_planner_needs_a_wayfinder_map(self):
+        from unittest import mock
+        with mock.patch.object(DC, "gh", return_value=[]):
+            with self.assertRaises(SystemExit) as e:
+                DC.map_ok("afs-planner", "o/r")
+            self.assertIn("no `wayfinder:map` issue", str(e.exception))
+            DC.map_ok("afs-migrator", "o/r")
+        with mock.patch.object(DC, "gh", return_value=[{"number": 3}]):
+            DC.map_ok("afs-planner", "o/r")

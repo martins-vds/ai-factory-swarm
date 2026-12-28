@@ -1065,3 +1065,21 @@ class ReturnContractJobPermissionsTest(unittest.TestCase):
         job = text[text.index("  return-contract:"):text.index("  verified-merge:")]
         self.assertIn("issues: read", job)
         self.assertIn("GITHUB_TOKEN:", job)
+
+
+class DecisionMapTest(AdoptedToMigratedTest):
+    """M7: neither M7 repo had a `wayfinder:map`; the Planner ran straight after the Analyst (Chart skipped)."""
+
+    def test_a_planner_pr_needs_a_decision_map(self):
+        self.write(".migration/returns/9.afs-planner.yaml", "role: afs-planner\n")
+        self.commit("plan")
+        msg = crc.decision_map_problem(self.base, "o/r", root=str(self.d), lookup=lambda repo: False)
+        self.assertIn("no decision map", msg)
+        self.assertIsNone(crc.decision_map_problem(self.base, "o/r", root=str(self.d), lookup=lambda repo: True))
+        self.assertIn("couldn't be checked",
+                      crc.decision_map_problem(self.base, "o/r", root=str(self.d), lookup=lambda repo: None))
+
+    def test_other_roles_need_none(self):
+        self.write(".migration/returns/T1.afs-migrator.yaml", "role: afs-migrator\n")
+        self.commit("work")
+        self.assertIsNone(crc.decision_map_problem(self.base, "o/r", root=str(self.d), lookup=lambda repo: False))
