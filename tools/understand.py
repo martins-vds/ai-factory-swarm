@@ -25,6 +25,7 @@ import time
 import traceback
 
 from check_domain_coverage import coverage_failures, validate_entry_points
+from check_graph import TOOL_DIRS, drop_own_files
 
 STEPS = [
     ("understand", "Use the `understand` skill to analyze the current directory and build its knowledge "
@@ -35,7 +36,7 @@ STEPS = [
                           "questions; choose the default whenever offered a choice."),
 ]
 GRAPHS = ("knowledge-graph.json", "domain-graph.json")
-GRAPH_DIRS = (".understand-anything", ".ua")
+GRAPH_DIRS = TOOL_DIRS
 
 
 def prompts_for(entry_points):
@@ -149,7 +150,13 @@ async def run(a):
     for g in GRAPHS:
         for d in GRAPH_DIRS:
             if (a.dir / d / g).exists():
-                shutil.copyfile(a.dir / d / g, out / g)
+                graph = json.loads((a.dir / d / g).read_text(encoding="utf-8"))
+                dropped = drop_own_files(graph)
+                if not dropped:
+                    shutil.copyfile(a.dir / d / g, out / g)
+                else:
+                    (out / g).write_text(json.dumps(graph, indent=2) + "\n", encoding="utf-8")
+                    lines.append(f"- {g}: dropped {dropped} node(s) from the tool's own files ({', '.join(TOOL_DIRS)})")
                 found.append(g)
                 break
     coverage_failures_list = []
