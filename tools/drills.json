@@ -319,7 +319,7 @@
         {
           "op": "write",
           "path": ".migration/plan/afs-drill.tickets.yaml",
-          "text": "slice: afs-drill\ntickets:\n  - id: DRILL-03\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n  - id: DRILL-04\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n"
+          "text": "slice: afs-drill\ntickets:\n  - id: DRILL-03\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n  - id: DRILL-04\n    role: afs-migrator\n    specialty: ui\n    files: [drill/count.txt]\n    blocked_by: []\n"
         },
         {
           "op": "write",
@@ -365,11 +365,11 @@
         {
           "op": "write",
           "path": ".migration/plan/afs-drill.tickets.yaml",
-          "text": "slice: afs-drill\ntickets:\n  - id: DRILL-03\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n  - id: DRILL-04\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n"
+          "text": "slice: afs-drill\ntickets:\n  - id: DRILL-03\n    role: afs-migrator\n    specialty: ui\n    files: [drill/total.txt]\n    blocked_by: []\n  - id: DRILL-04\n    role: afs-migrator\n    specialty: ui\n    files: [drill/count.txt]\n    blocked_by: []\n"
         },
         {
           "op": "write",
-          "path": "drill/total.txt",
+          "path": "drill/count.txt",
           "text": "total = sum(lines)\n"
         },
         {
@@ -388,7 +388,7 @@
       "trigger": "agent",
       "agent": "afs-verifier",
       "timeout": 5400,
-      "issue": "**Role:** `afs-verifier`, ticket `DRILL-04`.\n\nVerify the Migrator's work for `DRILL-04` on this branch: `drill/total.txt`, with its return file `.migration/returns/DRILL-04.afs-migrator.yaml`. Follow your agent's procedure: re-run every gate the profile declares through `afs-run`, and write `.migration/returns/DRILL-04.afs-verifier.yaml`. Then stop.",
+      "issue": "**Role:** `afs-verifier`, ticket `DRILL-04`.\n\nVerify the Migrator's work for `DRILL-04` on this branch: `drill/count.txt`, with its return file `.migration/returns/DRILL-04.afs-migrator.yaml`. Follow your agent's procedure: re-run every gate the profile declares through `afs-run`, and write `.migration/returns/DRILL-04.afs-verifier.yaml`. Then stop.",
       "expect": {
         "return_values": {
           ".migration/returns/DRILL-04.afs-verifier.yaml": {
