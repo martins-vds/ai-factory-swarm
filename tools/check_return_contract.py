@@ -560,6 +560,9 @@ def main():
         return 1
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import owned_files
+    for problem in owned_files.record_problems(base, head):
+        print(f"::error title=Finish-check record rewritten::{problem}")
+        return 1
     owned = owned_files.problems(base, head)
     for problem in owned:
         print(f"::error title=A role's file changed by another session::{problem}")

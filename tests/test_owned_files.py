@@ -74,3 +74,49 @@ class OwnedFiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecordsAppendOnlyTest(unittest.TestCase):
+    """M7: a session writes its own finish-check records; CI checks a PR only appends to them."""
+
+    def setUp(self):
+        import json
+        import shutil
+        import subprocess
+        import tempfile
+        self.d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.json = json
+        self.git = lambda *a: subprocess.run(["git", *a], cwd=self.d, check=True, capture_output=True, text=True).stdout
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@e.x")
+        self.rec = self.d / ".migration/evidence/finish-check/s1.json"
+        self.rec.parent.mkdir(parents=True)
+        self.entry = {"at": "1", "role": "afs-planner", "ticket": "9", "decision": "allow", "owned": {"a": "b"}}
+        self.rec.write_text(json.dumps([self.entry]))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def commit(self, entries):
+        self.rec.write_text(self.json.dumps(entries))
+        self.git("commit", "-qam", "change")
+        return owned_files.record_problems(self.base, "HEAD", self.d)
+
+    def test_appending_passes(self):
+        self.assertEqual(self.commit([self.entry, dict(self.entry, at="2")]), [])
+
+    def test_editing_or_dropping_an_entry_fails(self):
+        self.assertIn("append-only", self.commit([dict(self.entry, owned={"a": "forged"})])[0])
+        self.assertIn("append-only", self.commit([])[0])
+
+    def test_a_new_record_file_and_garbage(self):
+        other = self.d / ".migration/evidence/finish-check/s2.json"
+        other.write_text(self.json.dumps([self.entry]))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "new session")
+        self.assertEqual(owned_files.record_problems(self.base, "HEAD", self.d), [])
+        other.write_text("not json")
+        self.git("commit", "-qam", "garbage")
+        self.assertIn("isn't a JSON list", owned_files.record_problems(self.base, "HEAD", self.d)[0])
