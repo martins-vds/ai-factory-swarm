@@ -63,3 +63,31 @@ class GraphQuery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AcceptanceArtifactTest(unittest.TestCase):
+    """M7 (adopt ABW-304): the Auditor pointed --root at the acceptance run's artifact, laid out as
+    `graph/<side>/<scope>/`, and got "no target graph" whatever it tried."""
+
+    def setUp(self):
+        self.art = pathlib.Path(tempfile.mkdtemp())
+        d = self.art / "graph/target/full"
+        d.mkdir(parents=True)
+        (d / "knowledge-graph.json").write_text(json.dumps(GRAPH))
+        (d / "SNAPSHOT.txt").write_text("side: target\ntarget_commit: 1bbaf19\n")
+
+    def q(self, root, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = gq.main([*args, "--side", "target", "--root", str(root)])
+        return code, out.getvalue()
+
+    def test_the_artifact_root_and_its_graph_folder_both_work(self):
+        for root in (self.art, self.art / "graph"):
+            code, out = self.q(root, "find", "books")
+            self.assertEqual(code, 0)
+            self.assertIn("# target/full knowledge graph, built at 1bbaf19", out)
+            self.assertIn("BooksController.cs", out)
+
+    def test_info_names_the_target_commit(self):
+        code, out = self.q(self.art, "info")
+        self.assertIn("target/full: knowledge; built at 1bbaf19", out)
