@@ -274,18 +274,43 @@ def problems(repo, subs, returned, since):
     return out
 
 
+def signed_off_on_merge(repo, pr_ref):
+    """True when the PR that landed the return (`pr: owner/repo#N`) merged with an approving review by a sign-off
+    approver on its final head: the sign-off it was `requested` for happened, and the return written before the
+    review can't say so (M7, adopt#4: #28 was approved twice and merged with the sign-off check green, yet the epic
+    reopened on `human_check: requested`)."""
+    import re as _re
+    from check_signoff import approvers, approved_by, gh
+    m = _re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", str(pr_ref or ""))
+    if not m or m.group(1).lower() != repo.lower():
+        return False
+    try:
+        pr = gh(f"repos/{repo}/pulls/{m.group(2)}") or {}
+        if not pr.get("merged_at"):
+            return False
+        logins = approvers(subprocess.run(["git", "show", "HEAD:.migration/profile.yaml"], capture_output=True,
+                                          text=True).stdout)
+        reviews = gh(f"repos/{repo}/pulls/{m.group(2)}/reviews?per_page=100") or []
+        return bool(approved_by(reviews, logins, pr["head"]["sha"]))
+    except (SystemExit, KeyError, ValueError, TypeError):
+        return False
+
+
 def human_check_problems(repo, subs, current):
     """ADR-0036: a slice epic closes only once its acceptance return's human check is `passed` (ADR-0050: the
     orchestrator's `acceptance` block, or a retired Slice Coordinator's return). A requested, deferred or
-    failed check under the epic keeps it open (no acceptance return: nothing to check)."""
+    failed check under the epic keeps it open (no acceptance return: nothing to check), except a `requested` one
+    whose PR merged with an approver's approving review: that review is the sign-off (signed_off_on_merge)."""
     from check_signoff import acceptance
     numbers = {f"{repo}#{s['number']}" for s in subs}
     out = []
-    for path, doc in sorted(current.items()):
-        doc = acceptance(doc)               # the orchestrator's acceptance block, or a retired coordinator's
+    for path, whole in sorted(current.items()):
+        doc = acceptance(whole)             # the orchestrator's acceptance block, or a retired coordinator's
         if not doc or doc.get("issue") not in numbers:
             continue
         check = doc.get("human_check")
+        if check == "requested" and signed_off_on_merge(repo, (whole or {}).get("pr") or doc.get("pr")):
+            continue
         if check != "passed":
             extra = (f", due {doc.get('human_check_due')}, tracked in {doc.get('human_check_issue')}"
                      if check == "deferred" else "")
