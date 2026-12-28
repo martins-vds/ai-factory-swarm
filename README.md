@@ -230,6 +230,7 @@ Every file in [`tools/`](tools/) is listed here (`tests/test_docs.py` checks it)
 
 - `afs-run`: run a gate once, keep the full log, show a summary
 - `afs-mutation`: mutation testing on changed code
+- `afs-crap`: the C# CRAP gate: crap4csharp on the C# files this branch changed, one run per project (ADR-0011 amendment; `crap4csharp --changed` sees only uncommitted files)
 - `afs-test-health`: how much the tests lean on mocks and internals, and how often production changes edit existing tests (report-only; test-trust plan)
 - `afs-refactor-ticket`: plans a periodic behaviour-preserving refactor of the slice that has gone longest without one (the module with the most private helpers); the monthly AFS refactor workflow proposes it as a PR, and the tests it had to change show on the dashboard (ADR-0072)
 - `afs-worker`: a local worker, a controller loop that reconciles `afs:worker:local` tickets (desired state, lease labels) with its session records and processes (actual state), running each session in Copilot CLI's local sandbox (ADR-0081); ships as a release archive run in its own uv venv, never installed in targets (ADR-0080, docs/local-workers.md)
