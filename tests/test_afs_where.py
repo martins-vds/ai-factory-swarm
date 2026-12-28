@@ -30,6 +30,33 @@ class Where(unittest.TestCase):
             self.assertEqual(aw.where(role, {})[0], "local")
 
 
+class WhereByHand(unittest.TestCase):
+    """WSL (adopt ABW-303): asked by hand outside a session, afs-where said `local` for a Migrator on an ARM machine
+    whose SQL Server image can't run there. Now it runs the orchestrator's check itself."""
+
+    def test_unset_means_it_checks_this_machine(self):
+        from unittest import mock
+        with mock.patch.object(aw, "probe", return_value=("unavailable", "db: no linux/arm64 build")):
+            place, why = aw.where("afs-migrator", {})
+        self.assertEqual(place, "cloud")
+        self.assertIn("db: no linux/arm64 build", why)
+        with mock.patch.object(aw, "probe", return_value=("ok", "the test services' images run on this machine")):
+            self.assertEqual(aw.where("afs-migrator", {}), ("local", "checked here: the test services' images run on "
+                                                                   "this machine"))
+        with mock.patch.object(aw, "probe", side_effect=AssertionError("a session's answer needs no probe")):
+            self.assertEqual(aw.where("afs-migrator", {"AFS_LOCAL_SERVICES": "ok"})[0], "local")
+            self.assertEqual(aw.where("afs-auditor", {})[0], "local")
+
+    def test_the_probe_without_a_profile_or_docker(self):
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        self.assertEqual(aw.probe(d)[0], "ok")
+        (pathlib.Path(d) / ".migration").mkdir()
+        (pathlib.Path(d) / ".migration/profile.yaml").write_text("{}")
+        with mock.patch("shutil.which", return_value=None):
+            self.assertEqual(aw.probe(d), ("unavailable", "docker isn't on the PATH"))
+
+
 class GatesSkip(unittest.TestCase):
     def run_gates(self, env_extra):
         d = pathlib.Path(tempfile.mkdtemp())
