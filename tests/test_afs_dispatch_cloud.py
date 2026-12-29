@@ -19,6 +19,8 @@ if a[:2] == ["repo", "view"]:
     print("o/r")
 elif path == "repos/o/r":
     print(json.dumps({"default_branch": "main"}))
+elif path.startswith("repos/o/r/issues/70/sub_issues?") and os.environ.get("EXISTING"):
+    print(json.dumps([{"number": 84, "id": 9084, "title": os.environ["EXISTING"], "state": "open"}]))
 elif path == "repos/o/r/issues" and "POST" in a:
     print(json.dumps({"number": 81, "id": 9081}))
 elif path.startswith("repos/o/r/pulls?"):
@@ -39,8 +41,8 @@ class DispatchCloud(unittest.TestCase):
         (self.d / "gh").chmod(0o755)
         self.log = self.d / "gh.log"
 
-    def run_d(self, *args):
-        env = dict(os.environ, PATH=f"{self.d}:{os.environ['PATH']}", GH_LOG=str(self.log))
+    def run_d(self, *args, **extra):
+        env = dict(os.environ, PATH=f"{self.d}:{os.environ['PATH']}", GH_LOG=str(self.log), **extra)
         r = subprocess.run([sys.executable, str(ROOT / "tools/afs-dispatch-cloud"), *args], capture_output=True,
                            text=True, env=env, cwd=self.d)
         calls = [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -68,6 +70,19 @@ class DispatchCloud(unittest.TestCase):
         self.assertEqual(link["data"], {"sub_issue_id": 9081})
         assign = next(c for c in calls if c["argv"][1] == "repos/o/r/issues/81/assignees")
         self.assertEqual(assign["data"]["agent_assignment"]["base_branch"], "feature")
+
+    def test_a_retry_after_a_partial_failure_reuses_the_ticket(self):
+        # M7: a 502 on the sub-issue POST came after GitHub had created and linked adopt#84
+        body = self.d / "body.md"
+        body.write_text("Characterize the write flows.\n\nAFS-SCOPE: .migration/characterization/\n")
+        r, calls = self.run_d("afs-characterizer", "--parent", "70", "--title", "Characterize writes",
+                              "--body-file", str(body), EXISTING="Characterize writes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        posts = [c["argv"][1] for c in calls if "POST" in c["argv"]]
+        self.assertNotIn("repos/o/r/issues", posts)                       # no second ticket
+        self.assertNotIn("repos/o/r/issues/70/sub_issues", posts)         # already linked
+        self.assertIn("repos/o/r/issues/84/assignees", posts)
+        self.assertIn("#84 already exists for this title", r.stdout)
 
     def test_an_issue_copilot_already_has_is_refused_with_the_sub_issue_command(self):
         r, calls = self.run_d("afs-migrator", "--issue", "131")

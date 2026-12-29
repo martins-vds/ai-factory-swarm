@@ -46,6 +46,19 @@ def gh(path, method="GET", data=None):
     return json.loads(r.stdout) if r.stdout.strip() else {}
 
 
+def existing_ticket(repo, parent, title):
+    """(issue, linked): an open issue with this exact title, already a sub-issue of `parent` or among the newest
+    issues, so a retry after a failed call doesn't open a second ticket (M7: a 502 on the sub-issue POST came after
+    GitHub had created and linked adopt#84)."""
+    for i in gh(f"repos/{repo}/issues/{parent}/sub_issues?per_page=100") or []:
+        if i.get("title") == title and i.get("state") == "open":
+            return i, True
+    for i in gh(f"repos/{repo}/issues?state=open&sort=created&direction=desc&per_page=30") or []:
+        if i.get("title") == title and "pull_request" not in i:
+            return i, False
+    return None, False
+
+
 WRITERS = {"afs-characterizer", "afs-migrator", "afs-specialist-migrator"}
 
 
@@ -159,8 +172,13 @@ def main(argv=None):
         inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
         scope_ok(role, a.title, body)
         map_ok(role, repo)
-        issue = gh(f"repos/{repo}/issues", "POST", {"title": a.title, "body": body})
-        gh(f"repos/{repo}/issues/{a.parent}/sub_issues", "POST", {"sub_issue_id": issue["id"]})
+        issue, linked = existing_ticket(repo, a.parent, a.title)
+        if issue:
+            print(f"afs-dispatch-cloud: #{issue['number']} already exists for this title; using it, not a second one")
+        else:
+            issue = gh(f"repos/{repo}/issues", "POST", {"title": a.title, "body": body})
+        if not linked:
+            gh(f"repos/{repo}/issues/{a.parent}/sub_issues", "POST", {"sub_issue_id": issue["id"]})
         number = issue["number"]
         print(f"afs-dispatch-cloud: opened #{number} under #{a.parent}")
     else:
