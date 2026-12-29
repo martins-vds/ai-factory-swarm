@@ -171,6 +171,26 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual(aw.parse_ticket("x", "Tighten the spec"), (None, None, None))
         self.assertEqual(aw.parse_ticket("**Ticket:** `HM-1`", "ABW-306: t")[0], "HM-1")     # the body still wins
 
+    def test_the_session_folder_is_allowed_unless_paths_already_are(self):
+        # M7 adopt#83: in an untrusted folder the CLI denied awk's `/^sha:/{print $2}` as a path
+        cmd = aw.with_session_dir(["copilot", "--agent=x", "--allow-all-tools", "-p", "go"], "/w/s")
+        self.assertEqual(cmd[:2], ["copilot", "--add-dir=/w/s"])
+        self.assertEqual(aw.with_session_dir(["copilot", "--allow-all-paths", "-p", "go"], "/w/s"),
+                         ["copilot", "--allow-all-paths", "-p", "go"])
+        self.assertEqual(aw.with_session_dir(["copilot", "--add-dir", "/x", "-p", "go"], "/w/s")[1:3], ["--add-dir", "/x"])
+        self.assertEqual(aw.with_session_dir(["my-agent", "-p", "go"], "/w/s"), ["my-agent", "-p", "go"])
+
+    def test_hooks_ran_reads_the_hooks_own_records(self):
+        import time as _t
+        with tempfile.TemporaryDirectory() as d:
+            start = _t.time() - 5
+            self.assertFalse(aw.hooks_ran(d, start))                       # PR #97: no cost, no finish check
+            rec = pathlib.Path(d, ".migration/evidence/finish-check")
+            rec.mkdir(parents=True)
+            (rec / "s1.json").write_text("[]")
+            self.assertTrue(aw.hooks_ran(d, start))
+            self.assertFalse(aw.hooks_ran(d, _t.time() + 60))              # an older record doesn't count
+
     def test_a_title_tickets_role_comes_from_the_plan(self):
         with tempfile.TemporaryDirectory() as d:
             plan = pathlib.Path(d, ".migration/plan")
