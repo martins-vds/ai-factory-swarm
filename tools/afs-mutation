@@ -638,6 +638,31 @@ def main():
                   len(groups), selection, runners[paths[0]])
 
 
+LOC = re.compile(r"^(?P<file>[^:\s]+\.cs):(?P<line>\d+) String\b")
+
+
+def equivalence_hint(loc):
+    """Why a C# string survivor is probably equivalent, so no test or spec case can kill it, or None. Two patterns
+    the M7 adopt spec-mutation run showed (adopt#71); a hint to check, never a kill:
+    * the string is an exception's message: `: base("...")` or `...Exception("...")` (no response carries it);
+    * it is added to `ContentTypes` in a result class that overrides `ExecuteResultAsync`, which never reads them."""
+    m = LOC.match(loc)
+    if not m:
+        return None
+    try:
+        lines = pathlib.Path(m["file"]).read_text(encoding="utf-8", errors="ignore").splitlines()
+        code = lines[int(m["line"]) - 1]
+    except (OSError, IndexError):
+        return None
+    text = "\n".join(lines)
+    if re.search(r':\s*base\(\s*\$?"|\w*Exception\(\s*\$?"', code) and re.search(r"class\s+\w+[^{;]*?:\s*\w*Exception\b", text):
+        return "probably equivalent: an exception's message, which no response carries"
+    if ("ContentTypes.Add(" in code and re.search(r"override\s+[\w<>\s]*ExecuteResultAsync\b", text)
+            and "base.ExecuteResultAsync" not in text):     # calling the base still reads ContentTypes (WSL)
+        return "probably equivalent: ContentTypes of a result whose own ExecuteResultAsync never reads them"
+    return None
+
+
 def finish(a, gate, counts, threshold, paths, base, jobs, selection, runner):
     """The score, the result line and the survivors file, for every driver alike (ADR-0100)."""
     killed, survived, skipped, locations, diffs = counts
@@ -657,7 +682,8 @@ def finish(a, gate, counts, threshold, paths, base, jobs, selection, runner):
               f"files={len(paths)} base={base}")
     print(f"  tests: {selection}; runner for {paths[0]}: {runner[:300]}")
     for loc in locations[:30]:
-        print(f"  survived: {loc}")
+        hint = equivalence_hint(loc)
+        print(f"  survived: {loc}" + (f"  ({hint})" if hint else ""))
     write_survivors(locations, score, threshold, killed, survived, base, diffs, suffix=".spec" if a.spec else "")
     if a.spec:
         return 0
@@ -698,7 +724,8 @@ def write_survivors(locations, score, threshold, killed, survived, base, diffs=N
              f"{'spec case (Characterizer)' if suffix == '.spec' else 'test'} that fails on it, or simplify the code "
              "if it is equivalent. The diff under each line is the change mutmut made.", ""]
     for loc in locations:
-        lines.append(f"- `{loc}`")
+        hint = equivalence_hint(loc)
+        lines.append(f"- `{loc}`" + (f": {hint}" if hint else ""))
         if (diffs or {}).get(loc):
             lines += ["", "  ```diff"] + [f"  {ln}" for ln in diffs[loc].splitlines()] + ["  ```", ""]
     if not locations:
