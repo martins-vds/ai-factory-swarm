@@ -10,7 +10,8 @@ counted the moment it ships:
   * every afs:/wayfinder: label                                   ← the repo's labels (GitHub)
 
 The evidence is what the repo kept:
-  * every version of every return file and ledger entry in git history (a status passed through counts);
+  * every version of every return file and ledger entry in git history (a status passed through counts), and the
+    returns agent drills committed, kept under `.migration/evidence/drills/` (afs-drill --evidence);
   * run journals (`.migration/evidence/runs/*.md`, all versions): a row whose command runs a harness tool,
     with its exit code;
   * agent sessions: the session hook's committed record (`.migration/costs/*.json`) lists the `AFS-TOOL`
@@ -303,7 +304,8 @@ def main(argv=None):
         out.append(f"- {mark} {text}")
         paths[key] = {"ok": ok, "text": text}
 
-    returns = history(".migration/returns")
+    # an agent drill's return is kept under evidence/drills (afs-drill --evidence): its branch is gone after the drill
+    returns = history(".migration/returns") + [r for r in history(".migration/evidence/drills") if r.get("role")]
     ledger = history(".migration/ledger")
     out.append("## Agent roles (a committed return file)\n")
     if u.get("retired"):

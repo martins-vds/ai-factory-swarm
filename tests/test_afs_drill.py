@@ -168,6 +168,36 @@ class DispatchClockTest(unittest.TestCase):
         self.assertTrue(res["caught"])
 
 
+class DrillEvidenceTest(unittest.TestCase):
+    def test_an_agent_drills_return_is_kept_for_coverage(self):
+        with tempfile.TemporaryDirectory() as ev:
+            d = drill.Drill.__new__(drill.Drill)
+            f = ".migration/returns/DRILL-04.afs-verifier.yaml"
+            d.repo, d.timeout, d.poll, d.branch, d.default = "o/r", 5, 0, "afs-drill/x", "main"
+            d.spec = {"id": "verifier-gate-cannot-run", "ops": [], "trigger": "agent", "agent": "afs-verifier",
+                      "issue": "i", "expect": {"return_values": {f: {"verdict": ["blocked"]}}}}
+            d.pr = d.base = d.issue = d.agent_branch = None
+            d.evidence_dir = ev
+
+            def fake_gh(path, *args, data=None, raw=False):
+                if path.endswith("/issues"):
+                    return {"number": 9}
+                if "/pulls?state=all" in path:
+                    return [{"number": 10, "title": "Verify", "head": {"ref": "copilot/x"}}]
+                if path.endswith("/files?per_page=100"):
+                    return [{"filename": f}]
+                if "/contents/" in path:
+                    return "role: afs-verifier\nticket: DRILL-04\nverdict: blocked\n"
+                return {}
+            with mock.patch.object(drill, "gh", side_effect=fake_gh), \
+                    mock.patch.object(drill.Drill, "make_branch", return_value=("s", [])), \
+                    mock.patch.object(drill.time, "sleep"):
+                res = d.run_agent("s")
+            self.assertTrue(res["caught"])
+            kept = pathlib.Path(ev, "verifier-gate-cannot-run", "DRILL-04.afs-verifier.yaml")
+            self.assertIn("verdict: blocked", kept.read_text())
+
+
 class DrillDataTest(unittest.TestCase):
     def test_drills_are_well_formed(self):
         tools = {p.name for p in (ROOT / "tools").iterdir()}

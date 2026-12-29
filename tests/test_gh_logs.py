@@ -88,5 +88,15 @@ class LeaseLabelTest(unittest.TestCase):
         self.assertFalse(harness_coverage.LEASE.match("afs:claimed"))
 
 
+class StackPacksMissingProfileTest(unittest.TestCase):
+    def test_a_missing_profile_is_a_message_not_a_traceback(self):
+        import subprocess as sp
+        tool = pathlib.Path(__file__).resolve().parent.parent / "tools" / "stack_packs.py"
+        r = sp.run([sys.executable, str(tool), "--profile", "/no/such/profile.yaml"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("can't read /no/such/profile.yaml", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

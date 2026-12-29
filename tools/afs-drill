@@ -281,6 +281,7 @@ class Drill:
         self.pr = None
         self.issue = None
         self.agent_branch = None
+        self.evidence_dir = None
 
     def make_branch(self, start):
         tmp = tempfile.mkdtemp(prefix="afs-drill-")
@@ -360,6 +361,14 @@ class Drill:
                 contents[f] = gh(f"repos/{self.repo}/contents/{f}?ref={self.agent_branch}",
                                  "-H", "Accept: application/vnd.github.raw", raw=True)
         caught, evidence = judge_agent(spec["expect"], files, contents)
+        # the agent's branch is deleted at cleanup: keep the returns it committed where coverage reads them (M7: the
+        # Verifier's first changes-required and blocked lived only on drill branches and never counted)
+        if self.evidence_dir:
+            for f in spec["expect"].get("return_values") or {}:
+                if f in contents:
+                    dest = pathlib.Path(self.evidence_dir) / spec["id"] / pathlib.PurePosixPath(f).name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(contents[f], encoding="utf-8")
         return {"id": spec["id"], "caught": caught, "evidence": evidence, "changed": changed, "runs": [],
                 "pr": self.pr}
 
@@ -438,6 +447,8 @@ def main(argv=None):
     ap.add_argument("--drills", default=str(HERE / "drills.json"))
     ap.add_argument("--timeout", type=int, default=2400)
     ap.add_argument("--out")
+    ap.add_argument("--evidence", help="keep each agent drill's committed return here (commit it: harness_coverage "
+                                       "reads .migration/evidence/drills/)")
     a = ap.parse_args(argv)
     drills = load(a.drills)
     if a.only:
@@ -455,6 +466,7 @@ def main(argv=None):
     results = []
     for spec in drills:
         d = Drill(a.repo, spec, pathlib.Path.cwd(), max(a.timeout, spec.get("timeout", 0)))
+        d.evidence_dir = a.evidence
         try:
             res = d.run()
         except NotApplicable as e:

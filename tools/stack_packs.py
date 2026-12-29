@@ -116,7 +116,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=main.__doc__)
     ap.add_argument("--profile", default=".migration/profile.yaml")
     a = ap.parse_args(argv)
-    packs, unmatched = select_packs(yaml.safe_load(pathlib.Path(a.profile).read_text(encoding="utf-8")) or {})
+    try:
+        profile = yaml.safe_load(pathlib.Path(a.profile).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as e:    # M7: a missing profile was a traceback, not a message
+        print(f"stack_packs: can't read {a.profile}: {e}", file=sys.stderr)
+        return 2
+    packs, unmatched = select_packs(profile)
     for p in packs:
         print(f"{p['stack']} ({p.get('layer', 'given')}, {'+'.join(p['_sides']) or 'skills only'})")
     for side, sts in unmatched.items():
@@ -127,4 +132,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     import afs_trace
-    afs_trace.run(main)
+    afs_trace.run(main, verdict=False)   # a report; stack_gaps.py --strict is the gate on what the packs leave out
