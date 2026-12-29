@@ -113,7 +113,9 @@ tables:                                # load order: parents before children
    Characterize legacy stored procedures or reports the target replaces (`afs-evidence`).
 7. **Ledger.**
    - One `kind: data` entry per table or table group, `verification: differential`.
-   - Evidence: the reconciliation report, plus the invariant tests.
+   - Evidence: the reconciliation report, plus the invariant tests. CI checks the report: a `differential`
+     entry fails validation unless a cited report's result line shows `mismatched_tables=0` and, when the
+     profile pins the snapshot (`data.snapshot_pin`), the same `snapshot=` fingerprint.
 8. **Rehearsal.** The run is repeatable from a fresh snapshot with the same commands. Say so in the
    evidence, with the snapshot's `taken_at` and the manifest's counts.
 

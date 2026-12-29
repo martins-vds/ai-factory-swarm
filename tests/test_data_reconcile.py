@@ -76,6 +76,19 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(dr.main(["reconcile", "--snapshot", str(self.snap), "--target", str(self.tgt),
                                   "--mapping", self.mapping_file()]), 0)
 
+    def test_the_report_carries_the_result_with_the_snapshots_fingerprint(self):
+        # M7: a `differential` ledger entry cites the report, so the report holds the proof and which snapshot
+        report = pathlib.Path(self.tmp.name) / "evidence/data/T.md"
+        dr.main(["reconcile", "--snapshot", str(self.snap), "--target", str(self.tgt),
+                 "--mapping", self.mapping_file(), "--report", str(report)])
+        fp = dr.fingerprint(json.loads((self.snap / "manifest.json").read_text()))
+        self.assertIn(f"mismatched_tables=0 snapshot={fp}", report.read_text())
+        doc = json.loads((self.snap / "manifest.json").read_text())
+        doc["taken_at"] = "later"
+        self.assertEqual(dr.fingerprint(doc), fp, "the content, not the export time")
+        doc["tables"]["CARGO"]["sha256"] = "0" * 64
+        self.assertNotEqual(dr.fingerprint(doc), fp)
+
     def mapping_file(self):
         import yaml
         p = pathlib.Path(self.tmp.name) / "mapping.yaml"

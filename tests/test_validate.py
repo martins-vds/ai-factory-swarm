@@ -697,3 +697,36 @@ class EnricherNamesTest(unittest.TestCase):
         validate.check_enrichers("p.yaml", {"graph": {"enrich": {"target": ["azure-function"]}}}, errors)
         self.assertEqual(len(errors), 1)
         self.assertIn("azure-function", errors[0])
+
+
+class DifferentialTest(unittest.TestCase):
+    """M7 stand-in bookcatalog-data: `verification: differential` must cite a passing reconciliation report, on the
+    pinned snapshot when there is a pin. CI never has the production data, so the report is the check."""
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+
+    def errors(self, report=None, pin=None, evidence=None):
+        if report is not None:
+            p = self.root / ".migration/evidence/data/BCD-102.md"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("# Data reconciliation\n\n" + report + "\n")
+        doc = {"verification": "differential",
+               "evidence": evidence if evidence is not None else [".migration/evidence/data/BCD-102.md"]}
+        errs = []
+        validate_mod.check_differential(self.root, "ledger/catalog.localdb.yaml", doc,
+                                    {"data": {"snapshot_pin": pin}} if pin else {}, errs)
+        return errs
+
+    def test_differential_needs_a_passing_report_on_the_pinned_snapshot(self):
+        ok = "AFS-RESULT gate=data-reconcile tables=1 rows=7 mismatched_tables=0 snapshot=" + "a" * 64
+        self.assertEqual(self.errors(ok), [])
+        self.assertEqual(self.errors(ok, pin="a" * 64), [])
+        self.assertIn("pinned snapshot", self.errors(ok, pin="b" * 64)[0])
+        self.assertIn("mismatched_tables=1", self.errors(ok.replace("tables=0", "tables=1"))[0])
+        self.assertIn("needs a committed reconciliation report", self.errors(evidence=["tests/T.cs::X"])[0])
+        errs = []
+        validate_mod.check_differential(self.root, "x", {"verification": "spec-derived"}, {}, errs)
+        self.assertEqual(errs, [], "other verifications are not this rule's")

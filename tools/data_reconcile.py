@@ -105,6 +105,14 @@ def read_table(folder, table, null_marker):
     return header, rows
 
 
+def fingerprint(doc):
+    """The snapshot's identity: sha256 over its tables' `name:sha256` lines, sorted. It changes when any table's
+    content does, and not with the manifest's formatting or `taken_at`. The profile's `data.snapshot_pin` holds it,
+    and a reconciliation report records it, so a `differential` ledger entry is tied to the pinned data (M7)."""
+    lines = "".join(f"{t}:{(m or {}).get('sha256', '')}\n" for t, m in sorted((doc.get("tables") or {}).items()))
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
 def check_snapshot(snapshot):
     doc = manifest(snapshot)
     problems = []
@@ -324,7 +332,8 @@ def main(argv=None):
             doc, problems = check_snapshot(a.dir)
             for p in problems:
                 print(f"::error::snapshot {p}")
-            print(f"AFS-RESULT gate=data-snapshot tables={len(doc['tables'])} problems={len(problems)}")
+            print(f"AFS-RESULT gate=data-snapshot tables={len(doc['tables'])} problems={len(problems)} "
+                  f"snapshot={fingerprint(doc)}")
             return 1 if problems else 0
         mapping = yaml.safe_load(pathlib.Path(a.mapping).read_text(encoding="utf-8")) or {}
         doc, problems = check_snapshot(a.snapshot)
@@ -336,16 +345,19 @@ def main(argv=None):
     except DataError as e:
         print(f"::error::{e}")
         return 1
-    text = render(results, doc)
+    bad = [x for x in results if x["problems"]]
+    rows = sum(x.get("rows", (0, 0))[0] for x in results)
+    result = (f"AFS-RESULT gate=data-reconcile tables={len(results)} rows={rows} mismatched_tables={len(bad)} "
+              f"snapshot={fingerprint(doc)}")
+    # the report carries the result line: it is the committed evidence a `differential` ledger entry cites
+    text = render(results, doc) + f"\n{result}\n"
     if a.report:
         pathlib.Path(a.report).parent.mkdir(parents=True, exist_ok=True)
         pathlib.Path(a.report).write_text(text, encoding="utf-8")
-    print(text)
-    bad = [x for x in results if x["problems"]]
+    print(text.rstrip("\n").rsplit("\n", 1)[0])
     for x in bad:
         print(f"::error::{x['table']}: {'; '.join(x['problems'])}")
-    rows = sum(x.get("rows", (0, 0))[0] for x in results)
-    print(f"AFS-RESULT gate=data-reconcile tables={len(results)} rows={rows} mismatched_tables={len(bad)}")
+    print(result)
     return 1 if bad else 0
 
 
