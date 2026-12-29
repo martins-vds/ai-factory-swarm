@@ -28,6 +28,8 @@ The default agent command uses only options in GitHub's Copilot CLI command refe
 sandbox for this session only), `--agent=AGENT` (a custom agent), `--allow-all-tools` (required for non-interactive
 mode), `--no-ask-user` (no pausing for input), `--log-dir` and `-p`. `{agent}` is the ticket's declared role, which
 must exist as `.github/agents/<role>.agent.md` in the clone; `{log_dir}` is the session's own log folder.
+The worker adds `--add-dir=<session folder>` to a `copilot` command that allows no paths, and runs it with
+`COPILOT_ALLOW_ALL=true` so the CLI trusts the folder and runs the target's hooks (M7 adopt#83, #97).
 
 A ticket is an open issue labelled `afs:worker:local` without `afs:claimed`, `afs:delivered` or `afs:handoff`.
 The claim and the lease are labels: `afs:claimed` and `afs:lease:<worker-id>:<YYYYMMDDTHHMMZ>`. Among the lease
@@ -621,10 +623,18 @@ def run_session(record_path):
                                       ("AFS_SESSION_TOKEN", rec.get("session_token") or ""),
                                       ("AFS_LOCAL_SERVICES", setup.get("services", "")))
                     if v})
+        # trust the session folder, or the CLI skips the target's hooks (finish check, cost, rtk) without a word
+        # outside its stderr (M7 #97). --allow-all-tools is already given, so this widens no tool permission.
+        env.setdefault("COPILOT_ALLOW_ALL", "true")
+        started = time.time()
         r = subprocess.run(rec["command"], cwd=ws, env=env)
     finally:
         subprocess.run(setup["down"], cwd=ws)
     add_copilot_summary(ws, logs / "session.log")
+    if (ws / ".github/hooks").is_dir() and not hooks_ran(ws, started):
+        print("::error::afs-worker session: the target's hooks wrote no finish-check or cost record: the CLI "
+              "skipped .github/hooks (an untrusted folder?), so this session ran without the finish check",
+              flush=True)
     finish = commit_session_records(ws, rec["branch"], rec["ticket"])
     print(f"afs-worker session: {finish}", flush=True)
     print(f"afs-worker session: {push_cost_records(ws)}", flush=True)
@@ -857,6 +867,27 @@ def copilot_session_log(workspace, since, home=None):
         if ws in head and (best is None or mtime > best[0]):
             best = (mtime, log)
     return best[1] if best else None
+
+
+def with_session_dir(command, ws):
+    """Copilot CLI's command with the session folder allowed (`--add-dir`), unless the command already allows
+    paths. In a folder outside `trustedFolders` the CLI judges any shell word starting with `/` a path to approve,
+    and with --no-ask-user nobody can (M7 adopt#83: awk's `/^sha:/{print $2}` was "denied, no one to approve")."""
+    if not command or pathlib.Path(command[0]).name not in ("copilot", "copilot.exe"):
+        return command
+    if any(c == "--allow-all-paths" or c == "--add-dir" or c.startswith("--add-dir=") for c in command):
+        return command
+    return [command[0], f"--add-dir={ws}", *command[1:]]
+
+
+def hooks_ran(ws, since):
+    """Whether the target's session hooks wrote anything (the finish check's or the cost hook's record) since the
+    session started. In an untrusted folder the CLI skips `.github/hooks` and says so only on its stderr (M7 #97)."""
+    for sub in OWN_RECORDS:
+        d = pathlib.Path(ws) / sub
+        if d.is_dir() and any(f.stat().st_mtime >= since for f in d.glob("*.json")):
+            return True
+    return False
 
 
 def record_stopped_session(rec):
@@ -1110,7 +1141,8 @@ class Worker:
                   f"push `{rec['branch']}` and open a PR against `{rec['base']}` that names issue #{rec['number']}. "
                   "Never change issue labels.")
         command = [part.replace("{agent}", rec.get("role") or "").replace("{log_dir}", str(logs))
-                   .replace("{prompt}", prompt) for part in self.cfg["agent_command"]]
+                   .replace("{workspace}", str(ws)).replace("{prompt}", prompt) for part in self.cfg["agent_command"]]
+        command = with_session_dir(command, ws)
         if self.cfg["sandbox"] == "sbx":
             command = ["sbx", "run", "--workspace", str(ws), "--"] + command
         elif self.cfg["sandbox"] in UNSANDBOXED:
