@@ -103,6 +103,15 @@ class FlakyTest(unittest.TestCase):
         gh2 = FakeGitHub(issues=[existing])
         self.assertEqual(fl.tickets("o/t", flakes[:1], call=gh2), ["comment #5: t::a"])
         self.assertEqual(fl.tickets("o/t", flakes, dry_run=True, call=FakeGitHub()), ["open: t::a", "open: t::b"])
+        # WSL: a dry run after a live one printed "open" for both; it reads the issues and only skips the writes
+        dry = FakeGitHub(issues=[existing], comments={5: [{"body": "Flaky again:\n- run 7"}]})
+        self.assertEqual(fl.tickets("o/t", flakes, dry_run=True, call=dry), ["open: t::b"])
+        self.assertFalse([c for c in dry.calls if c[0] == "POST"])
+
+    def test_the_hint_isnt_only_for_browsers(self):
+        body = fl.issue_body({"id": "X.Tests.T", "evidence": "run 1"})
+        self.assertIn("poll until it's ready", body)
+        self.assertIn("Playwright", body)
 
     def test_the_same_test_from_a_record_and_from_ci_is_one_issue(self):
         flakes = [{"id": "t::a", "source": "agent", "evidence": "LL-03"}, {"id": "t::a", "source": "CI", "evidence": "run 7"}]
