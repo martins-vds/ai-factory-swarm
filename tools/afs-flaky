@@ -90,15 +90,22 @@ def ci_flakes(repo, days, call=api, read_log=None):
             for job in jobs:
                 if job.get("conclusion") != "failure" or job["name"] not in passed:
                     continue
+                unread = False
                 try:
                     log = read_log(repo, job["id"]) or ""
                 except (LogError, RuntimeError) as e:
                     print(f"::warning::afs-flaky: job {job['id']}'s log couldn't be read ({e}); no test ids from it",
                           file=sys.stderr)
-                    log = ""
+                    log, unread = "", True
                 text = log if isinstance(log, str) else ""
                 tests = sorted({m.group(1) for rx in (FAILED_TEST, FAILED_DOTNET) for m in rx.finditer(text)})
                 where = f"{run.get('name')} › {job['name']} on `{run['head_sha'][:7]}`"
+                if not tests and not unread and text:
+                    # a log that names no failed test: not a flaky test. A gate that reads outside state (a ruling,
+                    # a review, the tickets) passes on a re-run once that state changes (M7 adopt#95, #88)
+                    print(f"afs-flaky: {where}: failed on attempt {attempt} without a failed test in its log; "
+                          f"not a test flake, not filed")
+                    continue
                 for test in tests or [f"job: {run.get('name')} › {job['name']}"]:
                     out.append({"id": test, "source": "CI re-run",
                                 "evidence": f"{where}: failed on attempt {attempt} ({job.get('html_url', '')}), "
