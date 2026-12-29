@@ -304,7 +304,7 @@ class SupersededReturnTest(unittest.TestCase):
             "commit", "-q", "--allow-empty", "-m", "base")
         git(self.repo, "checkout", "-q", "-b", "copilot/work")
 
-    def commit(self, text, session_record=True):
+    def commit(self, text, session_record=True, finish_check=True):
         path = self.repo / self.PATH
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -313,6 +313,10 @@ class SupersededReturnTest(unittest.TestCase):
             record = self.repo / f".migration/costs/session-{self.sessions}.json"
             record.parent.mkdir(parents=True, exist_ok=True)
             record.write_text("{}", encoding="utf-8")
+            if finish_check:
+                check = self.repo / f".migration/evidence/finish-check/session-{self.sessions}.json"
+                check.parent.mkdir(parents=True, exist_ok=True)
+                check.write_text("[]", encoding="utf-8")
         git(self.repo, "add", "-A")
         git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "return")
 
@@ -419,6 +423,15 @@ class SupersededReturnTest(unittest.TestCase):
         self.assertEqual(crc.added_session_records("main", str(self.repo)), [])
         self.commit(RETURN.replace("#22", "#22 "), session_record=True)
         self.assertEqual(crc.added_session_records("main", str(self.repo)), [".migration/costs/session-1.json"])
+
+    def test_an_agent_pr_with_a_cost_record_but_no_finish_check_fails(self):
+        # M7 adopt#83: the worker committed only the cost record; the hooks' finish-check proof was lost
+        self.commit(RETURN, finish_check=False)
+        result = self.actions_event_result(self.revision("HEAD"), self.revision("main"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no finish-check record", result.stdout)
+        self.assertEqual(crc.added_finish_checks("main", str(self.repo)), [])
+        self.assertIsNone(crc.session_record_problem(["c.json"]), "None skips the finish-check rule")
 
     def test_a_changed_or_billing_file_is_not_a_new_session_record(self):
         for name in ("billing/2026-12-18.json", "report.md"):
