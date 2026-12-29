@@ -87,13 +87,20 @@ def input_tree():
 
 
 def clean_inputs():
+    def named(paths):
+        # M7 adopt run 52576549728: the error said only "untracked execution inputs are present", after every
+        # gate had passed, and the path (crap4csharp's coverage/) had to be found from the gate logs
+        shown = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+        return f"{shown}. A gate tool left them, or the checkout isn't clean: remove them or gitignore them"
     changed = git("diff", "--name-only", "-z", "HEAD").decode().split("\0")
     # A session's own cost and finish-check records may be modified as well as new (the orchestrator's checkout, M7)
-    if any(path and not audit_output(path, AFTER_RUN + SESSION_RECORDS) for path in changed):
-        raise EvidenceError("tracked execution inputs differ from HEAD")
+    bad = [path for path in changed if path and not audit_output(path, AFTER_RUN + SESSION_RECORDS)]
+    if bad:
+        raise EvidenceError(f"tracked execution inputs differ from HEAD: {named(bad)}")
     untracked = git("ls-files", "--others", "--exclude-standard", "-z").decode().split("\0")
-    if any(path and not audit_output(path, AFTER_RUN + SESSION_RECORDS) for path in untracked):
-        raise EvidenceError("untracked execution inputs are present")
+    bad = [path for path in untracked if path and not audit_output(path, AFTER_RUN + SESSION_RECORDS)]
+    if bad:
+        raise EvidenceError(f"untracked execution inputs are present: {named(bad)}")
 
 
 def commands(profile):
@@ -286,6 +293,9 @@ def run(ticket, out):
             shutil.copyfile(survivors, out / "mutants.md")
         result.update(finished_at=now(), exit=code)
         write_result(out, result)
+    if result.get("error"):
+        # it went only to result.json, so the job log showed a failure with no reason (M7 adopt run 52576549728)
+        print(f"afs-acceptance: {result['error']}", file=sys.stderr, flush=True)
     print(f"AFS-RESULT gate=acceptance status={result['status']} commit={commit} exit={code}")
     return code
 

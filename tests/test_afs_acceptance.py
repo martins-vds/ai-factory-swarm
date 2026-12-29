@@ -362,7 +362,7 @@ class AcceptanceTest(unittest.TestCase):
         (self.repo / "src/untracked.py").write_text("value = 2\n")
         run = self.run_gates()
         self.assertNotEqual(run.returncode, 0)
-        self.assertIn("untracked execution inputs", run.stderr)
+        self.assertIn("untracked execution inputs are present: src/untracked.py", run.stderr, "the path is named")
 
     def test_a_sessions_own_untracked_records_dont_count_as_inputs(self):
         """M7: the orchestrator's hooks wrote finish-check and cost records into the clone, and verify refused."""

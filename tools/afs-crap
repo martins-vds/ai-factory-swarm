@@ -22,6 +22,10 @@ the acceptance CRAP gate passed without measuring anything (M7 drill acceptance-
 Exit 0: every project's methods are within the threshold, or no C# file changed (`reason=no-csharp-changed`).
 Exit 1: a method is over it (crap4csharp exit 2), or crap4csharp failed (exit 1: no test project, no coverage…).
 Prints `AFS-RESULT gate=crap …`.
+
+crap4csharp leaves its coverage run (`coverage/`: a .trx and coverage.cobertura.xml) in the working directory. A
+`coverage/` the run created is removed afterwards: left untracked, it failed slice acceptance's clean-inputs check
+after every gate had passed (M7 adopt, run 52576549728). One that was there before is left alone.
 """
 import argparse
 import os
@@ -108,6 +112,20 @@ def main(argv=None):
     for f in files:
         groups.setdefault(owning_project(f), []).append(f)
     over, failed = [], []
+    scratch = pathlib.Path("coverage")
+    scratch_existed = scratch.exists()
+    try:
+        measure(tool, groups, threshold, over, failed)
+    finally:
+        if not scratch_existed and scratch.is_dir():
+            shutil.rmtree(scratch, ignore_errors=True)
+    verdict = "error" if failed else "fail" if over else "pass"
+    print(f"AFS-RESULT gate=crap verdict={verdict} projects={len(groups)} files={len(files)} over={len(over)} "
+          f"errors={len(failed)} threshold={threshold if threshold is not None else 'default'} base={ref}")
+    return 1 if (over or failed) else 0
+
+
+def measure(tool, groups, threshold, over, failed):
     for project, group in sorted(groups.items(), key=lambda kv: kv[0] or ""):
         if project is None:
             print(f"afs-crap: no .csproj owns {', '.join(group)}; not measured", file=sys.stderr)
@@ -120,10 +138,6 @@ def main(argv=None):
             over.append(project)
         elif code != 0:
             failed.append(project)
-    verdict = "error" if failed else "fail" if over else "pass"
-    print(f"AFS-RESULT gate=crap verdict={verdict} projects={len(groups)} files={len(files)} over={len(over)} "
-          f"errors={len(failed)} threshold={threshold if threshold is not None else 'default'} base={ref}")
-    return 1 if (over or failed) else 0
 
 
 if __name__ == "__main__":
