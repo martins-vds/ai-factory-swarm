@@ -64,3 +64,19 @@ figures, `afs-costs verify` cross-checks them: they agree within the tolerance, 
 sessions. That is a check of the session's own figures, needing no billing token, and is weaker than a billed
 day's verdict, which still alone makes credits `verified`. Dollars are shown at GitHub's rate of one cent a
 credit.
+
+## Amendment (M7, adopt#83): the finish-check record and continuations
+
+- **Both hook records are committed.** A worker session commits its new `.migration/costs/<session>.json` and
+  `.migration/evidence/finish-check/<session>.json`, and nothing else. Before this, only the cost record reached
+  the PR, while a cloud agent's PR carries both. That matters because the PR check is to require both.
+- **A continuation works on the ticket's own branch.** When the issue's `**Base branch:**` is the ticket's own
+  branch (`local/<ticket>`), the session checks it out without creating it.
+  - The branch's open PR is the session's PR, whatever its age.
+  - Its base is what `AFS_BASE_REF` and the prompt name.
+  - "Pushed" means the head moved since launch (`start_sha`).
+  - A handoff counts only if this session's commits touched `.migration/handoffs/<ticket>.md`. Editing an
+    earlier handoff file is updating the handoff, so it counts.
+- **A session that never started is reported as one.** A `setup failed` outcome is handed off as *the session
+  never started*, with no PR attempt or handoff check. Before this, an existing branch made such a session look
+  pushed.

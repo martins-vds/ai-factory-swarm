@@ -994,15 +994,18 @@ class RealProcessTest(unittest.TestCase):
         agent = ("git -c user.email=a@a -c user.name=agent commit -q --allow-empty -m work && "
                  "git push -q origin HEAD:refs/heads/local/HM-07 && "     # the agent pushes its work...
                  "mkdir -p .migration/costs && echo '{\"session_id\": \"s1\"}' > .migration/costs/s1.json && "
-                 "echo scratch > notes.txt")                              # ...then the hook writes the record
+                 "mkdir -p .migration/evidence/finish-check && echo '{}' > .migration/evidence/finish-check/s1.json && "
+                 "echo scratch > notes.txt")                              # ...then the hooks write their records
         path, ws, logs = self.session_record(bare, ["sh", "-c", agent])
         aw.run_session(path)
         result = aw.read_json(logs / "result.json")
         self.assertEqual(result["outcome"], "ok")
-        self.assertEqual(result["finish"], "committed .migration/costs/s1.json to local/HM-07")
+        self.assertEqual(result["finish"], "committed .migration/costs/s1.json, "
+                                           ".migration/evidence/finish-check/s1.json to local/HM-07")
         files = subprocess.run(["git", "--git-dir", str(bare), "show", "--name-only", "--format=%s", "local/HM-07"],
                                capture_output=True, text=True).stdout.split()
         self.assertIn(".migration/costs/s1.json", files)
+        self.assertIn(".migration/evidence/finish-check/s1.json", files, "the finish-check record too (adopt#83)")
         self.assertNotIn("notes.txt", files, "only session records are committed")
 
     def test_without_a_pushed_branch_the_record_stays_uncommitted(self):
