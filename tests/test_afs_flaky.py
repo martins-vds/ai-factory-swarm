@@ -76,6 +76,15 @@ class FlakyTest(unittest.TestCase):
                          ["BookCatalog.Functions.Tests.BooksHttpTests.GetBook_MissingId_Returns404WithEmptyBody",
                           "BookCatalog.Tests.T.Theory(x: 1)"])
 
+    def test_a_failure_without_a_failed_test_is_not_a_test_flake(self):
+        # M7 adopt#95: the ruling gate failed, a comment was posted, and the re-run passed: outside state, not a test
+        log = "2026-12-29T10:00:00Z ruling #39 is closed but carries no ruling comment\n##[error]Process completed\n"
+        got = fl.ci_flakes("o/t", 7, call=FakeGitHub(), read_log=lambda r, j: log)
+        self.assertEqual(got, [])
+        unreadable = lambda r, j: (_ for _ in ()).throw(RuntimeError("HTTP 500"))
+        got = fl.ci_flakes("o/t", 7, call=FakeGitHub(), read_log=unreadable)
+        self.assertTrue(all(g["id"].startswith("job: ") for g in got) and got)    # no evidence either way: kept
+
     def test_runs_are_read_past_the_first_page(self):
         class Paged(FakeGitHub):
             def __call__(self, path, method="GET", body=None):
