@@ -19,7 +19,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with: {{ python-version: "{python_version}" }}
+      # ticket_guard reads return files through check_slice_returns, which needs jsonschema (bootstrap PIP_PACKAGES)
+      - run: pip install -q {pip_packages}
       - name: Reopen a ticket whose work isn't on the default branch yet
         env:
           GH_TOKEN: ${{{{ github.token }}}}
-        run: python3 .migration/harness/tools/ticket_guard.py --repo "${{{{ github.repository }}}}" --issue "${{{{ github.event.issue.number }}}}"
+        run: python .migration/harness/tools/ticket_guard.py --repo "${{{{ github.repository }}}}" --issue "${{{{ github.event.issue.number }}}}"

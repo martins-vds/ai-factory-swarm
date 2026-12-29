@@ -220,6 +220,52 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(wf.name):
                 self.assertRegex(wf.read_text(), r"(?m)^\s*permissions:", wf.name)
 
+    def test_a_tool_piped_into_tee_keeps_its_exit(self):
+        # M7: afs-refactor.yml ran `afs-refactor-ticket … | tee`, bash -e without pipefail, so the tool's exit 1 was lost
+        # and the run was green. A step that pipes a harness tool must set pipefail or read PIPESTATUS.
+        def run_blocks(text):          # templates hold {placeholders}, so read the `run:` blocks as text
+            lines = text.splitlines()
+            for i, line in enumerate(lines):
+                m = re.match(r"^(\s*)(?:- )?run: (.*)$", line)
+                if not m:
+                    continue
+                body, indent = [m.group(2)], len(m.group(1))
+                for nxt in lines[i + 1:]:
+                    if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                        break
+                    body.append(nxt)
+                yield i + 1, "\n".join(body)
+        checked = 0
+        for wf in sorted((ROOT / "templates/target").glob("*.yml")):
+            for line_no, run in run_blocks(wf.read_text()):
+                if re.search(r"harness/tools/(?:[^\n]|\\\n)*\|\s*tee\b", run):   # one command, continuations too
+                    checked += 1
+                    with self.subTest(wf.name, line=line_no):
+                        self.assertRegex(run, r"set -o pipefail|PIPESTATUS", f"{wf.name}:{line_no}")
+        self.assertGreaterEqual(checked, 3)
+
+    def test_a_workflow_installs_what_its_tools_import(self):
+        # M7: afs-refactor.yml's hand pip list lacked jsonschema, and afs-refactor-ticket exited 1 on every run
+        tools = ROOT / "tools"
+
+        def needs_jsonschema(name, seen):
+            f = tools / name
+            if name in seen or not f.is_file():
+                return False
+            seen.add(name)
+            text = f.read_text(errors="ignore")
+            if re.search(r"^\s*(?:import jsonschema|from jsonschema)|ensure\([^)]*jsonschema", text, re.M):
+                return True
+            return any(needs_jsonschema(f"{m}.py", seen) for m in set(re.findall(r"^\s*(?:import|from) (\w+)", text, re.M)))
+        for wf in sorted((ROOT / "templates/target").glob("*.yml")):
+            text = wf.read_text()
+            called = set(re.findall(r"harness/tools/([A-Za-z0-9_.-]+)", text))
+            needing = sorted(c for c in called if needs_jsonschema(c, set()))
+            if needing:
+                with self.subTest(wf.name):
+                    self.assertRegex(text, r"pip install[^\n]*(\{pip_packages\}|jsonschema)",
+                                     f"{wf.name} calls {needing}, which import jsonschema")
+
     def test_every_tool_a_workflow_calls_is_installed(self):
         # #130 shipped afs-stack-refresh.yml calling stack_refresh.py, which HARNESS_TOOLS didn't list
         called = set()
