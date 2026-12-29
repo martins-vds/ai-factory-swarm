@@ -89,6 +89,7 @@ class DispatchCloud(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("#131 already has a Copilot session", r.stderr)
         self.assertIn("--parent 131", r.stderr)
+        self.assertIn("--base <the default branch: no open PR carries its work>", r.stderr)
         r, _ = self.run_d("afs-migrator", "--issue", "139")
         self.assertIn("open PR #140, head `copilot/x`", r.stderr)
         self.assertIn("--base copilot/x", r.stderr)
