@@ -98,9 +98,12 @@ def checks_green(repo, sha):
     for w in sorted(api(f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100").get("workflow_runs", []),
                     key=lambda w: w["id"]):
         latest[w["name"]] = w          # a workflow's latest run on this head decides
-    waiting = [n for n, w in latest.items() if w.get("conclusion") == "action_required"]
+    waiting = [(n, w["id"]) for n, w in latest.items() if w.get("conclusion") == "action_required"]
     if waiting:
-        raise Refused(f"workflow runs wait for the operator's approval: {', '.join(sorted(set(waiting)))}")
+        # M7: `POST runs/{id}/approve` is for fork PRs only (403 on a Copilot PR); a re-run is what starts them
+        raise Refused(f"workflow runs wait for the operator's approval: {', '.join(sorted({n for n, _ in waiting}))}; "
+                      f"re-run them (`gh run rerun {' '.join(str(i) for _, i in sorted(waiting))}`) or press "
+                      "\"Approve and run\" on the PR")
     if not runs:
         raise Refused("no checks have run on its head; approve its workflow runs first")
     verified = [r for r in runs if r["name"] == VERIFIED]
