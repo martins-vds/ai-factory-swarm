@@ -134,7 +134,9 @@ def already_dispatched(repo, issue):
            if n in {int(x) for x in CLOSES.findall(p.get("body") or "")}]
     if on_it or prs:
         where = f" (open PR #{prs[0]['number']}, head `{prs[0]['head']['ref']}`)" if prs else ""
-        base = prs[0]["head"]["ref"] if prs else "<its PR's head branch>"
+        # WSL on adopt#94: the earlier session's PR was closed, so "its PR's head branch" named nothing; with no
+        # open PR the work starts over from the default branch
+        base = prs[0]["head"]["ref"] if prs else "<the default branch: no open PR carries its work>"
         raise SystemExit(f"afs-dispatch-cloud: refused: #{n} already has a Copilot session{where}; assigning it "
                          "again starts no new one. Dispatch a fresh session on a sub-issue instead: "
                          f"`afs-dispatch-cloud ROLE --parent {n} --title ... --body-file ... --base {base}`")
