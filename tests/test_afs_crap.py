@@ -16,6 +16,7 @@ import validate  # noqa: E402
 FAKE = textwrap.dedent("""\
     #!/bin/sh
     echo "$*" >> "$CRAP_CALLS"
+    mkdir -p coverage/run && echo x > coverage/run/coverage.cobertura.xml
     case "$*" in *Over.cs*) exit 2;; *Broken.cs*) exit 1;; esac
     exit 0
     """)
@@ -68,6 +69,17 @@ class AfsCrapTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(calls, ["src/App/Book.cs --crap-threshold 30", "src/Lib/Util.cs --crap-threshold 30"])
         self.assertIn("AFS-RESULT gate=crap verdict=pass projects=2 files=2 over=0 errors=0 threshold=30 base=main", out)
+
+    def test_the_coverage_folder_crap4csharp_leaves_is_removed_unless_it_was_there(self):
+        # M7 adopt run 52576549728: an untracked coverage/ failed acceptance's clean-inputs check
+        self.write({"src/App/Book.cs": "class Book { int X; }\n"})
+        code, out, calls = self.run_tool()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(calls)
+        self.assertFalse((self.root / "coverage").exists())
+        self.write({"coverage/mine.txt": "keep\n"})
+        self.run_tool()
+        self.assertTrue((self.root / "coverage/mine.txt").exists(), "a coverage/ that was there is left alone")
 
     def test_a_renamed_and_edited_file_is_measured(self):
         self.git("mv", "src/App/Book.cs", "src/App/Volume.cs")
