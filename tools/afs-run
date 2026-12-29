@@ -38,7 +38,7 @@ import tempfile
 import time
 
 FAILURE = re.compile(
-    r"(?i)(\berror\b|\berrors?:|\bfail(?:ed|ure|s)?\b|\bexception\b|traceback|\bassert(?:ion)?|"
+    r"(?i)(\berror\b|\berrors?:|\bfail(?:ed|ure|s)?\b|exception\b|^\s*--->|traceback|\bassert(?:ion)?|"
     r"\bpanic\b|\bfatal\b|BUILD FAILURE|<<< (?:FAILURE|ERROR)!|\bE {2,})")
 NOT_FAILURE = re.compile(
     r"(?i)(\b0 (?:failed|failures|errors)\b|Failures: 0, Errors: 0|\bno errors\b|BUILD SUCCESS|"

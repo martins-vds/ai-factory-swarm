@@ -261,3 +261,13 @@ jobs:
           # isn't a pip package, so install it here (sessions can't edit this generated file).
           if python -c "import playwright" 2>/dev/null; then python -m playwright install --with-deps chromium; fi
           python .migration/harness/tools/afs-gates --ticket ci
+      # M7 adopt#94: the job log has afs-run's digest only; a failed gate's full log (an inner exception, its
+      # error number) stayed on the runner. Kept for two weeks, only when the job fails.
+      - name: Keep the gate logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: afs-gate-logs-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+          path: .migration/runs/ci/
+          retention-days: 14
+          if-no-files-found: ignore

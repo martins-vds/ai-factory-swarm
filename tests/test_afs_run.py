@@ -57,6 +57,15 @@ class AfsRunTest(unittest.TestCase):
         self.assertIn("1 failed, 10 passed", r.stdout)
         self.assertIn("-- last", r.stdout)
 
+    def test_an_inner_exception_is_highlighted(self):
+        # M7 adopt#94: `---> Microsoft.Data.SqlClient.SqlException (0x80131904): …` never reached the CI log
+        script = ("for i in $(seq 1 40); do echo ok $i; done; echo '  Failed T.Theory [1 s]'; "
+                  "echo '   System.InvalidOperationException : transient'; "
+                  "echo '    ---> Microsoft.Data.SqlClient.SqlException (0x80131904): Cannot open database BookCatalog requested by the login.'; "
+                  "for i in $(seq 1 40); do echo \"   at X.Y$i()\"; done; exit 1")
+        r = afs(self.runs, "bash", "-c", script)
+        self.assertIn("SqlException (0x80131904): Cannot open database", r.stdout)
+
     def test_success_lines_are_not_highlighted(self):
         r = afs(self.runs, "bash", "-c", "echo 'Tests run: 5, Failures: 0, Errors: 0'; echo 'BUILD SUCCESS'")
         self.assertEqual(r.returncode, 0)
