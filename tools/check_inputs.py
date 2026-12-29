@@ -32,6 +32,14 @@ SKIP = re.compile(r"(://|[<>{}$|]|^-|\(|\)|::|=)")
 OUTPUT_PREFIXES = (".migration/returns/", ".migration/quirks/", ".migration/evidence/", ".migration/runs/")
 
 
+# a media type's top-level type is one of these few words; a repo folder named `text/` or `image/` with a file in it
+# would still carry the file's extension (`text/a.md`)
+# (`text/a.md`, `application/Program.cs`: a last `.ext` of 1-5 letters or digits); a media type's subtype ends in a
+# word with `+` or `-` in it, or has no dot at all (`problem+json`, `vnd.api+json`, `html`) (WSL on #480)
+MEDIA_TYPE = re.compile(r"^(?:application|text|image|audio|video|font|model|multipart|message)/[a-z0-9][a-z0-9.+-]*$")
+FILE_EXT = re.compile(r"\.[A-Za-z0-9]{1,5}$")
+
+
 def candidates(text):
     seen = []
     for tok in TOKEN.findall(text):
@@ -45,6 +53,8 @@ def candidates(text):
         if tok.startswith(OUTPUT_PREFIXES) or tok.startswith("http"):
             continue
         if re.match(r"^[\w.-]+/[\w.-]+#\d+$", tok):   # owner/repo#N
+            continue
+        if MEDIA_TYPE.match(tok) and not FILE_EXT.search(tok):   # a media type, not a path (M7 adopt#89)
             continue
         if tok not in seen:
             seen.append(tok)

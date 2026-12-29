@@ -31,6 +31,13 @@ class CheckInputsTest(unittest.TestCase):
             "`src/A/BookMutations.cs:7`, `src/A/Create.cs:51-55`, `src/A/Edit.cs#L78`, `src/A/Edit.cs#L78-L80`"),
             ["src/A/BookMutations.cs", "src/A/Create.cs", "src/A/Edit.cs"])
 
+    def test_a_media_type_is_not_a_path(self):
+        """M7 adopt#89: `application/problem+json` refused a dispatch as MISSING."""
+        self.assertEqual(check_inputs.candidates(
+            "`application/problem+json`, `text/html`, `application/vnd.api+json`, `text/notes.md`, `src/A.cs`, "
+            "`application/Program.cs`, `image/logo.png`"),
+            ["text/notes.md", "src/A.cs", "application/Program.cs", "image/logo.png"])
+
     def test_exit_code_reflects_missing_inputs(self):
         with tempfile.TemporaryDirectory() as t:
             run = lambda: subprocess.run([sys.executable, str(ROOT / "tools/check_inputs.py")], input=TICKET,
