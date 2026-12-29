@@ -104,6 +104,12 @@ def added_finish_checks(base, root=".", head="HEAD"):
     return [p for p in out.split() if FINISH_CHECK_RECORD.match(p)]
 
 
+def added_handoffs(base, root=".", head="HEAD"):
+    r = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AM", f"{base}...{head}", "--",
+                        ".migration/handoffs/"], capture_output=True, text=True)
+    return [p for p in r.stdout.split() if p.endswith(".md")] if r.returncode == 0 else []
+
+
 def session_record_problem(records, finish_checks=None):
     """ADR-0082: a session's PR adds its cost record and, since M7 (adopt#83), its finish-check record: the
     hook's proof the agent ran the PR checks before it stopped (ADR-0034). None skips the finish-check rule."""
@@ -476,6 +482,13 @@ def stacked_into(identity, expected, head_ref, pull_of, root=".", head="HEAD", p
 def check(body, files, root=".", parent_of=lambda n: None, *, base=None, head="HEAD", pr_url=None,
           head_ref=None, pull_of=lambda n: None):
     if not files:
+        handoffs = added_handoffs(base, root, head) if base else []
+        if handoffs:
+            # M7 adopt#103: the stop hook's give-up handoff, no return; it read as a malformed PR, not a handoff
+            return False, (f"this PR hands off ({', '.join(handoffs)}) without a return file, so it isn't "
+                           "mergeable as it is. That is the expected state for a blocked session: the next session "
+                           "or the operator picks it up from the handoff. To finish it, commit "
+                           ".migration/returns/<ticket>.<role>.yaml with `handoff:` naming that file")
         return False, ("no return file in this PR: commit .migration/returns/<ticket>.<role>.yaml "
                        "(your agent's return contract plus role, ticket, issue)")
     issues = set(CLOSES.findall(body or ""))

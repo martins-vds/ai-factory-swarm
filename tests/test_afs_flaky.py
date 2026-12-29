@@ -117,6 +117,19 @@ class FlakyTest(unittest.TestCase):
         self.assertEqual(fl.tickets("o/t", flakes, dry_run=True, call=dry), ["open: t::b"])
         self.assertFalse([c for c in dry.calls if c[0] == "POST"])
 
+    def test_the_ticket_carries_the_failed_output_and_says_to_repeat(self):
+        # M7 adopt#94: the session ran the test once, it passed, and it gave up for want of the SQL error
+        log = ("2026-12-26T10:00:00.1Z   Failed BookCatalog.Tests.T.Theory(x: 1) [12 ms]\n"
+               "2026-12-26T10:00:00.2Z   Error Message:\n"
+               "2026-12-26T10:00:00.3Z    Microsoft.Data.SqlClient.SqlException : Login failed for user 'sa'.\n")
+        got = fl.ci_flakes("o/t", 7, call=FakeGitHub(), read_log=lambda r, j: log if j == 71 else "")
+        self.assertIn("SqlException : Login failed", got[0]["excerpt"])
+        self.assertFalse(got[0]["excerpt"].startswith("2026"), "timestamps are dropped")
+        body = fl.issue_body(got[0])
+        self.assertIn("~~~text\n  Failed BookCatalog.Tests.T.Theory(x: 1)", body)
+        self.assertIn("Reproduce by repeating", body)
+        self.assertNotIn("failed attempt's output", fl.issue_body({"id": "X", "evidence": "run 1"}))
+
     def test_the_hint_isnt_only_for_browsers(self):
         body = fl.issue_body({"id": "X.Tests.T", "evidence": "run 1"})
         self.assertIn("poll until it's ready", body)
