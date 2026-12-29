@@ -107,10 +107,26 @@ def ci_flakes(repo, days, call=api, read_log=None):
                           f"not a test flake, not filed")
                     continue
                 for test in tests or [f"job: {run.get('name')} › {job['name']}"]:
-                    out.append({"id": test, "source": "CI re-run",
+                    out.append({"id": test, "source": "CI re-run", "excerpt": excerpt(text, test),
                                 "evidence": f"{where}: failed on attempt {attempt} ({job.get('html_url', '')}), "
                                             f"passed on attempt {run['run_attempt']} ({run.get('html_url', '')})"})
     return out
+
+
+STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?")
+
+
+def excerpt(text, test, after=30, limit=4000):
+    """The failed attempt's lines from the test's failure on (its error and stack), timestamps dropped, or "".
+    M7 adopt#94: the Migrator's session reproduced once, passed, and handed off because "the available CI output
+    omits the underlying SQL error"; the error was in the failed attempt's log all along."""
+    lines = (text or "").splitlines()
+    name = test.split("(")[0]
+    for i, line in enumerate(lines):
+        if name and name in line and ("Failed" in line or "FAILED" in line or "ERROR" in line):
+            block = "\n".join(STAMP.sub("", l) for l in lines[i:i + after])
+            return block[:limit] + ("\n…" if len(block) > limit else "")
+    return ""
 
 
 def marker(test_id):
@@ -123,7 +139,13 @@ def issue_body(flake):
             "**Fix the test, not the retry:** wait for the condition instead of a fixed time (in a browser, "
             "Playwright's `expect(...)`, ADR-0065; against an HTTP host or a service, poll until it's ready); leave "
             "shared state as you found it, such as rows, the database and the host (`references/gates.md`, Test "
-            "isolation); don't depend on time or ordering. Don't add reruns. New evidence is added below as comments.")
+            "isolation); don't depend on time or ordering. Don't add reruns. New evidence is added below as comments."
+            + (f"\n\n**The failed attempt's output** (from its job log, linked above):\n\n~~~text\n"
+               f"{flake['excerpt']}\n~~~" if flake.get("excerpt") else "")
+            + "\n\n**Reproduce by repeating, not once:** one passing run shows nothing for a flaky test. Run only this "
+            "test many times (20 or more, with the profile's test command filtered to it) and under the same "
+            "conditions as CI (its services; in parallel with the rest of the suite if CI runs it that way). Read the "
+            "failed attempt's full log through its link above when the output here isn't enough.")
 
 
 def tickets(repo, flakes, dry_run=False, call=api):

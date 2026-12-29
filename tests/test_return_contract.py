@@ -414,6 +414,19 @@ class SupersededReturnTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("checked on the PR into main", result.stdout)
 
+    def test_a_handoff_without_a_return_is_named_as_a_handoff(self):
+        # M7 adopt#103: a blocked session's PR read as "no return file", not as the handoff it was
+        path = self.repo / ".migration/handoffs/FLK-094.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("## Handoff\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "handoff")
+        ok, msg = crc.check("x", [], self.repo, base="main")
+        self.assertFalse(ok)
+        self.assertIn("hands off (.migration/handoffs/FLK-094.md) without a return file", msg)
+        ok, msg = crc.check("x", [], self.repo)
+        self.assertIn("no return file in this PR", msg, "without a base, the plain message")
+
     def test_an_agent_pr_without_a_session_record_fails(self):
         self.commit(RETURN, session_record=False)
         result = self.actions_event_result(self.revision("HEAD"), self.revision("main"))
