@@ -107,10 +107,17 @@ def winner(leases_on_issue, labeled_at):
     return min(present, key=lambda n: (labeled_at.get(n, far), parse_lease(n)[0]))
 
 
-def parse_ticket(body):
-    """(ticket, role, base) the issue declares."""
+TITLE_TICKET = re.compile(r"^\s*([A-Z][A-Z0-9]*-\d+[A-Za-z0-9]*)\s*:")   # `ABW-306: …`, as tickets are published
+
+
+def parse_ticket(body, title=None):
+    """(ticket, role, base) the issue declares. Without a `**Ticket:**`/`**Role:** …, ticket` line, the ticket is the
+    title's `<ID>:` prefix, as afs-to-tickets publishes them (M7: no published ticket had the line, so the first
+    self-hosted run refused adopt#77); the role then comes from the plan (planned_role)."""
     body = body or ""
     ticket = next((m.group(1) for m in (r.search(body) for r in TICKET) if m), None)
+    if not ticket and title and TITLE_TICKET.match(title):
+        ticket = TITLE_TICKET.match(title).group(1)
     role = ROLE.search(body).group(1) if ROLE.search(body) else None
     base = BASE.search(body).group(1) if BASE.search(body) else None
     return ticket, role, base
@@ -377,6 +384,20 @@ def preflight(cfg, which=shutil.which, version=version_of, agents_dir=None, auth
     return problems
 
 
+def planned_role(ws, ticket):
+    """The role `.migration/plan/*.tickets.yaml` in the clone gives the ticket, or None."""
+    import yaml
+    for f in sorted((pathlib.Path(ws) / ".migration" / "plan").glob("*.tickets.yaml")):
+        try:
+            doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        for t in doc.get("tickets") or []:
+            if isinstance(t, dict) and t.get("id") == ticket and t.get("role"):
+                return t["role"]
+    return None
+
+
 def agent_problem(ws, role):
     """The role the session runs as must be one of the target's own custom agents."""
     if not role:
@@ -572,6 +593,8 @@ def run_session(record_path):
         subprocess.run(["git", "-C", str(ws), "checkout", "-q", "-b", rec["branch"]], check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         return result(f"setup failed: {e}")
+    if not rec.get("role") and rec.get("ticket"):
+        rec["role"] = planned_role(ws, rec["ticket"])
     problem = agent_problem(ws, rec.get("role"))
     if problem:
         return result(problem)
@@ -1138,10 +1161,10 @@ class Worker:
             labels = self.reap(repo, issue["number"], [l["name"] for l in issue.get("labels") or []])
             if any(l in labels for l in (CLAIMED, DELIVERED, HANDOFF)):
                 continue
-            ticket, role, base = parse_ticket(issue.get("body"))
+            ticket, role, base = parse_ticket(issue.get("body"), issue.get("title"))
             if not ticket:
-                self.log(f"{repo}#{issue['number']}: no declared ticket (**Ticket:** or **Role:** ..., ticket); "
-                         "skipped")
+                self.log(f"{repo}#{issue['number']}: no declared ticket (**Ticket:** or **Role:** ..., ticket, or an "
+                         "`<ID>:` title); skipped")
                 continue
             lease = self.claim(repo, issue["number"])
             if not lease:
@@ -1227,8 +1250,8 @@ class Worker:
         for label, what in ((DELIVERED, "already delivered"), (HANDOFF, "handed off"), (CLAIMED, "claimed")):
             if label in labels:
                 return f"it is {what} (`{label}`): remove that label to work it again"
-        if not parse_ticket(issue.get("body"))[0]:
-            return "its body declares no ticket (**Ticket:** or **Role:** ..., ticket)"
+        if not parse_ticket(issue.get("body"), issue.get("title"))[0]:
+            return "it declares no ticket (**Ticket:** or **Role:** ..., ticket in the body, or an `<ID>:` title)"
         return "another worker claimed it first, or this worker is full (see the lines above)"
 
     def run(self):

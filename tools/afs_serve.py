@@ -19,7 +19,17 @@ class ServeError(Exception):
 def shell_argv(shell, command):
     if shell == "pwsh":
         return ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; " + command]
-    return [shell or "bash", "-c", command]
+    return [posix_shell(shell or "bash"), "-c", command]
+
+
+def posix_shell(name):
+    """On Windows a bare `bash` is System32's WSL launcher, not Git Bash (M7, stand-in run 52446327755): use Git's."""
+    if os.name == "nt" and name in ("bash", "sh"):
+        for root in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramW6432", "")):
+            git_bash = os.path.join(root, "Git", "bin", f"{name}.exe") if root else ""
+            if git_bash and os.path.isfile(git_bash):
+                return git_bash
+    return name
 
 
 def fill(command, conf):

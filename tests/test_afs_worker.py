@@ -166,6 +166,19 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual(aw.parse_ticket(BODY), ("HM-07", "afs-migrator", "main"))
         self.assertEqual(aw.parse_ticket("**Role:** `afs-planner`, ticket `SY-09`. go"), ("SY-09", "afs-planner", None))
         self.assertEqual(aw.parse_ticket("no header"), (None, None, None))
+        # M7: published tickets carry no header line, only an `<ID>:` title (adopt#77)
+        self.assertEqual(aw.parse_ticket("## Parent\n#71", "ABW-306: Tighten the spec"), ("ABW-306", None, None))
+        self.assertEqual(aw.parse_ticket("x", "Tighten the spec"), (None, None, None))
+        self.assertEqual(aw.parse_ticket("**Ticket:** `HM-1`", "ABW-306: t")[0], "HM-1")     # the body still wins
+
+    def test_a_title_tickets_role_comes_from_the_plan(self):
+        with tempfile.TemporaryDirectory() as d:
+            plan = pathlib.Path(d, ".migration/plan")
+            plan.mkdir(parents=True)
+            (plan / "w.tickets.yaml").write_text("slice: w\ntickets:\n  - id: ABW-306\n    role: afs-characterizer\n"
+                                                 "    files: [x]\n    blocked_by: []\n")
+            self.assertEqual(aw.planned_role(d, "ABW-306"), "afs-characterizer")
+            self.assertIsNone(aw.planned_role(d, "ABW-999"))
 
 
 class ClaimTest(unittest.TestCase):
