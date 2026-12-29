@@ -657,7 +657,8 @@ def equivalence_hint(loc):
     text = "\n".join(lines)
     if re.search(r':\s*base\(\s*\$?"|\w*Exception\(\s*\$?"', code) and re.search(r"class\s+\w+[^{;]*?:\s*\w*Exception\b", text):
         return "probably equivalent: an exception's message, which no response carries"
-    if "ContentTypes.Add(" in code and re.search(r"override\s+[\w<>\s]*ExecuteResultAsync\b", text):
+    if ("ContentTypes.Add(" in code and re.search(r"override\s+[\w<>\s]*ExecuteResultAsync\b", text)
+            and "base.ExecuteResultAsync" not in text):     # calling the base still reads ContentTypes (WSL)
         return "probably equivalent: ContentTypes of a result whose own ExecuteResultAsync never reads them"
     return None
 
