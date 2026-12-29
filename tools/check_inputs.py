@@ -36,6 +36,9 @@ def candidates(text):
     seen = []
     for tok in TOKEN.findall(text):
         tok = tok.rstrip(".,;:")
+        # `file.cs:73`, `file.cs:51-55` or `file.cs#L73` points at a line of a file: the file is the input (M7: #71's
+        # survivors refused a cloud dispatch as MISSING though every file existed)
+        tok = re.sub(r"(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$", "", tok)
         # a token starting with "/" is a route (`/about`, synthetic LI-AUDIT2), never a repo path
         if SKIP.search(tok) or tok.startswith("/") or not ("/" in tok or tok.startswith(".")):
             continue

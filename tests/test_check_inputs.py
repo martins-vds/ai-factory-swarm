@@ -25,6 +25,12 @@ class CheckInputsTest(unittest.TestCase):
         self.assertEqual(check_inputs.candidates("routes `/about`, `/about/` and `/ui/about/`; file `src/a.py`"),
                          ["src/a.py"])
 
+    def test_a_file_with_a_line_number_is_the_file(self):
+        """M7 adopt#77: `BookMutations.cs:7` refused a dispatch as MISSING though the file existed."""
+        self.assertEqual(check_inputs.candidates(
+            "`src/A/BookMutations.cs:7`, `src/A/Create.cs:51-55`, `src/A/Edit.cs#L78`, `src/A/Edit.cs#L78-L80`"),
+            ["src/A/BookMutations.cs", "src/A/Create.cs", "src/A/Edit.cs"])
+
     def test_exit_code_reflects_missing_inputs(self):
         with tempfile.TemporaryDirectory() as t:
             run = lambda: subprocess.run([sys.executable, str(ROOT / "tools/check_inputs.py")], input=TICKET,
