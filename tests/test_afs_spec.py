@@ -644,6 +644,9 @@ class SpecStrengthTest(unittest.TestCase):
         by_agent = lambda ref: ({"state": "closed", "state_reason": "completed", "user": {"login": "Copilot", "type": "Bot"},
                                  "body": "**Ruling needed:** which status?"}, [])
         self.assertIn("no ruling comment", "\n".join(sp.ruling_problems(cites, by_agent)))   # an agent can't rule
+        asks = lambda ref: ({"state": "closed", "state_reason": "completed", "user": {"login": "martins-vds", "type": "User"},
+                             "body": "**Ruling needed:** which status?"}, [{"body": "**Ruling requested** by the agent"}])
+        self.assertIn("no ruling comment", "\n".join(sp.ruling_problems(cites, asks)))   # asking isn't ruling (WSL)
 
     def test_a_session_without_issue_access_leaves_rulings_to_the_ci_gate(self):
         """M7: in the Copilot cloud agent `gh api` answered 403, so preflight failed every ticket citing a ruling."""

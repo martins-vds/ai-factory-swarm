@@ -300,7 +300,7 @@ def outcome_problems(path, cap, entry, doc, root):
             for status, where in sorted(recorded.items()) if status not in proved]
 
 
-RULED = re.compile(r"\*\*(?:Ruling|Resolution)\b")    # the gate's word, and the wayfinder skill's ("resolution comment")
+RULED = re.compile(r"\*\*(?:Ruling|Resolution)\b(?![^*\n]{0,12}\b(?:needed|requested|required|wanted|pending)\b)", re.I)    # the gate's word, and the wayfinder skill's ("resolution comment")
 # What a session without issue access gets from `gh api` (the Copilot cloud agent's sandbox answered 403, M7): not
 # a verdict on the ruling, so the session leaves it to the CI gate, which runs with `issues: read` and --required.
 NO_ACCESS = re.compile(r"HTTP 40[13]|Resource not accessible|rate limit|Could not resolve|connection|proxy|"
