@@ -134,6 +134,16 @@ class DotnetTargetTest(TargetTest):
         prof = yaml.safe_load(self.read(".migration/profile.yaml"))
         self.assertIn("Server=afs-drill-no-such-host,1", prof["data"]["snapshot"][0])
 
+    def test_an_odbc_snapshot_command_is_broken(self):
+        self.put(".migration/profile.yaml", self.read(".migration/profile.yaml").replace(
+            "  snapshot_owner: x\n", "  snapshot_owner: x\n  snapshot:\n"
+            "    - python t/data_snapshot.py seed\n"
+            "    - python t/data_snapshot.py export-odbc --server \"(localdb)\\\\MSSQLLocalDB\" --out {out}\n"))
+        drill.apply_ops(self.root, self.spec("snapshot-export-fails")["ops"])
+        cmds = yaml.safe_load(self.read(".migration/profile.yaml"))["data"]["snapshot"]
+        self.assertIn('--server "afs-drill-no-such-host"', cmds[1])
+        self.assertEqual(cmds[0], "python t/data_snapshot.py seed")
+
     def test_a_skipped_drill_is_reported_and_doesnt_fail_the_run(self):
         text = drill.report([{"id": "s", "caught": None, "evidence": "skipped: x"}])
         self.assertIn("⏭️ skipped", text)
