@@ -1,5 +1,8 @@
 """tools/data_snapshot.py and java/JdbcSnapshot.java (ADR-0032): making, describing and fetching snapshots."""
+import argparse
+import contextlib
 import hashlib
+import io
 import json
 import pathlib
 import shutil
@@ -116,3 +119,62 @@ class GhRetryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalDbSnapshotTest(unittest.TestCase):
+    """M7 (stand-in #245): a LocalDB the legacy app seeds on start-up, exported over ODBC on a Windows runner."""
+
+    def test_export_dbapi_writes_the_pipeline_format_and_passes_the_check(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            conn = sqlite3.connect(":memory:")
+            conn.execute("CREATE TABLE Books (Id INTEGER PRIMARY KEY, Title TEXT, ISBN TEXT, IsActive INTEGER)")
+            conn.executemany("INSERT INTO Books VALUES (?, ?, ?, ?)",
+                             [(2, "Design Patterns: Elements, of OO", None, 1), (1, 'Say "hi"', "", 0)])
+            ds.export_dbapi(conn, d, ["Books"])
+            text = pathlib.Path(d, "Books.csv").read_text()
+            self.assertEqual(text.splitlines()[0], "Id,Title,ISBN,IsActive")
+            self.assertEqual(text.splitlines()[1], '1,"Say ""hi""",,0')                  # key order; '' stays ''
+            self.assertEqual(text.splitlines()[2], '2,"Design Patterns: Elements, of OO",\\N,1')   # NULL is \N
+            a = argparse.Namespace(engine="sqlserver-localdb", taken_by="t", database=None)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(ds.finish(pathlib.Path(d), a), 0)
+            self.assertIn("AFS-RESULT gate=data-snapshot tables=1 rows=2 problems=0", out.getvalue())
+
+    def test_the_newest_sql_server_odbc_driver_is_chosen(self):
+        self.assertEqual(ds.odbc_driver(["SQL Server", "ODBC Driver 17 for SQL Server", "ODBC Driver 18 for SQL Server"]),
+                         "ODBC Driver 18 for SQL Server")
+        with self.assertRaises(ds.SnapshotError):
+            ds.odbc_driver(["SQL Server", "PostgreSQL Unicode"])
+
+    def test_seed_builds_starts_waits_and_stops_the_app(self):
+        import socket
+        with tempfile.TemporaryDirectory() as d:
+            src = pathlib.Path(d, "src")
+            src.mkdir()
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            (src / "app.py").write_text(
+                "import http.server, pathlib, sys\n"
+                "pathlib.Path('seeded.db').write_text('7 books')\n"
+                "class H(http.server.BaseHTTPRequestHandler):\n"
+                "    def do_GET(self):\n        self.send_response(200); self.end_headers()\n"
+                "    def log_message(self, *a): pass\n"
+                "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n")
+            rec = pathlib.Path(d, "recorder.json")
+            rec.write_text(json.dumps({"shell": "bash", "build": ["test -f app.py"], "port": port, "ready": "/",
+                                       "ready_timeout": 20, "start": f"exec {sys.executable} app.py {{port}}"}))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = ds.main(["seed", "--recorder", str(rec), "--source", str(src)])
+            self.assertEqual(code, 0, out.getvalue())
+            self.assertEqual((src / "seeded.db").read_text(), "7 books")
+            self.assertIn("AFS-RESULT gate=data-seed verdict=pass", out.getvalue())
+
+    def test_seed_without_a_source_refuses(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec = pathlib.Path(d, "recorder.json")
+            rec.write_text(json.dumps({"start": "true", "ready": "/"}))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(ds.main(["seed", "--recorder", str(rec), "--source", str(pathlib.Path(d, "no"))]), 1)
+            self.assertIn("no source app at", out.getvalue())

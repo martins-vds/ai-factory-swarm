@@ -59,3 +59,18 @@ doesn't run on anyone's machine, so "the operator exports a snapshot" had no one
 - **Visibility:** the artifact is as visible as the repo's Actions artifacts. For real production data,
   use a private repo and masking (`data.masking`).
 
+
+## Amendment (M7, 2026-12-28): a database only the legacy app creates, on the runner that can open it
+
+The stand-in's legacy BookCatalog has no database to export until it runs: `Application_Start` creates
+`App_Data\BookCatalog.mdf` in LocalDB and seeds it, and LocalDB opens only on Windows. The operator chose that seeded
+database as the snapshot source (stand-in #245). So:
+- `data.snapshot_runner` (default `ubuntu-latest`) names the runner the snapshot workflow runs on. A plan job reads it,
+  and the snapshot job's steps run in bash there, Git Bash on Windows.
+- `data_snapshot.py seed` runs the legacy app once through the source pack's recorder: build, start, the first
+  answer, stop. It's the same recipe afs-record uses (ADR-0104).
+- `data_snapshot.py export-odbc` exports every base table of a SQL Server database over ODBC: LocalDB with an
+  attached `.mdf` found by `--attach-glob`, through the newest installed `ODBC Driver N for SQL Server`. It writes
+  the same CSV format (`\N` for NULL), then the manifest, then the same check.
+
+A Windows runner installs pyodbc for it. JDBC export stays as it was for every other engine.

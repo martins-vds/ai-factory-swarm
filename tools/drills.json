@@ -312,8 +312,16 @@
           "key": "data.snapshot"
         },
         {
+          "op": "replace",
+          "file": "@profile",
+          "key": "data.snapshot",
+          "pattern": "(--server\\s+)(\"[^\"]*\"|'[^']*'|\\S+)",
+          "with": "\\g<1>\"afs-drill-no-such-host\"",
+          "optional": true
+        },
+        {
           "op": "require_changed",
-          "why": "JDBC URL or a SQL Server connection string in the profile's data.snapshot commands"
+          "why": "JDBC URL, SQL Server connection string or export-odbc --server in the profile's data.snapshot commands"
         }
       ],
       "trigger": "dispatch",
