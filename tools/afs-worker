@@ -736,6 +736,9 @@ def session_env(base, env_file, path_file):
 
 
 COST_RECORD = re.compile(r"\.migration/costs/[A-Za-z0-9._-]+\.json")
+# the hooks' per-session records a worker session commits: its cost and its finish-check (M7 adopt#83: only the
+# cost reached the PR, so the finish-check the cloud's agent PRs carry was missing)
+SESSION_RECORD = re.compile(r"\.migration/(?:costs|evidence/finish-check)/[A-Za-z0-9._-]+\.json")
 
 
 SUMMARY_CREDITS = re.compile(r"^\s*AI Credits\s+([\d.,]+)\s*(?:\(([^)]*)\))?", re.M)
@@ -800,11 +803,13 @@ def add_copilot_summary(ws, log):
 def commit_session_records(ws, branch, ticket):
     """The session's own last step, as Copilot's final commit is in the cloud: the cost hook writes
     .migration/costs/<session>.json at sessionEnd, after the agent pushed, so the session commits those records
-    (and nothing else) to its branch and pushes them. The PR check fails an agent PR without one (ADR-0082)."""
+    and its .migration/evidence/finish-check/<session>.json (and nothing else) to its branch and pushes them.
+    The PR check fails an agent PR without one (ADR-0082)."""
     def git(*args, check=True):
         return subprocess.run(["git", "-C", str(ws), *args], capture_output=True, text=True, check=check)
-    status = git("status", "--porcelain", "--untracked-files=all", "--", ".migration/costs").stdout
-    files = [line[3:].strip() for line in status.splitlines() if COST_RECORD.fullmatch(line[3:].strip())]
+    status = git("status", "--porcelain", "--untracked-files=all", "--", ".migration/costs",
+                 ".migration/evidence/finish-check").stdout
+    files = [line[3:].strip() for line in status.splitlines() if SESSION_RECORD.fullmatch(line[3:].strip())]
     if not files:
         return "no session record to commit"
     if git("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}", check=False).returncode:
