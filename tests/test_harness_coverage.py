@@ -182,6 +182,26 @@ class PagingTest(unittest.TestCase):
         self.assertTrue(all("per_page=100&" in p for p in asked), asked)
 
 
+class LabelEventsTest(unittest.TestCase):
+    def test_a_label_added_and_removed_again_counts_from_its_events(self):
+        # WSL (M7 adopt#94): afs:claimed and afs:worker:local were removed, and the report said "never seen"
+        sys.path.insert(0, str(ROOT / "tools"))
+        import harness_coverage as hc
+
+        def fake(path, raw=False):
+            if path.endswith("&page=1"):
+                return ([{"event": "labeled", "label": {"name": "afs:claimed"}}] * 2 +
+                        [{"event": "unlabeled", "label": {"name": "afs:claimed"}}] +
+                        [{"event": "closed"}] * 97)
+            return [{"event": "labeled", "label": {"name": "afs:worker:local"}}]
+        orig, hc.gh = hc.gh, fake
+        try:
+            got = hc.labelled_events("o/r")
+        finally:
+            hc.gh = orig
+        self.assertEqual((got["afs:claimed"], got["afs:worker:local"], got["afs:handoff"]), (2, 1, 0))
+
+
 class TransientTest(unittest.TestCase):
     """One transient GitHub error (pilot: HTTP 502) is retried, not fatal; a real error still is."""
     def run_gh(self, results):
