@@ -205,6 +205,16 @@ class GitHub:
         except RuntimeError:
             return False
 
+    def branch_sha(self, repo, branch):
+        try:
+            return (self.gh(f"repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}") or {})["commit"]["sha"]
+        except (RuntimeError, KeyError, TypeError):
+            return None
+
+    def changed_files(self, repo, a, b):
+        doc = self.gh(f"repos/{repo}/compare/{a}...{b}") or {}
+        return [f.get("filename") for f in doc.get("files") or []]
+
     def open_pull(self, repo, branch, base, title, body):
         return self.gh(f"repos/{repo}/pulls", "POST", {"head": branch, "base": base, "title": title, "body": body})
 
@@ -592,7 +602,9 @@ def run_session(record_path):
         ws.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(rec["clone"], check=True)
         subprocess.run(["git", "-C", str(ws), "checkout", "-q", rec["base"]], check=True)
-        subprocess.run(["git", "-C", str(ws), "checkout", "-q", "-b", rec["branch"]], check=True)
+        if rec["branch"] != rec["base"]:
+            # a continuation (base is the ticket's own branch) works on it as it is; `-b` would fail
+            subprocess.run(["git", "-C", str(ws), "checkout", "-q", "-b", rec["branch"]], check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         return result(f"setup failed: {e}")
     if not rec.get("role") and rec.get("ticket"):
@@ -618,7 +630,7 @@ def run_session(record_path):
             return result(f"session setup failed (afs-session-setup; see {logs / 'session.log'})")
         env = session_env(os.environ, setup["env"], setup["path"])
         # what the session's own checks compare against (ADR-0096): afs-preflight, afs-gates, the finish check
-        env.update({k: v for k, v in (("AFS_BASE_REF", f"origin/{rec['base']}" if rec.get("base") else ""),
+        env.update({k: v for k, v in (("AFS_BASE_REF", f"origin/{rec.get('pr_base') or rec['base']}" if rec.get("base") else ""),
                                       ("AFS_TICKET", rec.get("ticket") or ""), ("AFS_ROLE", rec.get("role") or ""),
                                       ("AFS_SESSION_TOKEN", rec.get("session_token") or ""),
                                       ("AFS_LOCAL_SERVICES", setup.get("services", "")))
@@ -1034,14 +1046,34 @@ class Worker:
             problems.append("the worker's lease label was removed during the session")
         if foreign:
             problems.append("other lease labels appeared during the session: " + ", ".join(foreign))
-        pulls = session_pulls(self.t.pulls_for(repo, branch), rec.get("launched_at"))
+        if outcome.startswith(("setup failed", "session setup failed")):
+            # WSL, adopt#83: a session that never ran was judged as one that pushed (the branch was already there)
+            problems.append(f"the session never started: {outcome}")
+            self.release(repo, number, lease, HANDOFF, problems, [])
+            self.records.drop(rec)
+            self.log(f"{repo}#{number}: {ticket} {HANDOFF}")
+            return HANDOFF, problems
+        continuation = branch == base
+        pr_base = rec.get("pr_base") or base
+        handoff_path = f".migration/handoffs/{ticket}.md"
+        if continuation:
+            # the branch's open PR is this session's, whatever its age; "pushed" means a new head
+            pulls = [p for p in self.t.pulls_for(repo, branch) if p.get("state", "open") == "open"]
+            head = self.t.branch_sha(repo, branch)
+            pushed = bool(head) and head != rec.get("start_sha")
+            handoff = pushed and (not rec.get("start_sha") or
+                                  handoff_path in self.t.changed_files(repo, rec["start_sha"], head))
+        else:
+            pulls = session_pulls(self.t.pulls_for(repo, branch), rec.get("launched_at"))
+            pushed = self.t.branch_exists(repo, branch)
+            handoff = pushed and self.t.file_on_branch(repo, handoff_path, branch)
         if len(pulls) > 1:
             problems.append(f"the session opened {len(pulls)} PRs for {branch}")
-        pushed = self.t.branch_exists(repo, branch)
-        handoff = pushed and self.t.file_on_branch(repo, f".migration/handoffs/{ticket}.md", branch)
+        if continuation and not pushed:
+            problems.append(f"the session pushed nothing new to `{branch}` ({outcome})")
         if not pulls and pushed:
             try:
-                pr = self.t.open_pull(repo, branch, base, f"{ticket}: local session",
+                pr = self.t.open_pull(repo, branch, pr_base, f"{ticket}: local session",
                                       f"Ticket #{number} (`{ticket}`), worked locally by `{self.me}` (ADR-0080). "
                                       f"The session pushed `{branch}` but opened no PR; the worker opened it.")
                 self.log(f"{repo}#{number}: opened PR #{pr['number']} for the session")
@@ -1137,9 +1169,21 @@ class Worker:
         ws = root / rec["repo"].replace("/", "__") / name
         logs = root / "logs" / name
         logs.mkdir(parents=True, exist_ok=True)
-        prompt = (f"{rec.get('body') or ''}\n\nWork on branch `{rec['branch']}` (base `{rec['base']}`). When done, "
-                  f"push `{rec['branch']}` and open a PR against `{rec['base']}` that names issue #{rec['number']}. "
-                  "Never change issue labels.")
+        if rec["branch"] == rec["base"]:
+            # a continuation of an earlier session (WSL, adopt#83): the branch and its open PR already exist
+            rec["start_sha"] = self.t.branch_sha(rec["repo"], rec["branch"])
+            open_prs = [p for p in self.t.pulls_for(rec["repo"], rec["branch"]) if p.get("state", "open") == "open"]
+            rec["pr_base"] = ((open_prs[0].get("base") or {}).get("ref") if open_prs and
+                              isinstance(open_prs[0].get("base"), dict) else None) or self.t.default_branch(rec["repo"])
+            pr = f"its PR #{open_prs[0]['number']} is already open" if open_prs else "open a PR"
+            then = "" if open_prs else f" and open a PR that names issue #{rec['number']}"
+            prompt = (f"{rec.get('body') or ''}\n\nThis continues earlier work on branch `{rec['branch']}`; {pr} "
+                      f"against `{rec['pr_base']}`. Commit on `{rec['branch']}` and push it{then}. "
+                      "Never change issue labels.")
+        else:
+            prompt = (f"{rec.get('body') or ''}\n\nWork on branch `{rec['branch']}` (base `{rec['base']}`). When done, "
+                      f"push `{rec['branch']}` and open a PR against `{rec['base']}` that names issue #{rec['number']}. "
+                      "Never change issue labels.")
         command = [part.replace("{agent}", rec.get("role") or "").replace("{log_dir}", str(logs))
                    .replace("{workspace}", str(ws)).replace("{prompt}", prompt) for part in self.cfg["agent_command"]]
         command = with_session_dir(command, ws)

@@ -28,6 +28,7 @@ class FakeTracker:
     def __init__(self, clock):
         self.clock, self.issues, self.at, self.branches, self.files, self.pulls = clock, {}, {}, set(), set(), {}
         self.deleted_labels, self.calls = [], []
+        self.heads, self.changes = {}, {}
 
     def add_issue(self, number, labels=(aw.LOCAL,), body=BODY):
         self.issues[number] = {"number": number, "body": body, "labels": list(labels)}
@@ -83,6 +84,12 @@ class FakeTracker:
 
     def branch_exists(self, repo, branch):
         return branch in self.branches
+
+    def branch_sha(self, repo, branch):
+        return self.heads.get(branch) if branch in self.branches else None
+
+    def changed_files(self, repo, a, b):
+        return list(self.changes.get((a, b), []))
 
     def open_pull(self, repo, branch, base, title, body):
         pr = {"number": 900 + len(self.pulls), "head": branch, "base": base}
@@ -341,6 +348,62 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.leases(), [])
         self.assertIsNone(self.rec())
         self.assertFalse(ws.exists(), "a delivered session's clone is removed: its work is on its branch")
+
+    def test_a_setup_failure_is_reported_as_one_and_not_as_a_pushed_session(self):
+        # WSL, adopt#83: the branch already existed, so "pushed", a 422 PR attempt and an old handoff were reported
+        self.t.branches.add("local/HM-07")
+        self.t.files.add(("local/HM-07", ".migration/handoffs/HM-07.md"))
+        self.w.tick()
+        self.procs.end(self.rec(), "setup failed: Command 'git checkout -b' returned non-zero exit status 128")
+        self.w.tick()
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+        self.assertNotIn("local/HM-07", self.t.pulls, "no PR is attempted for a session that never ran")
+        note = next(c[2] for c in self.t.calls if c[0] == "comment" and c[1] == 7)
+        self.assertIn("never started: setup failed", note)
+        self.assertNotIn("pushed", note)
+        self.assertNotIn("handoffs/HM-07.md", note)
+
+    def continuation(self):
+        self.t.issues[7]["body"] = BODY.replace("**Base branch:** `main`", "**Base branch:** `local/HM-07`")
+        self.t.branches.add("local/HM-07")
+        self.t.heads["local/HM-07"] = "aaa"
+        self.t.pulls["local/HM-07"] = [{"number": 97, "state": "open", "base": {"ref": "main"},
+                                         "created_at": "2026-12-01T00:00:00Z"}]
+        self.w.tick()
+        return self.rec()
+
+    def test_a_continuation_works_on_the_open_pr_and_its_base(self):
+        rec = self.continuation()
+        self.assertEqual((rec["base"], rec["start_sha"], rec["pr_base"]), ("local/HM-07", "aaa", "main"))
+        prompt = " ".join(rec["command"])
+        self.assertIn("PR #97 is already open against `main`", prompt)
+        self.t.heads["local/HM-07"] = "bbb"
+        self.procs.end(rec)
+        self.w.tick()
+        self.assertIn(aw.DELIVERED, self.t.labels("o/r", 7))
+        self.assertEqual(len(self.t.pulls["local/HM-07"]), 1, "the old PR is the session's; no new one")
+        note = [c[2] for c in self.t.calls if c[0] == "comment" and c[1] == 7][-1]
+        self.assertIn("PR #97", note)
+
+    def test_a_continuation_that_pushes_nothing_or_keeps_the_old_handoff_is_judged_on_this_session(self):
+        rec = self.continuation()
+        self.t.files.add(("local/HM-07", ".migration/handoffs/HM-07.md"))
+        self.procs.end(rec)
+        self.w.tick()
+        note = [c[2] for c in self.t.calls if c[0] == "comment" and c[1] == 7][-1]
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+        self.assertIn("pushed nothing new", note)
+        self.assertNotIn("wrote a handoff", note, "the earlier session's handoff isn't this one's")
+
+    def test_a_continuation_that_writes_a_new_handoff_says_so(self):
+        rec = self.continuation()
+        self.t.heads["local/HM-07"] = "ccc"
+        self.t.changes[("aaa", "ccc")] = [".migration/handoffs/HM-07.md"]
+        self.procs.end(rec)
+        self.w.tick()
+        note = [c[2] for c in self.t.calls if c[0] == "comment" and c[1] == 7][-1]
+        self.assertIn(aw.HANDOFF, self.t.labels("o/r", 7))
+        self.assertIn("wrote a handoff", note)
 
     def test_a_pushed_branch_without_a_pr_gets_one_from_the_worker(self):
         self.w.tick()
