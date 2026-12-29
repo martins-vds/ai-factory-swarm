@@ -109,15 +109,18 @@ jobs:
           AFS_SNAPSHOT_REASON: ${{{{ inputs.reason }}}}
         run: |
           out="$RUNNER_TEMP/afs-snapshot"
-          python - "$out" <<'PY'
-          import subprocess, sys, yaml
-          out = sys.argv[1]
-          cmds = (yaml.safe_load(open(".migration/profile.yaml"))["data"])["snapshot"]
-          for cmd in cmds:
-              cmd = cmd.replace("{{out}}", out)
-              print(f"$ {{cmd}}", flush=True)
-              subprocess.run(["bash", "-euo", "pipefail", "-c", cmd], check=True)
+          # each command runs in this step's own bash: on Windows a `bash` started from Python is System32's WSL
+          # launcher, not Git Bash (M7, stand-in run 52446327755: "Windows Subsystem for Linux has no installed
+          # distributions")
+          python - "$out" > "$RUNNER_TEMP/snapshot-cmds" <<'PY'
+          import sys, yaml
+          for cmd in (yaml.safe_load(open(".migration/profile.yaml"))["data"])["snapshot"]:
+              sys.stdout.write(cmd.replace("{{out}}", sys.argv[1]) + "\0")
           PY
+          while IFS= read -r -d '' cmd; do
+            echo "\$ $cmd"
+            bash -euo pipefail -c "$cmd"
+          done < "$RUNNER_TEMP/snapshot-cmds"
           python .migration/harness/tools/data_reconcile.py snapshot "$out"
           echo "AFS_SNAPSHOT_DIR=$out" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4

@@ -273,6 +273,9 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("d.get('snapshot_runner') or 'ubuntu-latest'", text)
         self.assertIn("shell: bash", text)
         self.assertIn("if: runner.os == 'Windows'", text)
+        # stand-in run 52446327755: a `bash` that Python starts on Windows is the WSL launcher, not Git Bash
+        self.assertNotIn('subprocess.run(["bash"', text)
+        self.assertIn("while IFS= read -r -d '' cmd; do", text)
 
     def test_every_tool_a_workflow_calls_is_installed(self):
         # #130 shipped afs-stack-refresh.yml calling stack_refresh.py, which HARNESS_TOOLS didn't list
