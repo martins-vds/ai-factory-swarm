@@ -57,7 +57,8 @@ except ImportError:
     pass
 import yaml
 
-csv.field_size_limit(sys.maxsize)
+# the largest field csv accepts: sys.maxsize overflows a C long on Windows (M7, stand-in snapshot run 52456511094)
+csv.field_size_limit(2**31 - 1)
 NULL = None
 
 

@@ -130,5 +130,13 @@ class ReconcileTest(unittest.TestCase):
             dr.normalize("yesterday", "timestamp")
 
 
+
+class PortableLimitTest(unittest.TestCase):
+    def test_the_csv_field_limit_fits_a_32_bit_c_long(self):
+        # M7: csv.field_size_limit(sys.maxsize) raised OverflowError on the Windows snapshot runner
+        import csv
+        self.assertLessEqual(csv.field_size_limit(), 2**31 - 1)
+        self.assertNotIn("field_size_limit(sys.maxsize)", (ROOT / "tools/data_reconcile.py").read_text())
+
 if __name__ == "__main__":
     unittest.main()
