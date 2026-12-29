@@ -20,7 +20,8 @@ identify this PR unless first-parent merge history proves the file was inherited
 attribution applies only to the same return path. Neither check proves worker completion or merge
 authorization.
 
-ADR-0082: an agent PR must also add at least one session record (`.migration/costs/<session>.json`). The session
+ADR-0082: an agent PR must also add at least one session record (`.migration/costs/<session>.json`) and one
+finish-check record (`.migration/evidence/finish-check/<session>.json`, M7). The session
 commits it as its last step: Copilot's final commit in the cloud, the session wrapper locally. A PR without one is
 a session that didn't finish its own work.
 
@@ -94,11 +95,27 @@ def added_session_records(base, root=".", head="HEAD"):
     return [p for p in out.split() if SESSION_RECORD.match(p)]
 
 
-def session_record_problem(records):
-    if records:
-        return None
-    return ("no session record in this PR: the session that made it must commit .migration/costs/<session>.json "
-            "as its last step (Copilot's final commit in the cloud; the afs-worker session locally). ADR-0082")
+FINISH_CHECK_RECORD = re.compile(r"^\.migration/evidence/finish-check/[A-Za-z0-9._-]+\.json$")
+
+
+def added_finish_checks(base, root=".", head="HEAD"):
+    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=A", f"{base}...{head}", "--",
+                          ".migration/evidence/finish-check/"], capture_output=True, text=True, check=True).stdout
+    return [p for p in out.split() if FINISH_CHECK_RECORD.match(p)]
+
+
+def session_record_problem(records, finish_checks=None):
+    """ADR-0082: a session's PR adds its cost record and, since M7 (adopt#83), its finish-check record: the
+    hook's proof the agent ran the PR checks before it stopped (ADR-0034). None skips the finish-check rule."""
+    if not records:
+        return ("no session record in this PR: the session that made it must commit .migration/costs/<session>.json "
+                "as its last step (Copilot's final commit in the cloud; the afs-worker session locally). ADR-0082")
+    if finish_checks is not None and not finish_checks:
+        return ("no finish-check record in this PR: the session's stop hook writes "
+                ".migration/evidence/finish-check/<session>.json and the session commits it with its cost record. "
+                "Without it, nothing shows the agent ran the PR checks before it stopped (ADR-0034, ADR-0082). "
+                "A session whose hooks didn't run (an untrusted folder, a missing .github/hooks) is the usual cause")
+    return None
 
 
 SPEC_DIR = ".migration/spec/"
@@ -577,7 +594,8 @@ def main():
         print(f"base moved on since the PR's last event ({base[:7]} → {current[:7]}); comparing from the merge base")
         base = current
     files = changed_return_files(base, head=head)
-    record_problem = session_record_problem(added_session_records(base, head=head))
+    record_problem = session_record_problem(added_session_records(base, head=head),
+                                            added_finish_checks(base, head=head))
     if record_problem:
         print(f"::error title=Session record missing::{record_problem}")
     spec_problem = spec_owner_problem(changed_spec_files(base, head=head), files)
