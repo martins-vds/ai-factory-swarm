@@ -183,7 +183,8 @@ class Wiring(unittest.TestCase):
 
     def test_the_worker_tells_the_session_its_base_ticket_and_role(self):
         text = (TOOLS / "afs-worker").read_text()
-        self.assertIn('"AFS_BASE_REF", f"origin/{rec[\'base\']}"', text)
+        # a continuation (base == its own branch) diffs against its PR's base (adopt#83)
+        self.assertIn('"AFS_BASE_REF", f"origin/{rec.get(\'pr_base\') or rec[\'base\']}"', text)
         self.assertIn('"AFS_TICKET"', text)
 
     def test_the_finish_check_runs_preflight(self):
