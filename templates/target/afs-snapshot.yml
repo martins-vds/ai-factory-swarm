@@ -108,14 +108,16 @@ jobs:
         env:
           AFS_SNAPSHOT_REASON: ${{{{ inputs.reason }}}}
         run: |
-          out="$RUNNER_TEMP/afs-snapshot"
+          # forward slashes, quoted into each command: unquoted in bash, `D:\a\_temp` loses its backslashes
+          # (M7, stand-in run 52459261920: the export wrote D:a_temp/afs-snapshot, and the check found no manifest)
+          out="${{RUNNER_TEMP//\\//}}/afs-snapshot"
           # each command runs in this step's own bash: on Windows a `bash` started from Python is System32's WSL
           # launcher, not Git Bash (M7, stand-in run 52446327755: "Windows Subsystem for Linux has no installed
           # distributions")
           python - "$out" > "$RUNNER_TEMP/snapshot-cmds" <<'PY'
-          import sys, yaml
+          import shlex, sys, yaml
           for cmd in (yaml.safe_load(open(".migration/profile.yaml"))["data"])["snapshot"]:
-              sys.stdout.write(cmd.replace("{{out}}", sys.argv[1]) + "\0")
+              sys.stdout.write(cmd.replace("{{out}}", shlex.quote(sys.argv[1])) + "\0")
           PY
           while IFS= read -r -d '' cmd; do
             echo "\$ $cmd"
