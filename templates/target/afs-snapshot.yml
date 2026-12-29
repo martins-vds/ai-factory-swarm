@@ -14,12 +14,33 @@ on:
         type: string
 
 jobs:
+  # M7 (stand-in #245): a legacy database only Windows can open (LocalDB) is exported where it runs. The profile's
+  # data.snapshot_runner names that runner; by default ubuntu-latest.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      runner: ${{{{ steps.r.outputs.runner }}}}
+    steps:
+      - uses: actions/checkout@v5
+      - id: r
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import yaml
+          d = (yaml.safe_load(open(".migration/profile.yaml")) or {{}}).get("data") or {{}}
+          print(f"runner={{d.get('snapshot_runner') or 'ubuntu-latest'}}")
+          PY
   snapshot:
     name: Export, describe and check the snapshot
-    runs-on: ubuntu-latest
+    needs: plan
+    runs-on: ${{{{ needs.plan.outputs.runner }}}}
     timeout-minutes: 90
     permissions:
       contents: read
+    defaults:
+      run:
+        shell: bash   # the same steps on a Windows runner (Git Bash)
     steps:
       - uses: actions/checkout@v5
       - name: Read pinned source from .migration/source.lock
@@ -63,7 +84,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with: {{ python-version: "{python_version}" }}
-      - run: pip install -q pyyaml
+      - run: pip install -q {pip_packages}
+      - name: ODBC for a SQL Server snapshot on Windows (data_snapshot.py export-odbc)
+        if: runner.os == 'Windows'
+        run: pip install -q pyodbc
       - name: Read the snapshot settings from the profile
         id: data
         run: |

@@ -266,6 +266,14 @@ class BootstrapTest(unittest.TestCase):
                     self.assertRegex(text, r"pip install[^\n]*(\{pip_packages\}|jsonschema)",
                                      f"{wf.name} calls {needing}, which import jsonschema")
 
+    def test_the_snapshot_runs_on_the_profiles_runner(self):
+        # M7 (stand-in #245): LocalDB only opens on Windows, so the runner comes from data.snapshot_runner
+        text = (ROOT / "templates/target/afs-snapshot.yml").read_text()
+        self.assertIn("runs-on: ${{{{ needs.plan.outputs.runner }}}}", text)
+        self.assertIn("d.get('snapshot_runner') or 'ubuntu-latest'", text)
+        self.assertIn("shell: bash", text)
+        self.assertIn("if: runner.os == 'Windows'", text)
+
     def test_every_tool_a_workflow_calls_is_installed(self):
         # #130 shipped afs-stack-refresh.yml calling stack_refresh.py, which HARNESS_TOOLS didn't list
         called = set()

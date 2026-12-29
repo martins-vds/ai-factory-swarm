@@ -430,6 +430,11 @@
           "type": "string",
           "description": "ADR-0032: Java version the snapshot workflow installs (setup-java, temurin), e.g. for a legacy runtime or the JDBC exporter."
         },
+        "snapshot_runner": {
+          "type": "string",
+          "default": "ubuntu-latest",
+          "description": "ADR-0032 (M7): the GitHub runner the snapshot workflow runs on, e.g. windows-latest for a database only Windows opens (LocalDB): data_snapshot.py seed, then export-odbc."
+        },
         "snapshot_dir": {
           "type": "string",
           "default": ".migration/data/snapshot",

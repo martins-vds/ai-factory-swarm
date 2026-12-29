@@ -8,6 +8,15 @@
       on PATH or in JAVA_HOME; the driver comes from Maven Central unless given as a jar. Pin it with
       `@<sha256>`; an unpinned driver prints its hash so it can be pinned.
 
+  data_snapshot.py seed [--recorder .migration/harness/recorder.json] [--source .source]
+      Run the legacy app once through the source pack's recorder: build, start, wait for its first answer, stop.
+      For a database the app itself creates and seeds on start-up (M7: LocalDB in Application_Start).
+
+  data_snapshot.py export-odbc --server S [--attach-glob GLOB] [--database D] [--schema dbo] [--exclude T]
+                               --out DIR [--engine NAME]
+      Export every base table of a SQL Server database (LocalDB too, with an attached .mdf) over ODBC (pyodbc;
+      the newest installed 'ODBC Driver N for SQL Server'), write manifest.json, then check the snapshot.
+
   data_snapshot.py manifest DIR [--engine NAME] [--taken-by WHO]
       Write manifest.json for CSVs some other exporter wrote.
 
@@ -131,6 +140,111 @@ def export(a):
     return 1 if problems else 0
 
 
+# ---------------------------------------------------------------- a legacy database only the app itself creates
+
+def seed(a):
+    """Run the legacy app once through the source pack's recorder (build, start, first answer, stop), so a database
+    the app creates and seeds on start-up exists to export. M7: the stand-in's BookCatalog seeds LocalDB in
+    Application_Start, on Windows, and has no other copy of its data (stand-in #245)."""
+    sys.path.insert(0, str(HERE))
+    import afs_serve
+    try:
+        rec = json.loads(pathlib.Path(a.recorder).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise SnapshotError(f"{a.recorder}: no recorder ({e}); bootstrap writes it from the source stack pack") from e
+    if not pathlib.Path(a.source).is_dir():
+        raise SnapshotError(f"no source app at {a.source} (the snapshot workflow checks the pinned source out there)")
+    proc = None
+    try:
+        for cmd in rec.get("build") or []:
+            afs_serve.run(rec, cmd, a.source, "seed: build")
+        proc = afs_serve.start(rec, a.source, "seed: start")
+        afs_serve.wait_ready(rec, proc, "seed: ready")
+    except afs_serve.ServeError as e:
+        raise SnapshotError(str(e)) from e
+    finally:
+        afs_serve.stop(proc)
+    print("AFS-RESULT gate=data-seed verdict=pass")
+    return 0
+
+
+def cell(value):
+    """One CSV field in the afs-data-pipeline format: NULL is \\N, so NULL and '' stay different."""
+    if value is None:
+        return "\\N"
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    if isinstance(value, datetime.datetime):
+        return value.isoformat(sep=" ")
+    return str(value)
+
+
+def export_dbapi(conn, out, tables, quote=lambda name: f'"{name}"'):
+    """Every table to `<table>.csv`, rows in key order (the first column), header first. `conn` is any DB-API 2
+    connection, so the same code serves ODBC (SQL Server, LocalDB) and the tests' sqlite."""
+    cur = conn.cursor()
+    for table in tables:
+        cur.execute(f"SELECT * FROM {quote(table)} ORDER BY 1")
+        cols = [d[0] for d in cur.description]
+        with open(pathlib.Path(out) / f"{table}.csv", "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(cols)
+            for row in cur.fetchall():
+                w.writerow([cell(v) for v in row])
+
+
+def odbc_driver(drivers):
+    """The newest installed 'ODBC Driver N for SQL Server'."""
+    found = sorted((int(d.split()[2]), d) for d in drivers
+                   if d.startswith("ODBC Driver ") and d.endswith(" for SQL Server") and d.split()[2].isdigit())
+    if not found:
+        raise SnapshotError("no 'ODBC Driver N for SQL Server' is installed (GitHub's Windows runners have one)")
+    return found[-1][1]
+
+
+def export_odbc(a):
+    out = pathlib.Path(a.out)
+    if out.exists() and any(out.iterdir()):
+        raise SnapshotError(f"{out} is not empty; a snapshot is written into a fresh folder")
+    try:
+        import pyodbc
+    except ImportError as e:
+        raise SnapshotError("export-odbc needs pyodbc (`pip install pyodbc`)") from e
+    attach = ""
+    if a.attach_glob:
+        mdfs = sorted(pathlib.Path(".").glob(a.attach_glob))
+        if len(mdfs) != 1:
+            raise SnapshotError(f"--attach-glob {a.attach_glob!r} matched {len(mdfs)} files, expected 1: "
+                                f"{', '.join(map(str, mdfs)) or 'none'} (did `seed` run?)")
+        attach = f"AttachDbFilename={mdfs[0].resolve()};"
+    conn_str = (f"Driver={{{a.driver or odbc_driver(pyodbc.drivers())}}};Server={a.server};{attach}"
+                + (f"Database={a.database};" if a.database else "") + "Trusted_Connection=yes;")
+    conn = pyodbc.connect(conn_str, autocommit=True)
+    cur = conn.cursor()
+    cur.execute("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = ?",
+                a.schema)
+    tables = sorted(r[0] for r in cur.fetchall() if r[0] not in set(a.exclude or []))
+    if not tables:
+        raise SnapshotError(f"no tables in schema {a.schema} (excluded: {', '.join(a.exclude or []) or 'none'})")
+    out.mkdir(parents=True, exist_ok=True)
+    export_dbapi(conn, out, tables, quote=lambda t: f"[{a.schema}].[{t}]")
+    return finish(out, a)
+
+
+def finish(out, a):
+    doc = write_manifest(out, a.engine, a.taken_by, a.database)
+    sys.path.insert(0, str(HERE))
+    import data_reconcile
+    _, problems = data_reconcile.check_snapshot(out)
+    for p in problems:
+        print(f"::error::snapshot {p}")
+    rows = sum(t["rows"] for t in doc["tables"].values())
+    print(f"AFS-RESULT gate=data-snapshot tables={len(doc['tables'])} rows={rows} problems={len(problems)}")
+    return 1 if problems else 0
+
+
 RATE_LIMITED = ("rate limit exceeded", "secondary rate limit")
 
 
@@ -186,6 +300,19 @@ def main(argv=None):
     m.add_argument("--engine", default="unknown")
     m.add_argument("--database")
     m.add_argument("--taken-by", default=os.environ.get("GITHUB_ACTOR", "unknown"))
+    s_ = sub.add_parser("seed", help="run the legacy app once, so the database it creates and seeds exists")
+    s_.add_argument("--recorder", default=".migration/harness/recorder.json")
+    s_.add_argument("--source", default=".source")
+    o = sub.add_parser("export-odbc", help="every table of a SQL Server database (LocalDB too) over ODBC")
+    o.add_argument("--server", required=True, help=r"e.g. (localdb)\MSSQLLocalDB")
+    o.add_argument("--attach-glob", help="the .mdf to attach, e.g. '.source/**/App_Data/*.mdf' (exactly one)")
+    o.add_argument("--database")
+    o.add_argument("--driver", help="ODBC driver name (default: the newest 'ODBC Driver N for SQL Server')")
+    o.add_argument("--schema", default="dbo")
+    o.add_argument("--exclude", action="append", help="a table to leave out, e.g. __MigrationHistory")
+    o.add_argument("--out", required=True)
+    o.add_argument("--engine", default="sqlserver")
+    o.add_argument("--taken-by", default=os.environ.get("GITHUB_ACTOR", "unknown"))
     f = sub.add_parser("fetch")
     f.add_argument("--repo", required=True)
     f.add_argument("--dir")
@@ -193,6 +320,10 @@ def main(argv=None):
     try:
         if a.cmd == "export":
             return export(a)
+        if a.cmd == "seed":
+            return seed(a)
+        if a.cmd == "export-odbc":
+            return export_odbc(a)
         if a.cmd == "manifest":
             doc = write_manifest(a.dir, a.engine, a.taken_by, a.database)
             print(f"manifest: {len(doc['tables'])} tables")
