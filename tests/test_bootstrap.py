@@ -276,6 +276,9 @@ class BootstrapTest(unittest.TestCase):
         # stand-in run 52446327755: a `bash` that Python starts on Windows is the WSL launcher, not Git Bash
         self.assertNotIn('subprocess.run(["bash"', text)
         self.assertIn("while IFS= read -r -d '' cmd; do", text)
+        # stand-in run 52459261920: an unquoted D:\\a\\_temp lost its backslashes in bash
+        self.assertIn('out="${{RUNNER_TEMP//\\\\//}}/afs-snapshot"', text)
+        self.assertIn("shlex.quote(sys.argv[1])", text)
 
     def test_every_label_a_worker_reads_or_a_workflow_waits_for_is_created(self):
         # M7: adopt had no afs:worker:self-hosted, so labelling a ticket for the self-hosted runner failed
