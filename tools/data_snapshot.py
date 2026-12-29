@@ -219,8 +219,10 @@ def export_odbc(a):
             raise SnapshotError(f"--attach-glob {a.attach_glob!r} matched {len(mdfs)} files, expected 1: "
                                 f"{', '.join(map(str, mdfs)) or 'none'} (did `seed` run?)")
         attach = f"AttachDbFilename={mdfs[0].resolve()};"
+    # ODBC Driver 18 encrypts by default and checks the certificate; LocalDB's is self-signed (WSL on #470)
+    trust = "TrustServerCertificate=yes;" if a.trust_server_certificate or a.server.lower().startswith("(localdb)") else ""
     conn_str = (f"Driver={{{a.driver or odbc_driver(pyodbc.drivers())}}};Server={a.server};{attach}"
-                + (f"Database={a.database};" if a.database else "") + "Trusted_Connection=yes;")
+                + (f"Database={a.database};" if a.database else "") + "Trusted_Connection=yes;" + trust)
     conn = pyodbc.connect(conn_str, autocommit=True)
     cur = conn.cursor()
     cur.execute("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA = ?",
@@ -308,6 +310,8 @@ def main(argv=None):
     o.add_argument("--attach-glob", help="the .mdf to attach, e.g. '.source/**/App_Data/*.mdf' (exactly one)")
     o.add_argument("--database")
     o.add_argument("--driver", help="ODBC driver name (default: the newest 'ODBC Driver N for SQL Server')")
+    o.add_argument("--trust-server-certificate", action="store_true",
+                   help="accept a self-signed certificate (always on for (localdb) servers)")
     o.add_argument("--schema", default="dbo")
     o.add_argument("--exclude", action="append", help="a table to leave out, e.g. __MigrationHistory")
     o.add_argument("--out", required=True)
