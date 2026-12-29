@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -170,6 +171,23 @@ class LocalDbSnapshotTest(unittest.TestCase):
             self.assertEqual(code, 0, out.getvalue())
             self.assertEqual((src / "seeded.db").read_text(), "7 books")
             self.assertIn("AFS-RESULT gate=data-seed verdict=pass", out.getvalue())
+
+    def test_seed_runs_the_app_source_lock_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / ".migration").mkdir()
+            (root / ".migration/source.lock").write_text("repo: o/r\nsha: abc\npath: shared-legacy-app\n")
+            (root / ".source/other-app").mkdir(parents=True)
+            rec = root / "recorder.json"
+            rec.write_text(json.dumps({"start": "true", "ready": "/"}))
+            cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(ds.main(["seed", "--recorder", str(rec)]), 1)
+            finally:
+                os.chdir(cwd)
+            self.assertIn("no source app at .source/shared-legacy-app", out.getvalue())   # not the repo root
 
     def test_seed_without_a_source_refuses(self):
         with tempfile.TemporaryDirectory() as d:

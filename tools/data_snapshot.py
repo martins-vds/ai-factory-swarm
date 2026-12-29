@@ -152,6 +152,15 @@ def seed(a):
         rec = json.loads(pathlib.Path(a.recorder).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise SnapshotError(f"{a.recorder}: no recorder ({e}); bootstrap writes it from the source stack pack") from e
+    if not a.source:
+        # the pinned repository may hold several apps; source.lock's `path` is this migration's (M7: from the
+        # repository root the recorder found another app first, which answered 500 for 300 s)
+        lock = pathlib.Path(".migration/source.lock")
+        rel = ""
+        if lock.is_file():
+            import yaml
+            rel = str((yaml.safe_load(lock.read_text(encoding="utf-8")) or {}).get("path") or "")
+        a.source = str(pathlib.Path(".source") / rel) if rel else ".source"
     if not pathlib.Path(a.source).is_dir():
         raise SnapshotError(f"no source app at {a.source} (the snapshot workflow checks the pinned source out there)")
     proc = None
@@ -304,7 +313,7 @@ def main(argv=None):
     m.add_argument("--taken-by", default=os.environ.get("GITHUB_ACTOR", "unknown"))
     s_ = sub.add_parser("seed", help="run the legacy app once, so the database it creates and seeds exists")
     s_.add_argument("--recorder", default=".migration/harness/recorder.json")
-    s_.add_argument("--source", default=".source")
+    s_.add_argument("--source", help="the legacy app's folder (default: .source/<path from .migration/source.lock>)")
     o = sub.add_parser("export-odbc", help="every table of a SQL Server database (LocalDB too) over ODBC")
     o.add_argument("--server", required=True, help=r"e.g. (localdb)\MSSQLLocalDB")
     o.add_argument("--attach-glob", help="the .mdf to attach, e.g. '.source/**/App_Data/*.mdf' (exactly one)")
