@@ -637,6 +637,13 @@ class SpecStrengthTest(unittest.TestCase):
         self.assertEqual(sp.ruling_problems(cites, ruled), [])
         resolved = lambda ref: ({"state": "closed", "state_reason": "completed"}, [{"body": "**Resolution:** fix."}])
         self.assertEqual(sp.ruling_problems(cites, resolved), [])     # the wayfinder skill's word (M7)
+        # M7 adopt#39: the operator opened the quirk with the ruling in its body, question and ruling in one
+        in_body = lambda ref: ({"state": "closed", "state_reason": "completed", "user": {"login": "martins-vds", "type": "User"},
+                                "body": "Question…\n\n**Ruling: it's a validation failure.**"}, [])
+        self.assertEqual(sp.ruling_problems(cites, in_body), [])
+        by_agent = lambda ref: ({"state": "closed", "state_reason": "completed", "user": {"login": "Copilot", "type": "Bot"},
+                                 "body": "**Ruling needed:** which status?"}, [])
+        self.assertIn("no ruling comment", "\n".join(sp.ruling_problems(cites, by_agent)))   # an agent can't rule
 
     def test_a_session_without_issue_access_leaves_rulings_to_the_ci_gate(self):
         """M7: in the Copilot cloud agent `gh api` answered 403, so preflight failed every ticket citing a ruling."""
