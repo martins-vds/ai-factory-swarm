@@ -26,6 +26,13 @@ class RoleTicketsTest(unittest.TestCase):
         self.assertEqual(role_tickets.disposition({"state": "open", "parent_issue_url": "x",
                                                    "sub_issues_summary": {"total": 2, "completed": 1}}), "keep")
         self.assertIsNone(role_tickets.disposition({"state": "open"}), "an epic or slice")
+        # M7 adopt#83: a top-level ticket a worker ran and delivered is a ticket
+        self.assertEqual(role_tickets.disposition({"state": "open", "labels": [{"name": "afs:delivered"}]}), "close")
+        self.assertEqual(role_tickets.disposition({"state": "open", "labels": [{"name": "afs:worker:local"}]}),
+                         "close")
+        self.assertIsNone(role_tickets.disposition({"state": "open", "labels": [{"name": "afs:slice"}]}))
+        self.assertEqual(role_tickets.disposition({"state": "open", "labels": [{"name": "afs:delivered"}]},
+                                                  "verdict: gaps-remain\n"), "keep")
         self.assertIsNone(role_tickets.disposition({"state": "closed", "parent_issue_url": "x"}))
         self.assertIsNone(role_tickets.disposition(None))
 
