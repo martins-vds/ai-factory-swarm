@@ -63,6 +63,15 @@ class CoverageTest(unittest.TestCase):
         self.assertNotIn("Retired, not counted", out)
         self.assertIn("`afs-specialist-migrator`: 0 return file version(s)", out)
 
+    def test_a_drills_kept_return_counts(self):
+        # M7: the Verifier's first changes-required and blocked lived only on drill branches, deleted at cleanup
+        self.commit({".migration/evidence/drills/verifier-gate-cannot-run/DRILL-04.afs-verifier.yaml":
+                     "role: afs-verifier\nticket: DRILL-04\nverdict: blocked\n",
+                     ".migration/evidence/drills/report.json": '{"drills": 2}'}, "drill evidence")
+        out = self.report()
+        self.assertIn("✅ `afs-verifier` `verdict: blocked`", out)
+        self.assertIn("✅ `afs-verifier`: 1 return file version(s)", out)
+
     def test_history_counts_every_version_and_both_paths(self):
         row = "| 2026-11-01T00:00:00+00:00 | {g} | {code} | 1.0 | `python .migration/harness/tools/{t}` | `x` |  |  |\n"
         head = "| UTC | Gate | Exit | Seconds | Command | Log SHA-256 | First highlight | Result |\n|---|---|---|---|---|---|---|---|\n"
