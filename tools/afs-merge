@@ -102,7 +102,7 @@ def checks_green(repo, sha):
     if waiting:
         # M7: `POST runs/{id}/approve` is for fork PRs only (403 on a Copilot PR); a re-run is what starts them
         raise Refused(f"workflow runs wait for the operator's approval: {', '.join(sorted({n for n, _ in waiting}))}; "
-                      f"re-run them (`gh run rerun {' '.join(str(i) for _, i in sorted(waiting))}`) or press "
+                      f"re-run each ({'; '.join(f'`gh run rerun {i}`' for _, i in sorted(waiting))}) or press "
                       "\"Approve and run\" on the PR")
     if not runs:
         raise Refused("no checks have run on its head; approve its workflow runs first")

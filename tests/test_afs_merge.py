@@ -79,6 +79,8 @@ class AfsMergeTest(unittest.TestCase):
         refused = self.run_merge(FakeGitHub(pr(), runs=runs))[1]
         self.assertIn("approval", refused)
         self.assertIn("`gh run rerun 1`", refused)        # M7: the approve endpoint is for fork PRs only
+        two = runs + [{"id": 3, "name": "AFS human sign-off", "conclusion": "action_required", "status": "completed"}]
+        self.assertIn("`gh run rerun 1`; `gh run rerun 3`", self.run_merge(FakeGitHub(pr(), runs=two))[1])  # one id each
         later = runs + [{"id": 2, "name": "AFS harness check", "conclusion": "success", "status": "completed"}]
         self.assertIsNone(self.run_merge(FakeGitHub(pr(), runs=later))[1])
 
