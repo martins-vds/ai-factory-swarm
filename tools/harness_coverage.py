@@ -363,7 +363,11 @@ def main(argv=None):
                     raise
                 runs = []          # not on the default branch yet (a target mid-setup): no runs, not an error
             wf_conclusions[name] = collections.Counter(r.get("conclusion") for r in runs)
-            for run in runs:
+            # a long online run (WSL: 90 minutes on 1861 runs) is observable: one line per workflow and every 25 runs
+            print(f"harness_coverage: {name}: {len(runs)} run(s) to read", file=sys.stderr, flush=True)
+            for n_run, run in enumerate(runs, 1):
+                if n_run % 25 == 0:
+                    print(f"harness_coverage: {name}: {n_run}/{len(runs)} runs", file=sys.stderr, flush=True)
                 if run.get("conclusion") in ("success", "failure"):
                     saw(f"workflow:{name}", run["conclusion"], run.get("html_url") or f"run {run.get('id')}")
                 for job in (gh(f"repos/{a.repo}/actions/runs/{run['id']}/jobs") or {}).get("jobs", []):
