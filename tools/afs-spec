@@ -300,7 +300,7 @@ def outcome_problems(path, cap, entry, doc, root):
             for status, where in sorted(recorded.items()) if status not in proved]
 
 
-RULED = re.compile(r"\*\*(?:Ruling|Resolution)\b")    # the gate's word, and the wayfinder skill's ("resolution comment")
+RULED = re.compile(r"\*\*(?:Ruling|Resolution)\b(?![^*\n]{0,12}\b(?:needed|requested|required|wanted|pending)\b)", re.I)    # the gate's word, and the wayfinder skill's ("resolution comment")
 # What a session without issue access gets from `gh api` (the Copilot cloud agent's sandbox answered 403, M7): not
 # a verdict on the ruling, so the session leaves it to the CI gate, which runs with `issues: read` and --required.
 NO_ACCESS = re.compile(r"HTTP 40[13]|Resource not accessible|rate limit|Could not resolve|connection|proxy|"
@@ -329,6 +329,15 @@ def spec_rulings(spec_dir, ledger_dir=".migration/ledger"):
     return out
 
 
+def body_ruling(issue):
+    """The ruling written into the issue itself, by a person: an operator who opens the quirk and rules on it at once
+    (M7 adopt#39). An issue an agent or a bot opened needs the ruling as a comment."""
+    user = issue.get("user") or {}
+    if user.get("type") == "Bot" or str(user.get("login", "")).lower().startswith("copilot"):
+        return False
+    return bool(RULED.search(issue.get("body") or ""))
+
+
 def ruling_problems(rulings, fetch, required=True, unchecked=None):
     """ADR-0074: a ruling a case cites is a decided quirk: its issue is closed as completed and carries the
     ruling comment (`**Ruling ...` or `**Resolution ...`). `fetch(ref)` returns (issue, comments) from GitHub, or
@@ -352,9 +361,10 @@ def ruling_problems(rulings, fetch, required=True, unchecked=None):
             problems.append(f"{', '.join(where)}: ruling {ref} isn't decided yet (the quirk issue is "
                             f"{issue.get('state')}{'/' + issue['state_reason'] if issue.get('state_reason') else ''}): "
                             "keep the legacy behaviour with its `oracle` until the operator rules")
-        elif not any(RULED.search(c.get("body") or "") for c in comments):
+        elif not any(RULED.search(c.get("body") or "") for c in comments) and not body_ruling(issue):
             problems.append(f"{where[0]}: ruling {ref} is closed but carries no ruling comment (`**Ruling ...` or "
-                            "`**Resolution ...`): the operator's decision must be on the issue")
+                            "`**Resolution ...`, or in the body of an issue a person opened): the operator's "
+                            "decision must be on the issue")
     return problems
 
 
