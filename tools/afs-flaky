@@ -113,14 +113,16 @@ def marker(test_id):
 def issue_body(flake):
     return (f"{marker(flake['id'])}\n**Flaky test:** `{flake['id']}`\n\nIt failed and then passed on the same code "
             f"(ADR-0070), so a green run doesn't show it works. Evidence:\n\n- {flake['evidence']}\n\n"
-            "**Fix the test, not the retry:** in a browser, assert with Playwright's `expect(...)`, which waits for "
-            "the page (ADR-0065); leave shared state as you found it (`references/gates.md`, Test isolation); don't "
-            "depend on time or ordering. Don't add reruns. New evidence is added below as comments.")
+            "**Fix the test, not the retry:** wait for the condition instead of a fixed time (in a browser, "
+            "Playwright's `expect(...)`, ADR-0065; against an HTTP host or a service, poll until it's ready); leave "
+            "shared state as you found it, such as rows, the database and the host (`references/gates.md`, Test "
+            "isolation); don't depend on time or ordering. Don't add reruns. New evidence is added below as comments.")
 
 
 def tickets(repo, flakes, dry_run=False, call=api):
     """Open or update one issue per flaky test; return the actions taken."""
-    issues = [] if dry_run else call(f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=100") or []
+    # reads are safe in a dry run too: it shows what a live run would do now, not "open" for issues that exist
+    issues = call(f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=100") or []
     if not dry_run:
         try:
             call(f"repos/{repo}/labels", "POST", {"name": LABEL, "color": "d93f0b",
