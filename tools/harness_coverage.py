@@ -69,6 +69,23 @@ def git(*args):
 TRANSIENT = re.compile(r"HTTP 5\d\d|timed out|connection reset", re.I)
 
 
+def labelled_events(repo, pages=10):
+    """How often each label was added to an issue (`labeled` events, newest 1,000), whatever was removed since."""
+    import collections
+    seen = collections.Counter()
+    for page in range(1, pages + 1):
+        try:
+            batch = gh(f"repos/{repo}/issues/events?per_page=100&page={page}") or []
+        except RuntimeError:
+            break
+        for e in batch:
+            if e.get("event") == "labeled" and (e.get("label") or {}).get("name"):
+                seen[e["label"]["name"]] += 1
+        if len(batch) < 100:
+            break
+    return seen
+
+
 def gh(path, raw=False, tries=7, wait=2.0):
     """`gh api`, retried on a transient GitHub error (5xx, timeout): one bad response must not end a report
     that reads hundreds of runs (pilot: HTTP 502 on one jobs list). A rate limit waits minutes, not seconds."""
@@ -439,9 +456,16 @@ def main(argv=None):
         leases = [lb for lb in labels if LEASE.match(lb)]
         if leases:
             line(True, f"`afs:lease:<worker>:<expiry>`: {len(leases)} lease label(s) made by workers", "label:afs:lease:*")
+        events = None
         for lb in sorted(set(labels) - set(leases)):
             n = len(gh(f"repos/{a.repo}/issues?state=all&labels={lb}&per_page=100") or [])
-            line(n > 0, f"`{lb}`: {n} issue(s)", f"label:{lb}")
+            if n:
+                line(True, f"`{lb}`: {n} issue(s)", f"label:{lb}")
+                continue
+            # WSL (M7): `afs:claimed` and `afs:worker:local` were on adopt#94 and removed again, so "issues that
+            # carry it now" read 0; a transient label shows only in the issues' `labeled` events
+            events = labelled_events(a.repo) if events is None else events
+            line(events[lb] > 0, f"`{lb}`: {events[lb]} labelled event(s), on no issue now", f"label:{lb}")
     if a.keep:
         save_kept({k: merged(k) for k in set(kept) | set(seen)})
     covered = total - len(gaps)
