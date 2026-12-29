@@ -1051,9 +1051,10 @@ class Worker:
             problems.append("the worker's lease label was removed during the session")
         if foreign:
             problems.append("other lease labels appeared during the session: " + ", ".join(foreign))
-        if outcome.startswith(("setup failed", "session setup failed")):
-            # WSL, adopt#83: a session that never ran was judged as one that pushed (the branch was already there)
-            problems.append(f"the session never started: {outcome}")
+        if outcome.startswith(("setup failed", "session setup failed", "not run here")):
+            # WSL, adopt#83: a session that never ran was judged as one that pushed (the branch was already there);
+            # adopt#94: a role this machine can't run read "the session pushed nothing (not run here: …)"
+            problems.append(outcome if outcome.startswith("not run here") else f"the session never started: {outcome}")
             self.release(repo, number, lease, HANDOFF, problems, [])
             self.records.drop(rec)
             self.log(f"{repo}#{number}: {ticket} {HANDOFF}")

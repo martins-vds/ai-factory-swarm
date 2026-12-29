@@ -363,6 +363,15 @@ class ControllerTest(unittest.TestCase):
         self.assertNotIn("pushed", note)
         self.assertNotIn("handoffs/HM-07.md", note)
 
+    def test_a_role_this_machine_cant_run_is_reported_as_that_alone(self):
+        # WSL, adopt#94: "the session pushed nothing (not run here: …)" when nothing was attempted
+        self.w.tick()
+        self.procs.end(self.rec(), "not run here: afs-migrator needs the test services; dispatch it to the cloud")
+        self.w.tick()
+        note = next(c[2] for c in self.t.calls if c[0] == "comment" and c[1] == 7)
+        self.assertIn("- not run here: afs-migrator needs the test services", note)
+        self.assertNotIn("pushed nothing", note)
+
     def continuation(self):
         self.t.issues[7]["body"] = BODY.replace("**Base branch:** `main`", "**Base branch:** `local/HM-07`")
         self.t.branches.add("local/HM-07")
