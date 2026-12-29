@@ -274,6 +274,15 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("shell: bash", text)
         self.assertIn("if: runner.os == 'Windows'", text)
 
+    def test_every_label_a_worker_reads_or_a_workflow_waits_for_is_created(self):
+        # M7: adopt had no afs:worker:self-hosted, so labelling a ticket for the self-hosted runner failed
+        names = {n for n, _, _ in bootstrap.LABELS}
+        worker = (ROOT / "tools/afs-worker").read_text()
+        wanted = set(re.findall(r'"(afs:(?:worker:local|claimed|delivered|handoff))"', worker))
+        wanted |= set(re.findall(r"label\.name == '(afs:[a-z:-]+)'", (ROOT / "templates/target/afs-self-hosted.yml").read_text()))
+        self.assertTrue({"afs:worker:local", "afs:worker:self-hosted"} <= wanted, wanted)
+        self.assertEqual(sorted(wanted - names), [])
+
     def test_every_tool_a_workflow_calls_is_installed(self):
         # #130 shipped afs-stack-refresh.yml calling stack_refresh.py, which HARNESS_TOOLS didn't list
         called = set()

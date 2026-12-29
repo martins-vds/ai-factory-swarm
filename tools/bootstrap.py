@@ -95,6 +95,13 @@ LABELS = [
     ("afs:slice", "5319e7", "Slice epic: closing it opens a fog re-walk task on the decision map (ADR-0022)"),
     ("ready-for-agent", "0e8a16", "Slice ticket an agent can claim"),
     ("afs:capability-gap", "d93f0b", "Capability gap found by bootstrap; blocks Phase 2"),
+    # the worker labels (ADR-0080, ADR-0099): adding one is how an issue is sent to a worker, so they must exist on a
+    # fresh repo (M7: `afs:worker:self-hosted` was missing on adopt, and labelling the ticket failed)
+    ("afs:worker:local", "1d76db", "Send this ticket to a local worker (afs-worker)"),
+    ("afs:worker:self-hosted", "1d76db", "Send this ticket to a self-hosted runner labelled afs-self-hosted"),
+    ("afs:claimed", "fbca04", "A worker holds this ticket (see its afs:lease:* label)"),
+    ("afs:delivered", "0e8a16", "A worker opened the PR for this ticket"),
+    ("afs:handoff", "d93f0b", "A worker stopped and handed this ticket off; remove to retry"),
 ]
 
 
