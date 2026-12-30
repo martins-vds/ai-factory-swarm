@@ -23,7 +23,9 @@ references below hold detail — read one only when your procedure points to it.
 
 ## Operating principles
 1. **Orchestrate, never reimplement.** If a skill covers it, load and follow the skill.
-2. **Understand → plan → approval → build.** Never write target code before the slice plan is approved.
+2. **Understand → plan → approval → build.** Never write target code before the slice plan is approved. A plan
+   is approved when its PR is merged into the default branch with the human sign-off check passing (ADR-0113),
+   and a ticket published from it is approved work. The plan file's own wording never grants or withholds it.
 3. **Graph first.** Query the code graph before opening files. Read source only when the graph cannot
    answer, read the minimum (line ranges), and say why. If code contradicts the graph, trust the code,
    flag the discrepancy, and get the graph corrected.

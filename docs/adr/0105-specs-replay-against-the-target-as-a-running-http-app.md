@@ -83,3 +83,16 @@ So:
   input the ruling names. `body: "<raw string>"`, in `when.http` and in setup requests, is sent exactly as
   written, with the case's own `Content-Type` (default text/plain), by both adapters. It excludes `json` and
   `form`. This beats narrowing the ruling to what the runner could send.
+
+
+## Amendment (M7, 2026-12-30): named commands
+
+The stand-in's data slice needed to spec a loader (BCD-101, #279). The HTTP adapter refused `given.commands` and
+`when.command`, so a data transfer had no customer cases. Now the serve config can name commands:
+`commands: {<name>: <command line>}`, where `{args}` is the case's arguments, shell-quoted, and `{root}` the repo root.
+They run in the serve `cwd` with the serve env, so they see the same database as the app.
+- `given.commands` run after `reset` and before `given.requests`. Each must exit 0. So a case can say *"given the
+  loader ran on this fixture, when GET /api/books/3, then …"*.
+- `when.command` answers with its exit status and output (and JSON, when the output parses).
+- A case only names a command. The profile's `spec.serve.commands` says how it runs, and the Migrator who builds the
+  command fills that in. An undeclared name is refused with the reason.

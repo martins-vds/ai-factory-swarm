@@ -175,6 +175,7 @@ humans, and approved for cutover.
 | 110 | Dispatch follows what the machine can run: `afs-orchestrate` detects whether the test services can run here (`AFS_LOCAL_SERVICES`), `afs-where <role>` routes test-running roles to the Copilot cloud agent when they can't, and `afs-gates` skips (and names) the gates that need them; CI never skips | [0110](adr/0110-dispatch-follows-what-the-machine-can-run.md) |
 | 111 | A role's files are what its finish check saw: a passing check records the blobs of the files its role owns, and the return-contract check fails a PR that changed one afterwards without a later check by that role; the orchestrator commits its journals and finish-check evidence | [0111](adr/0111-a-roles-files-are-what-its-finish-check-saw.md) |
 | 112 | Adopting a migration the harness did not start: `bootstrap --adopt` records an immutable baseline (rule-pack entry points, files, data, tests); `adopted` capabilities are verified by adoption slices, not rebuilt; until then the ownership gate warns and full mutation leaves unchanged, unclaimed adopted files out | [0112](adr/0112-adopting-a-migration-the-harness-did-not-start.md) |
+| 113 | A slice plan is approved by merging its PR into the default branch with the human sign-off check; the plan file carries no authorization statements, and a ticket published from a merged plan is approved work | [0113](adr/0113-a-slice-plan-is-approved-by-merging-its-pr.md) |
 
 ---
 

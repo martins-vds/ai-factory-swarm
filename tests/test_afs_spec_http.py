@@ -188,6 +188,41 @@ class HttpAdapter(unittest.TestCase):
         self.assertEqual(r.returncode, 1, "without reset, the create leaks into the next case")
         self.assertIn("cases share the app's state", r.stdout)
 
+    def test_named_commands_set_up_a_case_and_can_be_its_action(self):
+        """M7 stand-in #279: a data loader couldn't be specced on the HTTP adapter (given.commands, when.command)."""
+        load = ("{py} -c \"import sys, json, http.client as h; c = h.HTTPConnection('localhost', {port}); "
+                "[(c.request('POST', '/api/books', json.dumps({{'Title': t}}), {{'Content-Type': 'application/json'}}), "
+                "c.getresponse().read()) for t in sys.argv[1:]]; print(json.dumps({{'loaded': len(sys.argv) - 1}}))\" {{args}}")
+        loaded = {"title": "Loaded rows are what the API lists", "rule": ["details"],
+                  "given": {"commands": [{"name": "data-load", "args": ["Dune", "Emma"]}]},
+                  "when": {"http": {"method": "GET", "path": "/api/books"}},
+                  "then": {"status": 200, "json": ["Clean Code", "Dune", "Emma"]}}
+        acted = {"title": "The loader reports what it loaded", "rule": ["create"],
+                 "when": {"command": {"name": "data-load", "args": ["Ulysses"]}},
+                 "then": {"status": 0, "json": {"loaded": 1}}}
+        d = self.repo([loaded, acted], serve_extra={"commands": {"data-load": "PLACEHOLDER"}})
+        prof = d / ".migration/profile.yaml"
+        doc = yaml.safe_load(prof.read_text())
+        port = doc["spec"]["serve"]["port"]
+        doc["spec"]["serve"]["commands"]["data-load"] = load.format(py=sys.executable, port=port)
+        prof.write_text(yaml.safe_dump(doc))
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        slow = {"title": "A hung command fails its case", "rule": ["create"],
+                "when": {"command": {"name": "hang"}}, "then": {"status": 0, "text": ["done"]}}
+        doc["spec"]["serve"]["commands"]["hang"] = f"{sys.executable} -c 'import time; time.sleep(30)'"
+        doc["spec"]["serve"]["command_timeout"] = 2
+        prof.write_text(yaml.safe_dump(doc))
+        (d / ".migration/spec/books/catalog.yaml").write_text(yaml.safe_dump({"capability": "books.catalog",
+                                                                            "cases": [slow]}))
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("timed out after 2s", r.stdout + r.stderr)
+        unknown = dict(loaded, given={"commands": [{"name": "data-export"}]})
+        r, res = self.run_spec(self.repo([unknown]))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("doesn't name it", r.stdout + r.stderr)
+
     def test_setup_it_cannot_honour_fails_the_case_instead_of_being_skipped(self):
         case = dict(self.DETAILS, given={"clock": "2026-01-01"})
         d = self.repo([case])
