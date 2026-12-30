@@ -34,6 +34,15 @@ else:
 '''
 
 
+def load_dispatch():
+    import importlib.machinery, importlib.util
+    loader = importlib.machinery.SourceFileLoader("afs_dispatch_cloud", str(ROOT / "tools/afs-dispatch-cloud"))
+    spec = importlib.util.spec_from_loader("afs_dispatch_cloud", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
 class DispatchCloud(unittest.TestCase):
     def setUp(self):
         self.d = pathlib.Path(tempfile.mkdtemp())
@@ -109,6 +118,20 @@ class DispatchCloud(unittest.TestCase):
         r, calls = self.run_d("afs-reviewer", "--parent", "70", "--title", "Look", "--body-file", str(body))
         posted = [c for c in calls if c["argv"][1] == "repos/o/r/issues" and c["data"]]
         self.assertTrue(all("inherited from" not in c["data"]["body"] for c in posted[-1:]), "only writers")
+
+    def test_a_scope_is_never_inherited_from_an_epic_or_another_ticket(self):
+        """WSL on #511: the walk climbed past a plan ticket into its slice epic's nine scope lines."""
+        mod = load_dispatch()
+        issues = {
+            90: {"title": "BCR-101 · continue", "body": "**Ticket:** `BCR-101`.\n", "parent_issue_url": ".../89"},
+            89: {"title": "BCR-101: build it", "body": "- **Files**\n  - `src/A.cs`\n  - `tests/A.cs`\n",
+                 "parent_issue_url": ".../70"},
+            70: {"title": "Slice: write", "body": "AFS-SCOPE: src/\nAFS-SCOPE: docs/\n"},
+            91: {"title": "BCR-102 · other", "body": "**Ticket:** `BCR-102`.\n", "parent_issue_url": ".../70"},
+        }
+        mod.gh = lambda path, **k: issues.get(int(path.rsplit("/", 1)[-1]), {})
+        self.assertEqual(mod.inherited_scope("o/r", 90, "BCR-101"), ["AFS-SCOPE: src/A.cs", "AFS-SCOPE: tests/A.cs"])
+        self.assertEqual(mod.inherited_scope("o/r", 91, "BCR-102"), [], "the epic's scope isn't this ticket's")
 
     def test_a_retry_after_a_partial_failure_reuses_the_ticket(self):
         # M7: a 502 on the sub-issue POST came after GitHub had created and linked adopt#84
