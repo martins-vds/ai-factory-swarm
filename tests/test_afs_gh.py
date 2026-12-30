@@ -331,3 +331,42 @@ class OrchestratorSessionRoleTest(SessionRecord):
         env = self.mod.session_env({"PATH": "/usr/bin"}, env_file, path_file)
         self.assertEqual(env["AFS_SESSION_ROLE"], "afs-program-orchestrator")
         self.assertEqual(env["A"], "1")
+
+
+class PushAheadTest(SessionRecord):
+    """M7 stand-in #278: a local Planner continuation committed and stopped without pushing; the orchestrator pushes
+    a branch the session left ahead of its remote (fast-forward only) and reports one it can't."""
+    def test_a_branch_left_ahead_is_pushed_and_a_diverged_one_is_reported(self):
+        _git("checkout", "-q", "-b", "afs/x", "--track", "origin/afs/x", cwd=self.clone)
+        (self.clone / "plan.md").write_text("plan")
+        _git("add", "plan.md", cwd=self.clone)
+        _git("commit", "-qm", "plan", cwd=self.clone)
+        self.assertEqual(self.mod.push_ahead_branches(self.clone, 10 ** 10), [], "older than the session: left")
+        lines = self.mod.push_ahead_branches(self.clone, 0)
+        self.assertEqual(lines, ["pushed 1 unpushed commit(s) on `afs/x` the session left behind"])
+        self.assertIn("plan.md", _git("ls-tree", "-r", "--name-only", "afs/x", cwd=self.remote))
+        other = self.clone.parent / "other"
+        _git("clone", "-q", "-b", "afs/x", str(self.remote), str(other), cwd=self.clone.parent)
+        (other / "b.txt").write_text("b")
+        _git("add", "b.txt", cwd=other)
+        _git("-c", "user.name=o", "-c", "user.email=o@o", "commit", "-qm", "b", cwd=other)
+        _git("push", "-q", "origin", "afs/x", cwd=other)
+        (self.clone / "c.txt").write_text("c")
+        _git("add", "c.txt", cwd=self.clone)
+        _git("commit", "-qm", "c", cwd=self.clone)
+        _git("fetch", "-q", "origin", cwd=self.clone)
+        lines = self.mod.push_ahead_branches(self.clone, 0)
+        self.assertTrue(any("1 ahead and 1 behind" in l for l in lines), lines)
+        _git("checkout", "-q", "-b", "local-only", cwd=self.clone)
+        lines = self.mod.push_ahead_branches(self.clone, 0)
+        self.assertTrue(any("`local-only` has this session's commits and no remote branch" in l for l in lines), lines)
+
+    def test_the_default_branch_is_never_pushed(self):
+        # WSL on #496: a session commit on local main would have gone straight to main, past PR review
+        main_before = _git("rev-parse", "main", cwd=self.remote).strip()
+        (self.clone / "m.txt").write_text("m")
+        _git("add", "m.txt", cwd=self.clone)
+        _git("commit", "-qm", "on main", cwd=self.clone)
+        lines = self.mod.push_ahead_branches(self.clone, 0)
+        self.assertEqual(_git("rev-parse", "main", cwd=self.remote).strip(), main_before)
+        self.assertTrue(any("(the default branch) has 1 commit(s)" in l for l in lines), lines)
