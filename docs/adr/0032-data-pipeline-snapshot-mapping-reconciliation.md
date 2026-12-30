@@ -88,5 +88,6 @@ Re-running the reconciliation in PR CI would bring production data into every da
 - **The snapshot owner pins it.** `data.snapshot_pin` in the profile holds the fingerprint the owner approved.
 - **Validation checks the claim.** A ledger entry with `verification: differential` must cite a committed report
   whose result line shows `mismatched_tables=0`, and, with a pin, `snapshot=` equal to it. Otherwise
-  `validate.py` fails the PR. The Verifier still re-runs the reconciliation itself; this makes a stale, failed or
-  wrong-snapshot report impossible to merge as evidence.
+  `validate.py` fails the PR. This checks consistency, not proof: a hand-written result line with the public pin
+  would pass. So **the Verifier's independent re-run stays mandatory for `differential`** (WSL on #495). What the
+  check adds is that a stale, failed or wrong-snapshot report can't be merged as evidence.
