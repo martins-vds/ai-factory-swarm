@@ -221,12 +221,21 @@ def push_ahead_branches(root, started):
     def git(*a):
         return subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True)
     out = []
+    default = (git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip()
+               or "origin/main").split("/", 1)[1]
     refs = git("for-each-ref", "--format=%(refname:short) %(upstream:short)", "refs/heads").stdout.split("\n")
     for line in filter(None, refs):
         branch, _, upstream = line.partition(" ")
         newest = git("log", "-1", "--format=%ct", branch).stdout.strip()
         if not newest.isdigit() or int(newest) < int(started):
             continue                                     # not this session's commit
+        if branch == default or upstream.split("/", 1)[-1] == default:
+            # WSL on #496: pushing it would put the commits on the default branch without a PR or its checks
+            ahead = git("rev-list", "--count", f"origin/{default}..{branch}").stdout.strip()
+            if ahead not in ("", "0"):
+                out.append(f"`{branch}` (the default branch) has {ahead} commit(s) from this session that aren't on "
+                           f"origin: never pushed here; move them to a branch and open a PR")
+            continue
         if not upstream:
             remote = git("ls-remote", "--exit-code", "--heads", "origin", branch)
             if remote.returncode:

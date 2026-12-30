@@ -360,3 +360,13 @@ class PushAheadTest(SessionRecord):
         _git("checkout", "-q", "-b", "local-only", cwd=self.clone)
         lines = self.mod.push_ahead_branches(self.clone, 0)
         self.assertTrue(any("`local-only` has this session's commits and no remote branch" in l for l in lines), lines)
+
+    def test_the_default_branch_is_never_pushed(self):
+        # WSL on #496: a session commit on local main would have gone straight to main, past PR review
+        main_before = _git("rev-parse", "main", cwd=self.remote).strip()
+        (self.clone / "m.txt").write_text("m")
+        _git("add", "m.txt", cwd=self.clone)
+        _git("commit", "-qm", "on main", cwd=self.clone)
+        lines = self.mod.push_ahead_branches(self.clone, 0)
+        self.assertEqual(_git("rev-parse", "main", cwd=self.remote).strip(), main_before)
+        self.assertTrue(any("(the default branch) has 1 commit(s)" in l for l in lines), lines)
