@@ -180,6 +180,42 @@ def inherited_ticket(repo, parent, depth=6):
     return None
 
 
+SCOPE_LINE = re.compile(r"(?m)^AFS-SCOPE:\s*\S.*$")
+
+
+FILES_BLOCK = re.compile(r"^\s*[-*]\s+\*\*Files\*\*\s*:?\s*\n((?:[ \t]+[-*]\s+.*\n?)+)", re.M)
+
+
+def inherited_scope(repo, parent, ticket, depth=6):
+    """The scope of the ticket a continuation works on: the `AFS-SCOPE:` lines, or a plan ticket's `**Files**` list,
+    of the nearest of `parent` and its ancestors in the same ticket's chain. The walk stops where the chain does, at
+    an issue that declares another ticket or none (an epic), so a slice epic's scope never reaches a ticket (WSL on
+    #511: #70 has nine). WSL on stand-in #324: a continuation of an operator fix ticket was refused for no scope."""
+    n = parent
+    for _ in range(depth):
+        issue = gh(f"repos/{repo}/issues/{n}") or {}
+        if declared_ticket(issue) != ticket:
+            return []
+        body = issue.get("body") or ""
+        lines = SCOPE_LINE.findall(body)
+        files = [f"AFS-SCOPE: {p}" for block in FILES_BLOCK.findall(body) for p in re.findall(r"`([^`]+)`", block)]
+        if lines or files:
+            # both, when one issue has a plan Files list and the operator's grants (WSL on #511, #295's shape)
+            return list(dict.fromkeys(files + lines))
+        up = (issue.get("parent_issue_url") or "").rsplit("/", 1)[-1]
+        if not up.isdigit():
+            return []
+        n = int(up)
+    return []
+
+
+def with_scope(body, lines):
+    """The body with the inherited scope appended, unless it declares its own."""
+    if not lines or SCOPE_LINE.search(body or ""):
+        return body
+    return (body or "").rstrip("\n") + "\n\n## Scope (inherited from the parent ticket)\n" + "\n".join(lines) + "\n"
+
+
 def with_ticket_line(body, ticket, role):
     """The body with a machine-readable `**Ticket:**` line first, unless it already declares one."""
     if not ticket or TICKET_LINE.search(body or ""):
@@ -227,7 +263,10 @@ def main(argv=None):
             ap.error("--parent needs --title and --body-file")
         body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
         parent_ok(repo, a.parent, a.base)
-        body = with_ticket_line(body, inherited_ticket(repo, a.parent), role)
+        ticket = inherited_ticket(repo, a.parent)
+        body = with_ticket_line(body, ticket, role)
+        if role in WRITERS and ticket:
+            body = with_scope(body, inherited_scope(repo, a.parent, ticket))
         inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
         scope_ok(role, a.title, body)
         map_ok(role, repo)
