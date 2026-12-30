@@ -208,6 +208,16 @@ class HttpAdapter(unittest.TestCase):
         prof.write_text(yaml.safe_dump(doc))
         r, res = self.run_spec(d)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        slow = {"title": "A hung command fails its case", "rule": ["create"],
+                "when": {"command": {"name": "hang"}}, "then": {"status": 0, "text": ["done"]}}
+        doc["spec"]["serve"]["commands"]["hang"] = f"{sys.executable} -c 'import time; time.sleep(30)'"
+        doc["spec"]["serve"]["command_timeout"] = 2
+        prof.write_text(yaml.safe_dump(doc))
+        (d / ".migration/spec/books/catalog.yaml").write_text(yaml.safe_dump({"capability": "books.catalog",
+                                                                            "cases": [slow]}))
+        r, res = self.run_spec(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("timed out after 2s", r.stdout + r.stderr)
         unknown = dict(loaded, given={"commands": [{"name": "data-export"}]})
         r, res = self.run_spec(self.repo([unknown]))
         self.assertEqual(r.returncode, 1)

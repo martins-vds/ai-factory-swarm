@@ -758,6 +758,11 @@
               },
               "description": "ADR-0105 amendment (M7): named commands a spec case may run (given.commands, when.command): {name: command line}, with {args} the case's arguments shell-quoted and {root} the repo root. They run in cwd with the serve env."
             },
+            "command_timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Seconds a named command may run before its case fails (default 300)."
+            },
             "cwd": {
               "type": "string"
             },

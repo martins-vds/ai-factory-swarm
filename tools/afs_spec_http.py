@@ -25,7 +25,8 @@ What this adapter can't do, it refuses with the reason, so a case never passes b
 - `given.gateways`: the target's gateway addresses are fixed when it starts.
 
 `given.commands` run in order after `reset` and before `given.requests`; each must exit 0. `when.command` answers
-with its exit status as `status` and its output as `text` (and `json`, when the output parses as JSON).
+with its exit status as `status` and its stdout as `text` (and `json`, when it parses as JSON); stderr is kept apart.
+A command that runs longer than the serve config's `command_timeout` (default 300 seconds) fails the case.
 
 Without `reset`, cases share the app's state in the order they run; the runner says so once.
 
@@ -149,7 +150,8 @@ class HttpAdapter:
         for cmd in given.get("commands") or []:
             r = self._command(cmd)
             if r["status"] != 0:
-                raise RuntimeError(f"given.commands: {cmd['name']} exited {r['status']}: {r['text'][-500:]}")
+                raise RuntimeError(f"given.commands: {cmd['name']} exited {r['status']}: "
+                                   f"{(r['stderr'] or r['text'])[-500:]}")
         self.phase = "setup"
         send_setup_requests(given, self._http)
         self.phase = "when"
@@ -168,12 +170,20 @@ class HttpAdapter:
         if not template:
             raise RuntimeError(f"command {c['name']!r}: the serve config's `commands` doesn't name it (give "
                                f"spec.serve.commands.{c['name']} in the profile; the Migrator who builds it does)")
+        # pwsh's single quotes escape a quote by doubling it; POSIX shells need shlex's form (WSL on #498)
+        quote = (lambda a: "'" + a.replace("'", "''") + "'") if self.conf.get("shell") == "pwsh" else shlex.quote
         line = (afs_serve.fill(template, self.conf).replace("{root}", str(self.root))
-                .replace("{args}", " ".join(shlex.quote(str(a)) for a in c.get("args") or [])))
+                .replace("{args}", " ".join(quote(str(a)) for a in c.get("args") or [])))
+        limit = int(self.conf.get("command_timeout") or 300)
         print(f"afs-spec http: command {c['name']}: {line}", flush=True)
-        r = subprocess.run(afs_serve.shell_argv(self.conf.get("shell"), line), cwd=self.root / (self.conf.get("cwd") or "."),
-                           env={**os.environ, **(self.conf.get("env") or {})}, capture_output=True, text=True)
-        text = (r.stdout or "") + (r.stderr or "")
+        try:
+            r = subprocess.run(afs_serve.shell_argv(self.conf.get("shell"), line),
+                               cwd=self.root / (self.conf.get("cwd") or "."),
+                               env={**os.environ, **(self.conf.get("env") or {})}, capture_output=True, text=True,
+                               timeout=limit)
+        except subprocess.TimeoutExpired:
+            # a loader blocked on a cold database or a lock must not hang the whole spec run (WSL on #498)
+            raise RuntimeError(f"command {c['name']!r} timed out after {limit}s (serve config command_timeout)")
         try:
             body = json.loads(r.stdout)
         except ValueError:
@@ -181,8 +191,10 @@ class HttpAdapter:
         if self.exchanges is not None:
             self.exchanges.append({"case": self.case_id, "phase": self.phase,
                                    "command": {"name": c["name"], "args": [str(a) for a in c.get("args") or []]},
-                                   "result": {"status": r.returncode, "output": text[-4000:]}})
-        return {"status": r.returncode, "text": text, "json": body, "headers": {}}
+                                   "result": {"status": r.returncode, "stdout": (r.stdout or "")[-4000:],
+                                              "stderr": (r.stderr or "")[-4000:]}})
+        # `text` is the command's answer, stdout; its logging on stderr is kept apart (WSL on #498)
+        return {"status": r.returncode, "text": r.stdout or "", "stderr": r.stderr or "", "json": body, "headers": {}}
 
     def _http(self, h):
         headers = dict(h.get("headers") or {})
