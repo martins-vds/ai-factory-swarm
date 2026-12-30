@@ -220,7 +220,15 @@ def main(argv=None):
         link_unlinked(a.repo, a.epic, dry_run=a.dry_run)
         report, review = build(a.repo, a.epic)
     except (ValueError, OSError, subprocess.SubprocessError, SystemExit) as e:
-        print(f"::error title=Reconciliation failed::{e}")
+        hint = ""
+        if "HTTP 403" in str(e):
+            # M7 stand-in #312: the slice Auditor ran this in its cloud session, whose token can't read sub-issues.
+            # The reconciliation is the Program Orchestrator's step (afs-slice-acceptance §2), run with the
+            # operator's sign-in; an Auditor reviews the committed file, it doesn't generate it
+            hint = (" This credential can't read the epic's sub-issues: a cloud agent session can't. The ticket "
+                    "reconciliation is the Program Orchestrator's step (afs-slice-acceptance §2), run with the "
+                    "operator's sign-in and committed before the Auditor starts; hand off asking for it")
+        print(f"::error title=Reconciliation failed::{e}{hint}")
         return 2
     text = yaml.safe_dump(report, sort_keys=False, allow_unicode=True)
     if a.dry_run:
