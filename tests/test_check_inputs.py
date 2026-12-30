@@ -61,6 +61,12 @@ class CheckInputsTest(unittest.TestCase):
         self.assertNotIn("legacy/x.cs", got)
         self.assertIn("src/Old.cs", check_inputs.candidates("Replace the old `src/Old.cs` behaviour."),
                       "only an explicit removal skips a path")
+        self.assertIn("src/Foo.cs", check_inputs.candidates("Read `src/Foo.cs`, since the old helper was removed."),
+                      "WSL on #514: another noun's removal doesn't exempt the path")
+        self.assertIn("src/Foo.cs", check_inputs.candidates("Since we removed the cache, read `src/Foo.cs`."),
+                      "nor before it")
+        self.assertNotIn("a/b.md", check_inputs.candidates("`a/b.md` (removed) and `c/d.md` has been deleted."))
+        self.assertNotIn("c/d.md", check_inputs.candidates("`a/b.md` (removed) and `c/d.md` has been deleted."))
         self.assertEqual([p for p in got if p in ("src/A.cs", "docs/kept.md", ".agents/skills/")],
                          [".agents/skills/", "src/A.cs", "docs/kept.md"], "the rest are still inputs")
 

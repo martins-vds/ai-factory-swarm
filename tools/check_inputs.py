@@ -66,8 +66,8 @@ def in_scope(path, scope):
 # a path the text names as gone: "moved from `x`", "`x` (removed)", "deleted `x`" (WSL: a probe that
 # explained the skills move from `.github/skills/` was refused as MISSING .github/skills/)
 GONE = re.compile(r"(?i)(?:\b(?:moved|renamed|migrated)\s+(?:\w+\s+){0,3}from|\b(?:removed|deleted|retired|no\s+longer)\b)"
-                  r"[^`\n]{0,40}`([^`\s]+)`|`([^`\s]+)`[^`\n]{0,40}?"
-                  r"\b(?:is|was|were|are|has\s+been|have\s+been)?\s*\(?(?:removed|deleted|retired|gone|no\s+longer\s+exists?)\b")
+                  r"\s+(?:(?:the|a|an|file|folder|directory)\s+){0,2}`([^`\s]+)`|`([^`\s]+)`\s*(?:(?:file|folder|directory)\s+)?"
+                  r"(?:(?:is|was|were|are|has\s+been|have\s+been)\s+|\()(?:removed|deleted|retired|gone|no\s+longer\s+exists?)\b")
 
 
 def gone_paths(text):
