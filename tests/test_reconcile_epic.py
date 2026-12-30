@@ -138,3 +138,16 @@ class OwnerPrTest(unittest.TestCase):
         self.assertFalse(needs, entry)
         self.assertEqual(entry["pull_requests"], [182, 186])
         self.assertEqual(entry["returns"], [ret])
+
+
+class CloudForbiddenTest(unittest.TestCase):
+    def test_a_403_says_whose_step_this_is(self):
+        """M7 stand-in #312: the slice Auditor's cloud token couldn't read the epic's sub-issues."""
+        import contextlib, io
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(re_.tg, "has_complete_history", return_value=True), \
+                mock.patch.object(re_, "link_unlinked", side_effect=SystemExit("gh api repos/o/r/issues/211/sub_issues: gh: HTTP 403")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(re_.main(["--repo", "o/r", "--epic", "211", "--dry-run"]), 2)
+        self.assertIn("the Program Orchestrator's step (afs-slice-acceptance §2)", out.getvalue())
