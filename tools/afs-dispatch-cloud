@@ -180,6 +180,33 @@ def inherited_ticket(repo, parent, depth=6):
     return None
 
 
+SCOPE_LINE = re.compile(r"(?m)^AFS-SCOPE:\s*\S.*$")
+
+
+def inherited_scope(repo, parent, depth=6):
+    """The `AFS-SCOPE:` lines of the nearest of `parent` and its ancestors that has any. WSL on stand-in #324: a
+    continuation of an operator fix ticket (BCD-104, in no plan) was refused for having no scope, though its parent
+    had one; the operator copied the lines by hand."""
+    n = parent
+    for _ in range(depth):
+        issue = gh(f"repos/{repo}/issues/{n}") or {}
+        lines = SCOPE_LINE.findall(issue.get("body") or "")
+        if lines:
+            return lines
+        up = (issue.get("parent_issue_url") or "").rsplit("/", 1)[-1]
+        if not up.isdigit():
+            return []
+        n = int(up)
+    return []
+
+
+def with_scope(body, lines):
+    """The body with the inherited scope appended, unless it declares its own."""
+    if not lines or SCOPE_LINE.search(body or ""):
+        return body
+    return (body or "").rstrip("\n") + "\n\n## Scope (inherited from the parent ticket)\n" + "\n".join(lines) + "\n"
+
+
 def with_ticket_line(body, ticket, role):
     """The body with a machine-readable `**Ticket:**` line first, unless it already declares one."""
     if not ticket or TICKET_LINE.search(body or ""):
@@ -228,6 +255,8 @@ def main(argv=None):
         body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
         parent_ok(repo, a.parent, a.base)
         body = with_ticket_line(body, inherited_ticket(repo, a.parent), role)
+        if role in WRITERS:
+            body = with_scope(body, inherited_scope(repo, a.parent))
         inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
         scope_ok(role, a.title, body)
         map_ok(role, repo)

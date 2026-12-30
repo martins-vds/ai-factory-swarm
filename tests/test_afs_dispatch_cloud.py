@@ -98,6 +98,18 @@ class DispatchCloud(unittest.TestCase):
         posted = next(c for c in calls if c["argv"][1] == "repos/o/r/issues" and c["data"])["data"]["body"]
         self.assertTrue(posted.startswith("**Ticket:** `BCD-102`"), "an explicit line is kept as written")
 
+    def test_a_continuation_inherits_its_parents_scope(self):
+        """WSL on stand-in #324: a continuation of an operator fix ticket (in no plan) was refused for no scope."""
+        body = self.d / "body.md"
+        body.write_text("Continue the work.\n")
+        r, calls = self.run_d("afs-characterizer", "--parent", "70", "--title", "Continue", "--body-file", str(body))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        posted = next(c for c in calls if c["argv"][1] == "repos/o/r/issues" and c["data"])["data"]["body"]
+        self.assertIn("## Scope (inherited from the parent ticket)\nAFS-SCOPE: src/", posted)
+        r, calls = self.run_d("afs-reviewer", "--parent", "70", "--title", "Look", "--body-file", str(body))
+        posted = [c for c in calls if c["argv"][1] == "repos/o/r/issues" and c["data"]]
+        self.assertTrue(all("inherited from" not in c["data"]["body"] for c in posted[-1:]), "only writers")
+
     def test_a_retry_after_a_partial_failure_reuses_the_ticket(self):
         # M7: a 502 on the sub-issue POST came after GitHub had created and linked adopt#84
         body = self.d / "body.md"
