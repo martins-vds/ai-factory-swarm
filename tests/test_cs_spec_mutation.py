@@ -99,6 +99,20 @@ class TimeoutTest(unittest.TestCase):
             self.assertTrue(m.port_free(port, wait=1), "the host on the port is gone before the next mutant")
             self.assertLess(__import__("time").time() - t0, 60)
 
+    def test_a_run_over_the_sessions_budget_is_not_started(self):
+        """M7 stand-in #315: a slice Auditor's session started a ~380-minute run and ran out of time."""
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d, "Books.cs")
+            f.write_bytes(SRC)
+            fake = pathlib.Path(d, "spec.py")
+            fake.write_text("import time; time.sleep(1.2); print('AFS-RESULT gate=spec cases=3 failed=0')\n")
+            with self.assertRaises(m.SpecError) as caught:
+                m.run([str(f)], [sys.executable, str(fake)], max_mutants=0, out=io.StringIO(), budget_minutes=0.01)
+            self.assertEqual(caught.exception.kind, "over-budget")
+            self.assertIn("afs-spec-mutation.yml", str(caught.exception))
+            self.assertEqual(f.read_bytes(), SRC, "no mutant was written")
+
     def test_an_unmutated_spec_that_fails_stops_the_run(self):
         import io
         with tempfile.TemporaryDirectory() as d:
