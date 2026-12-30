@@ -440,6 +440,40 @@ def specced(folder):
     return out
 
 
+def specced_as_of(folder, ret):
+    """The capabilities that had a customer spec when the return was last committed (as `journal_as_of` reads the
+    journal). M7 stand-in #289: BCD-101 added the first spec for `catalog.localdb`, and the write slice's merged
+    BWC-102 Migrator return, written when that capability had no spec, failed for lacking `gates.spec`. A return
+    with uncommitted changes, or no git history, is checked against the specs as they are now."""
+    now = {}
+    for spec in sorted((folder / "spec").glob("*/*.yaml")) if (folder / "spec").is_dir() else []:
+        try:
+            doc = load_yaml(spec) or {}
+        except Exception:  # noqa: BLE001 (a broken spec is check_spec's error to report)
+            continue
+        if isinstance(doc, dict) and doc.get("capability"):
+            now.setdefault(doc["capability"], []).append(spec)
+
+    def git(*a):
+        r = subprocess.run(["git", *a], capture_output=True, text=True, cwd=ret.parent)
+        return r.stdout if r.returncode == 0 else None
+    top = git("rev-parse", "--show-toplevel")
+    if not top or git("status", "--porcelain", "--", ret.name):
+        return set(now)
+    commit = (git("log", "-1", "--format=%H", "--", ret.name) or "").strip()
+    if not commit:
+        return set(now)
+    then = set()
+    for cap, specs in now.items():
+        for spec in specs:
+            rel = os.path.relpath(spec.resolve(), top.strip()).replace(os.sep, "/")
+            if subprocess.run(["git", "cat-file", "-e", f"{commit}:{rel}"], capture_output=True,
+                              cwd=ret.parent).returncode == 0:
+                then.add(cap)
+                break
+    return then
+
+
 def check_spec_gate(folder, path, doc, profile, errors):
     """ADR-0063: a finished Migrator ticket that builds a capability with a customer spec reports the spec gate,
     and the journal backs it: the last run of the profile's `gates.spec` passed, with none of the ticket's
@@ -447,7 +481,7 @@ def check_spec_gate(folder, path, doc, profile, errors):
     spec_cmds = ((profile or {}).get("gates") or {}).get("spec")
     if not spec_cmds or doc.get("role") not in SPEC_BUILDERS or doc.get("handoff") not in (None, "", "none"):
         return
-    mine = sorted(set(ticket_capabilities(folder, doc.get("ticket")) or []) & specced(folder))
+    mine = sorted(set(ticket_capabilities(folder, doc.get("ticket")) or []) & specced_as_of(folder, pathlib.Path(path)))
     if not mine:
         return
     value = (doc.get("gates") or {}).get("spec")
