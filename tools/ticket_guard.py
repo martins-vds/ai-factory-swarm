@@ -892,7 +892,7 @@ def completed_evidence_problems(repo, number, item, notice=print):
         used.update(theirs + later)
         if not mine and not theirs and not later:
             problems.append(f"{outcome_problem}; a stacked spec counts only with a passing Migrator return, cited "
-                            "here, that landed in the same commit, or later with `gates.spec: 0` (a sequential "
+                            "here, that landed in the same commit, or later with `gates.spec: 0` or `ci` (a sequential "
                             "spec: the Migrator ticket it blocks made the target pass it)")
     problems += [str(exc) for i, (exc, _) in enumerate(partners) if i not in used]
     return problems
@@ -902,8 +902,14 @@ MIGRATOR_ROLES = {"afs-migrator", "afs-specialist-migrator"}
 
 
 def _spec_passed(doc):
+    """A Migrator return that recorded the spec gate passing: `gates.spec: 0`, or `ci` (ADR-0063 amendment), which
+    defers to the PR's Gates job. That is sound here: the partner return counts only from a merged PR, and the merge
+    required that PR's spec gate green (WSL on #504)."""
     gates = doc.get("gates") if isinstance(doc, dict) else None
-    return isinstance(gates, dict) and type(gates.get("spec")) is int and gates["spec"] == 0
+    if not isinstance(gates, dict):
+        return False
+    spec = gates.get("spec")
+    return spec == "ci" or (type(spec) is int and spec == 0)
 
 
 def _descends(commit, ancestor):
