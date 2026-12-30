@@ -1812,3 +1812,16 @@ class ContinuationDepthTest(unittest.TestCase):
             got = ticket_guard._parent_ticket_attribution(
                 "o/r", 311, ".migration/returns/bookcatalog-data.afs-auditor.yaml", {"issue": "o/r#318"})
         self.assertEqual(got, (False, False, []), "handed to the continuation route, not refused")
+
+
+class ContinuationTreeTest(unittest.TestCase):
+    """M7 stand-in #312: #311 → #314 → #318 and #311 → #327; the return file's final owner is #327's PR."""
+    PARENTS = {318: 314, 314: 311, 327: 311, 311: 211, 211: None, 400: 211, 401: 400}
+
+    def test_continuations_under_one_ticket_are_one_tree_but_not_across_the_epic(self):
+        with mock.patch.object(ticket_guard, "_parent_issue_number", side_effect=lambda r, n: self.PARENTS.get(n)), \
+                mock.patch.object(ticket_guard, "_issue_is_slice_epic", side_effect=lambda r, n: n == 211):
+            self.assertTrue(ticket_guard._same_ticket_tree("o/r", 318, 327), "uncle and nephew under #311")
+            self.assertTrue(ticket_guard._same_ticket_tree("o/r", 314, 327), "siblings under #311")
+            self.assertFalse(ticket_guard._same_ticket_tree("o/r", 318, 401), "only the epic in common")
+            self.assertEqual(ticket_guard._ancestors("o/r", 318), [318, 314, 311, 211])

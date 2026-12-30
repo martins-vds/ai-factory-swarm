@@ -461,6 +461,35 @@ def _is_ancestor(repo, ancestor, number, depth=6):
     return False
 
 
+def _ancestors(repo, number, depth=6):
+    """`number` and its parents, nearest first (at most `depth` steps up)."""
+    chain = []
+    for _ in range(depth):
+        if number is None:
+            break
+        chain.append(number)
+        try:
+            number = _parent_issue_number(repo, number)
+        except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+            break
+    return chain
+
+
+def _same_ticket_tree(repo, a, b):
+    """Whether two issues are continuations of one ticket: their nearest common ancestor is an issue that isn't a
+    slice epic or decision map. M7 stand-in #312: the Auditor's continuations branched (#311 → #314 → #318, and
+    #311 → #327, as #502 requires), the one return file was overwritten by each, and the guard knew only a line,
+    so #314's and #318's own landed work had no accepted proof."""
+    mine = _ancestors(repo, b)
+    common = next((n for n in _ancestors(repo, a) if n in mine), None)
+    if common is None:
+        return False
+    try:
+        return not _issue_is_slice_epic(repo, common)
+    except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+        return False
+
+
 def _parent_ticket_attribution(repo, issue_number, path, current, cited_prs=None):
     problems = []
     try:
@@ -485,8 +514,9 @@ def _parent_ticket_attribution(repo, issue_number, path, current, cited_prs=None
             # return names #318, a continuation of #314, itself a continuation of #311). `afs-merge continuation`
             # folds a stack only along this parent chain, so walking it is the same lineage
             return False, False, []
-        if current_parent != parent_number:
-            return False, relevant, ["current return issue is not the parent or a sibling of the child"]
+        if current_parent != parent_number and not _same_ticket_tree(repo, issue_number, current_number):
+            return False, relevant, ["current return issue is not the parent or a sibling of the child, nor in "
+                                     "the same ticket's continuation tree"]
 
     path = _return_path(path)
     try:
@@ -561,6 +591,12 @@ def _parent_ticket_attribution(repo, issue_number, path, current, cited_prs=None
                     _parent_issue_number(repo, snapshot_number) == parent_number:
                 return True, relevant, [f"parent-ticket continuation verified by current PR #{current_pr} "
                                         f"and child PR #{work_pr_number}"]
+            if _same_ticket_tree(repo, snapshot_number, issue_number) and \
+                    _same_ticket_tree(repo, snapshot_number, current_number):
+                # the child PR landed a later continuation's return (a fold): same ticket tree, so its own landing
+                # is the evidence, and the current return is that tree's final one
+                return True, relevant, [f"parent-ticket continuation verified by current PR #{current_pr} "
+                                        f"and child PR #{work_pr_number} (same ticket tree)"]
             problems.append(f"child-work PR #{work_pr_number} return is outside the verified parent lineage")
         except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
             problems.append(f"child-work PR #{work_pr_number} is not verified: {exc}")
