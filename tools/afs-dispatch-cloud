@@ -151,6 +151,43 @@ def repo_of():
     return r.stdout.strip()
 
 
+TICKET_LINE = re.compile(r"\*\*Ticket:\*\*\s*`([^`\s]+)`|\*\*Role:\*\*\s*`afs-[a-z-]+`,\s*ticket\s*`([^`\s]+)`")
+TITLE_ID = re.compile(r"^\s*([A-Z][A-Z0-9]*-\d+[A-Za-z0-9]*)\b")     # `BCD-102: …`, `BCD-101 · … (continuation 3)`
+
+
+def declared_ticket(issue):
+    m = TICKET_LINE.search((issue or {}).get("body") or "")
+    if m:
+        return m.group(1) or m.group(2)
+    t = TITLE_ID.match((issue or {}).get("title") or "")
+    return t.group(1) if t else None
+
+
+def inherited_ticket(repo, parent, depth=6):
+    """The plan ticket a new sub-issue works on: the nearest of `parent` and its ancestors that declares one (a
+    `**Ticket:**` line, or a plan ticket id leading its title). M7 stand-in #308: a Verifier issue said "verify
+    BCD-102" only in prose; nothing sets AFS_TICKET in a cloud session, so the agent picked `308` for its journal."""
+    n = parent
+    for _ in range(depth):
+        issue = gh(f"repos/{repo}/issues/{n}") or {}
+        found = declared_ticket(issue)
+        if found:
+            return found
+        up = (issue.get("parent_issue_url") or "").rsplit("/", 1)[-1]
+        if not up.isdigit():
+            return None
+        n = int(up)
+    return None
+
+
+def with_ticket_line(body, ticket, role):
+    """The body with a machine-readable `**Ticket:**` line first, unless it already declares one."""
+    if not ticket or TICKET_LINE.search(body or ""):
+        return body
+    return (f"**Ticket:** `{ticket}`. **Role:** `{role}`. Record every gate run under this ticket "
+            f"(`afs-run --ticket {ticket}`, `afs-gates --ticket {ticket}`).\n\n{body}")
+
+
 def parent_ok(repo, parent, base):
     """A fresh session stacked on an open PR's branch is a sub-issue of the issue that PR closes. `afs-merge
     continuation` folds the stack only along that chain (M7 stand-in #296: three continuations of BCD-101, each
@@ -190,6 +227,7 @@ def main(argv=None):
             ap.error("--parent needs --title and --body-file")
         body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
         parent_ok(repo, a.parent, a.base)
+        body = with_ticket_line(body, inherited_ticket(repo, a.parent), role)
         inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
         scope_ok(role, a.title, body)
         map_ok(role, repo)

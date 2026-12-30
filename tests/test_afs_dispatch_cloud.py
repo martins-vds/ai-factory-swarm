@@ -84,6 +84,20 @@ class DispatchCloud(unittest.TestCase):
                               "--base", "copilot/x")
         self.assertNotIn("refused", r.stderr)
 
+    def test_a_new_sub_issue_declares_the_ticket_it_inherits(self):
+        """M7 stand-in #308: a Verifier issue named BCD-102 only in prose, and its journal was written as `308`."""
+        body = self.d / "body.md"
+        body.write_text("Verify the work.\n\nAFS-SCOPE: .migration/evidence/\n")
+        r, calls = self.run_d("afs-verifier", "--parent", "70", "--title", "Verify it", "--body-file", str(body))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        posted = next(c for c in calls if c["argv"][1] == "repos/o/r/issues" and c["data"])["data"]["body"]
+        self.assertTrue(posted.startswith("**Ticket:** `T-70`. **Role:** `afs-verifier`."), posted[:120])
+        body.write_text("**Ticket:** `BCD-102`\n\nVerify.\n\nAFS-SCOPE: .migration/evidence/\n")
+        self.log.unlink()
+        r, calls = self.run_d("afs-verifier", "--parent", "70", "--title", "Verify it", "--body-file", str(body))
+        posted = next(c for c in calls if c["argv"][1] == "repos/o/r/issues" and c["data"])["data"]["body"]
+        self.assertTrue(posted.startswith("**Ticket:** `BCD-102`"), "an explicit line is kept as written")
+
     def test_a_retry_after_a_partial_failure_reuses_the_ticket(self):
         # M7: a 502 on the sub-issue POST came after GitHub had created and linked adopt#84
         body = self.d / "body.md"
