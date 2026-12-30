@@ -16,7 +16,8 @@ PR was tied to no issue and authored by the operator. This does the assignment, 
   (PR #N)" issue with --parent and set --base to the work PR's head branch.
 * It refuses `--issue N` when N is already assigned to Copilot or an open PR already closes it: assigning it
   again starts no new session (M7: two re-dispatches of #131 did nothing). A fresh session is a sub-issue:
-  `--parent N --base <that PR's head>`.
+  `--parent N --base <that PR's head>`. With `--base` on an open PR's branch, `--parent` must be the issue that PR
+  closes, or the stack can't be folded (`afs-merge continuation`).
 * It runs under the operator's `gh` sign-in, which the assignment needs (a person's token), and prints the issue.
 * A role that writes files (Characterizer, Migrator, Specialist Migrator) needs an approved scope: the ticket is a plan
   ticket (its title starts with a plan ticket's id) or its body has `AFS-SCOPE: <path>` lines. Otherwise it refuses
@@ -150,6 +151,23 @@ def repo_of():
     return r.stdout.strip()
 
 
+def parent_ok(repo, parent, base):
+    """A fresh session stacked on an open PR's branch is a sub-issue of the issue that PR closes. `afs-merge
+    continuation` folds the stack only along that chain (M7 stand-in #296: three continuations of BCD-101, each
+    opened with `--parent 275`, were siblings, and the fold refused until the operator re-parented them)."""
+    if not base:
+        return
+    prs = [p for p in gh(f"repos/{repo}/pulls?state=open&per_page=100") or []
+           if (p.get("head") or {}).get("ref") == base]
+    if not prs:
+        return
+    closed = sorted({int(x) for x in CLOSES.findall(prs[0].get("body") or "")})
+    if closed and parent not in closed:
+        raise SystemExit(f"afs-dispatch-cloud: refused: --base {base} is the branch of open PR #{prs[0]['number']}, "
+                         f"which closes {', '.join(f'#{n}' for n in closed)}; open the new ticket under that issue "
+                         f"(--parent {closed[0]}), so `afs-merge continuation` can fold it into #{prs[0]['number']}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("role", help="the custom agent, e.g. afs-characterizer")
@@ -171,6 +189,7 @@ def main(argv=None):
         if not (a.title and a.body_file):
             ap.error("--parent needs --title and --body-file")
         body = pathlib.Path(a.body_file).read_text(encoding="utf-8")
+        parent_ok(repo, a.parent, a.base)
         inputs_ok(body, a.base or gh(f"repos/{repo}")["default_branch"], a.ignore)
         scope_ok(role, a.title, body)
         map_ok(role, repo)
