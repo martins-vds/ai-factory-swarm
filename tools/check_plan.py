@@ -272,6 +272,7 @@ def check(folder, schemas, errors, sample=False):
             if entry not in t["files"]:
                 errors.append(f"{where[t['id']]}: {t['id']} proves {cap}: add {entry} to its files")
 
+    check_data_capabilities(folder, open_tickets, where, errors)
     check_spec_owner(folder, tickets, open_tickets, slice_of, where, deps, errors)
     check_spec_route_deps(folder, open_tickets, where, deps, errors)
     check_anchors(folder, plans, returned, errors)
@@ -279,6 +280,30 @@ def check(folder, schemas, errors, sample=False):
         check_target_paths(folder, open_tickets, where, errors)
         check_removals(root, tickets, open_tickets, where, deps, errors)
     return len(plans)
+
+
+BUILT_STATUSES = ("in-progress", "migrated")
+
+
+def check_data_capabilities(folder, open_tickets, where, errors):
+    """A `specialty: data` ticket proves `kind: data` capabilities that aren't built yet (afs-data-pipeline: one
+    `kind: data` entry per table or table group, `verification: differential`). M7 stand-in #289: the data slice
+    reused `catalog.localdb`, a `kind: integration` entry the read slice had already made `in-progress`, so the
+    transfer's spec ran before the loader existed and failed every gate instead of waiting as pending."""
+    for t in open_tickets:
+        if t.get("specialty") != "data":
+            continue
+        for cap in t.get("capabilities", []):
+            entry = folder / "ledger" / f"{cap}.yaml"
+            if not entry.is_file():
+                continue                                  # the ticket creates it
+            doc = load_yaml(entry) or {}
+            kind, status = doc.get("kind"), doc.get("status")
+            if kind != "data" or status in BUILT_STATUSES:
+                errors.append(f"{where[t['id']]}: {t['id']} (specialty: data) proves {cap}, a `kind: {kind}` entry "
+                              f"that is `{status}`. Plan a `kind: data` capability for the transfer (one per table "
+                              f"or table group, afs-data-pipeline), `pending` until the loader lands, so its spec "
+                              f"waits as pending instead of failing every gate before the loader exists")
 
 
 def spec_required(folder):

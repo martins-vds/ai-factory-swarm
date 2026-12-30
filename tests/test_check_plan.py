@@ -176,6 +176,24 @@ class CheckPlanTest(unittest.TestCase):
         self.plan("booking", [ticket("BK-05C", ["src/r.py"], capabilities=["booking.routing-assign"])])
         self.assertIn("add .migration/ledger/booking.routing-assign.yaml", "\n".join(self.errors()))
 
+    def test_a_data_ticket_proves_an_unbuilt_data_capability(self):
+        """M7 stand-in #289: the data slice reused catalog.localdb (kind: integration, in-progress), so the transfer's
+        spec ran before the loader existed and failed every gate."""
+        files = ["src/Transfer/Load.cs", "tests/Transfer/LoadTests.cs", ".migration/ledger/catalog.localdb.yaml"]
+        t = dict(ticket("BCD-102", files, capabilities=["catalog.localdb"]), specialty="data")
+        self.plan("data", [t])
+        (self.mig / "ledger").mkdir()
+        (self.mig / "ledger/catalog.localdb.yaml").write_text("id: catalog.localdb\nkind: integration\nstatus: in-progress\n")
+        self.assertIn("(specialty: data) proves catalog.localdb, a `kind: integration` entry that is `in-progress`",
+                      "\n".join(self.errors()))
+        (self.mig / "ledger/catalog.localdb.yaml").write_text("id: catalog.localdb\nkind: data\nstatus: pending\n")
+        self.assertFalse([e for e in self.errors() if "specialty: data" in e])
+        t2 = dict(ticket("BCD-104", ["src/Transfer/More.cs", "tests/Transfer/MoreTests.cs",
+                                     ".migration/ledger/catalog.books-data.yaml"],
+                         capabilities=["catalog.books-data"], blocked_by=["BCD-102"]), specialty="data")
+        self.plan("data", [t, t2])
+        self.assertFalse([e for e in self.errors() if "specialty: data" in e], "a new entry the ticket creates is fine")
+
     def test_schema_errors_and_duplicate_ids(self):
         self.plan("booking", [ticket("BK-05A", ["a.py"]), ticket("BK-05A", ["b.py"])])
         self.assertIn("BK-05A is also planned", "\n".join(self.errors()))
