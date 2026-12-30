@@ -435,6 +435,11 @@
           "default": "ubuntu-latest",
           "description": "ADR-0032 (M7): the GitHub runner the snapshot workflow runs on, e.g. windows-latest for a database only Windows opens (LocalDB): data_snapshot.py seed, then export-odbc."
         },
+        "snapshot_pin": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "ADR-0032 (M7): the snapshot's fingerprint (`data_reconcile.py snapshot` prints it as snapshot=...), pinned by the snapshot owner. A `differential` ledger entry's reconciliation report must name it."
+        },
         "snapshot_dir": {
           "type": "string",
           "default": ".migration/data/snapshot",

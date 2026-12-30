@@ -709,6 +709,43 @@ def check_evidence(root, path, doc, errors):
                 errors.append(f"{path}: evidence '{item}': no '{name}' defined in {file} (stale symbol)")
 
 
+RECONCILED = re.compile(r"AFS-RESULT gate=data-reconcile\b[^\n]*")
+
+
+def check_differential(root, path, doc, profile, errors):
+    """ADR-0032 (M7 stand-in bookcatalog-data): `verification: differential` claims the target holds the legacy
+    data, mapped. Nothing checked the claim: CI never has the production snapshot, and the ledger accepted the word.
+    So the entry must cite a committed reconciliation report (`data_reconcile.py reconcile --report`) whose result
+    line shows no mismatched table, and when the profile pins the snapshot (`data.snapshot_pin`), the same one."""
+    if doc.get("verification") != "differential":
+        return
+    pin = ((profile or {}).get("data") or {}).get("snapshot_pin")
+    seen = []
+    for item in doc.get("evidence") or []:
+        file = str(item).partition("::")[0]
+        target = root / file
+        if not file.endswith(".md") or not target.is_file():
+            continue
+        for line in RECONCILED.findall(target.read_text(encoding="utf-8", errors="ignore")):
+            fields = dict(f.split("=", 1) for f in line.split()[2:] if "=" in f)
+            seen.append((file, fields))
+            if fields.get("mismatched_tables") == "0" and (not pin or fields.get("snapshot") == pin):
+                return
+    if not seen:
+        errors.append(f"{path}: `verification: differential` needs a committed reconciliation report in its "
+                      f"evidence: `data_reconcile.py reconcile ... --report .migration/evidence/data/<ticket>.md`, "
+                      f"whose result line is the proof (ADR-0032). CI never has the snapshot, so the report is the "
+                      f"only check of the claim")
+    elif pin:
+        errors.append(f"{path}: no cited reconciliation report passes on the pinned snapshot `{pin[:12]}…` "
+                      f"(data.snapshot_pin): " + "; ".join(f"{f}: mismatched_tables={x.get('mismatched_tables')}, "
+                                                          f"snapshot={str(x.get('snapshot', 'none'))[:12]}"
+                                                          for f, x in seen))
+    else:
+        errors.append(f"{path}: no cited reconciliation report passes (mismatched_tables=0): "
+                      + "; ".join(f"{f}: mismatched_tables={x.get('mismatched_tables')}" for f, x in seen))
+
+
 def resolve_component(root, ref):
     """None when a ledger `target.components` entry names something that exists, else why it doesn't.
 
@@ -898,6 +935,7 @@ def main():
     ledger = folder / "ledger"
     if ledger.is_dir():
         validator = load_schema(schemas, "ledger-entry.schema.json")
+        ledger_profile = load_yaml(folder / "profile.yaml") if (folder / "profile.yaml").exists() else {}
         seen = {}
         for path in sorted(ledger.glob("*.y*ml")):
             doc = check(validator, path, errors)
@@ -911,6 +949,7 @@ def main():
             if isinstance(doc, dict) and not a.sample:
                 check_evidence(folder.resolve().parent, path, doc, errors)
                 check_components(folder.resolve().parent, path, doc, errors)
+                check_differential(folder.resolve().parent, path, doc, ledger_profile, errors)
 
     spec = folder / "spec"
     if spec.is_dir():

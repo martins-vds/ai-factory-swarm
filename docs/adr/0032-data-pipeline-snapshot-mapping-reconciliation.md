@@ -74,3 +74,19 @@ database as the snapshot source (stand-in #245). So:
   the same CSV format (`\N` for NULL), then the manifest, then the same check.
 
 A Windows runner installs pyodbc for it. JDBC export stays as it was for every other engine.
+
+
+## Amendment (M7, 2026-12-29): `differential` is checked against the report and the pinned snapshot
+
+Planning the stand-in's data slice showed nothing checked a `verification: differential` claim. CI never has the
+production snapshot (ADR-0073), so the only check was the Verifier's own re-run, and the ledger accepted the word.
+Re-running the reconciliation in PR CI would bring production data into every data PR's job, so instead:
+- **The report carries the proof.** `data_reconcile.py reconcile --report` ends the report with its result line,
+  `AFS-RESULT gate=data-reconcile … mismatched_tables=N snapshot=<fingerprint>`. The fingerprint is sha256 over
+  the snapshot's sorted `table:sha256` lines, so it names the data and not the export time.
+  `data_reconcile.py snapshot` prints the same fingerprint.
+- **The snapshot owner pins it.** `data.snapshot_pin` in the profile holds the fingerprint the owner approved.
+- **Validation checks the claim.** A ledger entry with `verification: differential` must cite a committed report
+  whose result line shows `mismatched_tables=0`, and, with a pin, `snapshot=` equal to it. Otherwise
+  `validate.py` fails the PR. The Verifier still re-runs the reconciliation itself; this makes a stale, failed or
+  wrong-snapshot report impossible to merge as evidence.
