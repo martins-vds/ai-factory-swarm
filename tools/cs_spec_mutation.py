@@ -231,7 +231,7 @@ def _has(tool):
 MARK = ".afs-spec-mutation"
 
 
-def run(paths, command, max_mutants=20, env=None, timeout=None, out=sys.stdout):
+def run(paths, command, max_mutants=20, env=None, timeout=None, out=sys.stdout, budget_minutes=None):
     """(killed, survived, skipped, locations, diffs) over the sampled mutants of `paths` (repo-relative .cs).
     First the unmutated spec runs once: it must pass (no score against a failing spec), and its time sets each
     mutant's timeout (3x, at least 10 minutes) unless `timeout` is given."""
@@ -257,6 +257,13 @@ def run(paths, command, max_mutants=20, env=None, timeout=None, out=sys.stdout):
     print(f"afs-mutation: {len(found)} C# mutant(s) in {len(paths)} file(s); running {len(chosen)} against the spec. "
           f"The unmutated spec passed in {baseline:.0f}s, so each mutant's timeout is {timeout}s, and a run whose "
           f"mutants all survive takes about {len(chosen) * baseline / 60:.0f} minutes", file=out, flush=True)
+    estimate = len(chosen) * baseline / 60
+    if budget_minutes and estimate > budget_minutes:
+        # M7 stand-in #315: a slice Auditor's cloud session started a ~380-minute run and was cut off mid-way
+        raise SpecError(f"the run would take about {estimate:.0f} minutes, over this session's budget of "
+                        f"{budget_minutes} (AFS_SPEC_MUTATION_BUDGET_MINUTES); it wasn't started. The operator "
+                        f"dispatches the AFS spec mutation report workflow (afs-spec-mutation.yml) instead, and its "
+                        f"AFS-RESULT line is quoted", kind="over-budget")
     killed = survived = skipped = 0
     locations, diffs = [], {}
     for i, (p, start, end, rep, line, mutator, original) in enumerate(chosen, 1):

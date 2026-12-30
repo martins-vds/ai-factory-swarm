@@ -537,11 +537,18 @@ def main():
                 print(f"AFS-RESULT gate={gate} score=n/a reason=services-unavailable files={len(cs_paths)} base={base}")
                 return 0
             defaults, _ = services_env(a.profile)
+            # a cloud agent session (its prompt is in the environment) has about an hour in all; the workflow has none
+            budget = os.environ.get("AFS_SPEC_MUTATION_BUDGET_MINUTES") or (
+                "30" if os.environ.get("COPILOT_AGENT_PROMPT") is not None else "")
             try:
                 cs = cs_spec_mutation.run(cs_paths, [sys.executable, str(SPEC_TOOL), "run", "--fail-fast"],
-                                          a.max_mutants, env={**defaults, **os.environ})
+                                          a.max_mutants, env={**defaults, **os.environ},
+                                          budget_minutes=int(budget) if budget.isdigit() else None)
             except cs_spec_mutation.SpecError as e:
                 print(f"afs-mutation: {e}", file=sys.stderr)
+                if e.kind == "over-budget":      # a report not measured here, like services-unavailable: not a failure
+                    print(f"AFS-RESULT gate={gate} score=n/a reason=over-session-budget files={len(cs_paths)} base={base}")
+                    return 0
                 print(f"AFS-RESULT gate={gate} score=n/a error=spec-{e.kind} files={len(cs_paths)} base={base}")
                 return 2
         else:

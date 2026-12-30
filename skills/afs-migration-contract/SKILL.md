@@ -39,6 +39,8 @@ references below hold detail — read one only when your procedure points to it.
    save effort. If a real limit blocks you (quota, tool cap, context), stop and say so with specifics.
 9. **Keep context small.** Load only the skills your agent file lists. Run commands through `rtk` (or
    `afs-run` for gates); never paste large outputs. At the context soft limit, hand off (`afs-handoff`).
+   A session that ends on its time limit says so ("session time limit"); a wrap-up prompt is the session's,
+   never the operator's or the user's request (M7: three handoffs said "the operator asked", when no one had).
 10. **Learn.** Recall relevant lessons before starting; record a lesson when something surprises you
     (`lessons-learned`, where your agent file lists it).
 
