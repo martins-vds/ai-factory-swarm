@@ -594,6 +594,29 @@ class SpecGateTest(unittest.TestCase):
         self.v.check_spec_gate(self.mig, self.mig / "returns/FE-01.afs-migrator.yaml", doc, self.profile, errors)
         return errors
 
+    def test_a_return_committed_before_its_capability_had_a_spec_isnt_held_to_it(self):
+        """M7 stand-in #289: BCD-101's first catalog.localdb spec failed the write slice's merged BWC-102 return."""
+        import subprocess
+        root = self.mig.parent
+        spec = self.mig / "spec/fees/late.yaml"
+        text = spec.read_text()
+        spec.unlink()
+        ret = self.mig / "returns/FE-01.afs-migrator.yaml"
+        ret.write_text("role: afs-migrator\n")
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=root,
+                                        check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "the return, no spec yet")
+        spec.write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", "the first spec")
+        self.assertEqual(self.errs(), [], "the spec came after the return")
+        ret.write_text("role: afs-migrator\nticket: FE-01\n")
+        git("add", "-A")
+        git("commit", "-qm", "the return again, after the spec")
+        self.assertIn("has a customer spec", self.errs()[0])
+
     def test_a_passing_spec_run_of_the_built_capability_is_accepted(self):
         self.journal(("0", "gate=spec cases=6 failed=0 pending=0"))
         self.assertEqual(self.errs(spec=0), [])
