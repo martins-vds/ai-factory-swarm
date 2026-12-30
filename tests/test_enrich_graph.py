@@ -499,6 +499,25 @@ class DjangoHttpMethodsTest(unittest.TestCase):
         self.assertIn(("import_orders", "shop_orders"), edges(g, "reads_from"))
         self.assertTrue(any(e["description"].startswith("afs-enriched:data-mapping") for e in g.doc["edges"]))
 
+    def test_a_data_command_on_any_stack_is_named_by_the_profiles_serve_commands(self):
+        # M7 stand-in BCD-102: a .NET console loader; the graph had no command node and the anchors reached nothing
+        g = enrich_graph.Graph({"project": {}, "nodes": [{"id": "t", "type": "table", "name": "Book"}], "edges": []})
+        with tempfile.TemporaryDirectory() as d:
+            mapping = pathlib.Path(d) / "mapping.yaml"
+            mapping.write_text("tables:\n  - target: Books\n")
+            profile = pathlib.Path(d) / "profile.yaml"
+            run = "dotnet run --no-build --project src/BookCatalog.DataTransfer --"
+            profile.write_text(json.dumps({
+                "data": {"mapping": str(mapping), "load": [f"{run} load {{snapshot}}"],
+                         "export": [f"{run} export --out {{out}}"]},
+                "spec": {"serve": {"commands": {"bookcatalog-data-load": f"{run} load {{args}}",
+                                                "bookcatalog-data-export": f"{run} export {{args}}"}}}}))
+            enrich_graph.enrich_data_mapping(g, profile)
+        self.assertIn(("bookcatalog-data-load", "Book"), edges(g, "writes_to"))
+        self.assertIn(("bookcatalog-data-export", "Book"), edges(g, "reads_from"))
+        self.assertIn("reaches 1 data node(s): Book", path(g, "command=bookcatalog-data-load"))
+        self.assertEqual(enrich_graph.named_command("python other.py {x}", {"a": "dotnet run {args}"}), None)
+
     def test_direct_decorated_view_is_not_treated_as_a_factory(self):
         g = self.graph(
             "from django.views.decorators.http import require_POST\n"
