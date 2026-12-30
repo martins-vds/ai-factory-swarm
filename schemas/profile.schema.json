@@ -750,6 +750,14 @@
               "minLength": 1,
               "description": "Run before each case, so cases don't share state."
             },
+            "commands": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "ADR-0105 amendment (M7): named commands a spec case may run (given.commands, when.command): {name: command line}, with {args} the case's arguments shell-quoted and {root} the repo root. They run in cwd with the serve env."
+            },
             "cwd": {
               "type": "string"
             },

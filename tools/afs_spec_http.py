@@ -12,13 +12,20 @@ with the profile's `spec.serve` merged over it key by key (so a profile can add 
                  a case's `given.state` reaches it as AFS_SPEC_STATE and `{state}` (default `default`), so the
                  command can seed a different named state per case (an empty catalog) without a write endpoint
   cwd            the folder the commands run in, from the repo root (default: the repo root)
+  commands       named commands a case may run (ADR-0105 amendment, M7 stand-in #279): `{name: command line}`,
+                 where `{args}` is the case's arguments, shell-quoted, and `{root}` the repo root. They run in `cwd`
+                 with the serve env, so they see the same database as the app. A case names a command; how it runs
+                 is the serve config's (the Migrator who builds it fills it in), never the case's
 
 What this adapter can't do, it refuses with the reason, so a case never passes by skipping its setup:
-- `given.fixtures` and `given.commands`: no side channel into another process; set state up with
-  `given.requests` (ADR-0078), or the serve config's `reset`.
+- `given.fixtures`: no side channel into another process; set state up with `given.requests` (ADR-0078),
+  `given.commands`, or the serve config's `reset`.
+- a command the serve config's `commands` doesn't name.
 - `given.clock`: another process's clock can't be fixed per case.
 - `given.gateways`: the target's gateway addresses are fixed when it starts.
-- `when.command`: there is no management command to run.
+
+`given.commands` run in order after `reset` and before `given.requests`; each must exit 0. `when.command` answers
+with its exit status as `status` and its output as `text` (and `json`, when the output parses as JSON).
 
 Without `reset`, cases share the app's state in the order they run; the runner says so once.
 
@@ -49,7 +56,6 @@ from afs_spec_django import send_setup_requests  # noqa: E402  (ADR-0078: the sa
 UNSUPPORTED_GIVEN = {
     "fixtures": "the HTTP adapter has no side channel into the target: set the state up with given.requests, or "
                 "the serve config's reset",
-    "commands": "the HTTP adapter can't run the target's commands: set the state up with given.requests",
     "clock": "the HTTP adapter can't fix a running app's clock per case",
     "gateways": "the HTTP adapter can't repoint a running app's gateways per case",
 }
@@ -140,17 +146,43 @@ class HttpAdapter:
                           self.root / (self.conf.get("cwd") or "."), f"afs-spec http: reset ({state})")
         jar = http.cookiejar.CookieJar()     # each case starts as a new browser would
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
+        for cmd in given.get("commands") or []:
+            r = self._command(cmd)
+            if r["status"] != 0:
+                raise RuntimeError(f"given.commands: {cmd['name']} exited {r['status']}: {r['text'][-500:]}")
         self.phase = "setup"
         send_setup_requests(given, self._http)
         self.phase = "when"
         yield
 
     def act(self, when):
-        if "http" not in when:
-            raise RuntimeError("when.command: the HTTP adapter can only send HTTP requests")
-        result = self._http(when["http"])
+        result = self._http(when["http"]) if "http" in when else self._command(when["command"])
         result["sent"] = []
         return result
+
+    def _command(self, c):
+        import shlex
+        import subprocess
+        import os
+        template = (self.conf.get("commands") or {}).get(c["name"])
+        if not template:
+            raise RuntimeError(f"command {c['name']!r}: the serve config's `commands` doesn't name it (give "
+                               f"spec.serve.commands.{c['name']} in the profile; the Migrator who builds it does)")
+        line = (afs_serve.fill(template, self.conf).replace("{root}", str(self.root))
+                .replace("{args}", " ".join(shlex.quote(str(a)) for a in c.get("args") or [])))
+        print(f"afs-spec http: command {c['name']}: {line}", flush=True)
+        r = subprocess.run(afs_serve.shell_argv(self.conf.get("shell"), line), cwd=self.root / (self.conf.get("cwd") or "."),
+                           env={**os.environ, **(self.conf.get("env") or {})}, capture_output=True, text=True)
+        text = (r.stdout or "") + (r.stderr or "")
+        try:
+            body = json.loads(r.stdout)
+        except ValueError:
+            body = None
+        if self.exchanges is not None:
+            self.exchanges.append({"case": self.case_id, "phase": self.phase,
+                                   "command": {"name": c["name"], "args": [str(a) for a in c.get("args") or []]},
+                                   "result": {"status": r.returncode, "output": text[-4000:]}})
+        return {"status": r.returncode, "text": text, "json": body, "headers": {}}
 
     def _http(self, h):
         headers = dict(h.get("headers") or {})

@@ -65,7 +65,8 @@ strategy, UI direction), `profile.context.working_budget`.
 
    Use new ids that no earlier ticket, return, journal or handoff used. Run `validate.py .migration`:
    `check_plan.py` fails the plan on any of the above that it can detect.
-8. Write the plan as a draft for review (do not publish).
+8. Write the plan for review (do not publish). Write no "draft", "approved" or "not authorized" statement into it:
+   merging its PR is the approval (ADR-0113).
 
 ## Rules
 - Do not decide architecture or mappings yourself; use the decision-map answers. Missing decision → a
