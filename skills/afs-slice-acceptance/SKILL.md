@@ -30,6 +30,9 @@ AFS human sign-off check stays red until an approver approves the PR's current h
 push makes the approval stale. Never submit, request on someone's behalf, or relay a review or a
 sign-off yourself, even when you hold the approver's GitHub login. If they report problems, set
 `human_check: issues` and link each one.
+**Delegation (ADR-0115).** An operator may delegate the human check to an AI session only to validate and harden
+the harness, never in a real migration. A delegated check opens with the delegation line, says no person took part,
+and is never recorded as a person's comparison or sign-off.
 **Deferral (ADR-0036).** If the operator says to defer the check, record `human_check: deferred` with
 `human_check_issue: <link>` (an open issue assigned to an approver that lists exactly what to compare)
 and `human_check_due: <YYYY-MM-DD>` (7 days by default, at most 30), on a PR an approver approves, as

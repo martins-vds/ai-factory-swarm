@@ -176,6 +176,8 @@ humans, and approved for cutover.
 | 111 | A role's files are what its finish check saw: a passing check records the blobs of the files its role owns, and the return-contract check fails a PR that changed one afterwards without a later check by that role; the orchestrator commits its journals and finish-check evidence | [0111](adr/0111-a-roles-files-are-what-its-finish-check-saw.md) |
 | 112 | Adopting a migration the harness did not start: `bootstrap --adopt` records an immutable baseline (rule-pack entry points, files, data, tests); `adopted` capabilities are verified by adoption slices, not rebuilt; until then the ownership gate warns and full mutation leaves unchanged, unclaimed adopted files out | [0112](adr/0112-adopting-a-migration-the-harness-did-not-start.md) |
 | 113 | A slice plan is approved by merging its PR into the default branch with the human sign-off check; the plan file carries no authorization statements, and a ticket published from a merged plan is approved work | [0113](adr/0113-a-slice-plan-is-approved-by-merging-its-pr.md) |
+| 114 | Skills are installed once under `.agents/skills/` (read by Copilot, Codex and others), with a relative link per skill under `.claude/skills/` for Claude Code; the old `.github/skills/` copy is removed | [0114](adr/0114-skills-live-under-agents-with-claude-links.md) |
+| 115 | Delegating a human-in-the-loop step (human check, grilling, rulings) to an AI session is allowed only to validate and harden the harness, labelled as delegated; never in a real migration | [0115](adr/0115-delegating-human-steps-is-for-harness-validation-only.md) |
 
 ---
 
@@ -219,7 +221,8 @@ Agents live **only in the target repo**, as pinned copies installed by bootstrap
 ├── docs/adr/                     # target-architecture decisions
 ├── docs/agents/                  # tracker + domain config (setup-matt-pocock-skills)
 ├── .github/agents/               # role agents, pinned copy from harness
-├── .github/skills/               # skill menu + stack pack, pinned (Copilot CLI/coding-agent repo skills)
+├── .agents/skills/               # skill menu + stack pack, pinned (Copilot, Codex and other agents; ADR-0114)
+├── .claude/skills/               # a relative link per harness skill to .agents/skills (Claude Code; ADR-0114)
 ├── .github/copilot-instructions.md  # harness block, then RTK block (ADR-0015)
 ├── .github/workflows/            # copilot-setup-steps.yml, afs-harness-check.yml (generated)
 ├── .github/hooks/rtk-rewrite.json  # RTK PreToolUse hook (ADR-0015)

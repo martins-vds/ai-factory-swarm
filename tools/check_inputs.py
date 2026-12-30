@@ -13,7 +13,7 @@ stops and hands off instead of concluding an input "is not present" without look
 
 Not every path-shaped token is a file (M7: three Characterizer continuations stopped in a row):
 * a **git branch** (`copilot/write-spec`, `afs/recordings-1`) is ok when the clone or `origin` has it;
-* a **skill-relative doc** (`references/spec.md`) is ok when `.github/skills/*/` or the harness has it.
+* a **skill-relative doc** (`references/spec.md`) is ok when `.agents/skills/*/` or the harness has it.
 With `--ref REF` the paths are checked in that commit's tree, not the working tree: afs-dispatch-cloud checks a
 ticket against the branch the agent will start from, before dispatching it.
 """
@@ -122,7 +122,7 @@ def resolve(path, tree=None):
     """Where a named path is, or None: the path itself, a skill-relative doc, or a branch."""
     if exists(path, tree):
         return path
-    for base in (".github/skills/*/", ".migration/harness/", ".github/"):
+    for base in (".agents/skills/*/", ".github/skills/*/", ".migration/harness/", ".github/"):
         if tree is not None:
             names, _ = tree
             hit = next((n for n in names if fnmatch.fnmatch(n, base + path.lstrip("./"))), None)
