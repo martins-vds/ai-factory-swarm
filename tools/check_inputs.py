@@ -151,7 +151,7 @@ def main(argv=None):
     for p in paths:
         where = found[p]
         print(f"ok      {p}" + (f"  ({where})" if where and where != p else "") if where else
-              f"create  {p}  (in the ticket's AFS-SCOPE, not there yet)" if p in to_create else f"MISSING {p}")
+              f"create  {p}  (in the ticket's write scope, not there yet)" if p in to_create else f"MISSING {p}")
     print(f"{len(paths)} named path(s), {len(missing)} missing")
     if missing:
         print("If the ticket asks you to create a path, re-run with --ignore <path>. Otherwise stop and hand "
