@@ -63,10 +63,24 @@ def in_scope(path, scope):
     return any(p == s or p.startswith(s + "/") or fnmatch.fnmatch(p, s) for s in scope)
 
 
+# a path the text names as gone: "moved from `x`", "`x` (removed)", "deleted `x`" (WSL: a probe that
+# explained the skills move from `.github/skills/` was refused as MISSING .github/skills/)
+GONE = re.compile(r"(?i)(?:\b(?:moved|renamed|migrated)\s+(?:\w+\s+){0,3}from|\b(?:removed|deleted|retired|no\s+longer)\b)"
+                  r"[^`\n]{0,40}`([^`\s]+)`|`([^`\s]+)`[^`\n]{0,40}?"
+                  r"\b(?:is|was|were|are|has\s+been|have\s+been)?\s*\(?(?:removed|deleted|retired|gone|no\s+longer\s+exists?)\b")
+
+
+def gone_paths(text):
+    return {(a or b).rstrip(".,;:") for a, b in GONE.findall(text or "")}
+
+
 def candidates(text):
     seen = []
+    gone = gone_paths(text)
     for tok in TOKEN.findall(text):
         tok = tok.rstrip(".,;:")
+        if tok in gone:
+            continue
         # `file.cs:73`, `file.cs:51-55` or `file.cs#L73` points at a line of a file: the file is the input (M7: #71's
         # survivors refused a cloud dispatch as MISSING though every file existed)
         tok = re.sub(r"(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$", "", tok)
