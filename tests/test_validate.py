@@ -617,6 +617,16 @@ class SpecGateTest(unittest.TestCase):
         git("commit", "-qm", "the return again, after the spec")
         self.assertIn("has a customer spec", self.errs()[0])
 
+    def test_ci_defers_the_spec_gate_to_the_prs_gates_job_once_the_capability_is_built(self):
+        """M7 stand-in #302: the full spec run didn't fit the session; the PR's own Gates job had passed it."""
+        (self.mig / "ledger").mkdir()
+        entry = self.mig / "ledger/fees.calc.yaml"
+        entry.write_text("id: fees.calc\nstatus: pending\n")
+        self.assertIn("isn't marked built in the ledger", self.errs(spec="ci")[0])
+        entry.write_text("id: fees.calc\nstatus: migrated\n")
+        self.assertEqual(self.errs(spec="ci"), [], "no journal row needed: CI runs the gate")
+        self.assertIn("or `gates.spec: ci`", self.errs(spec="skipped")[0])
+
     def test_a_passing_spec_run_of_the_built_capability_is_accepted(self):
         self.journal(("0", "gate=spec cases=6 failed=0 pending=0"))
         self.assertEqual(self.errs(spec=0), [])

@@ -1614,6 +1614,10 @@ class SequentialSpecTest(unittest.TestCase):
     def test_a_spec_passed_later_by_the_migrator_it_blocks_is_complete(self):
         self.assertEqual(self.evidence(), [])
 
+    def test_a_later_migrator_that_deferred_the_spec_to_ci_completes_it(self):
+        # WSL on #504: BCD-101 → BCD-102, the first `gates.spec: ci` return, would have left BCD-101 incomplete
+        self.assertEqual(self.evidence(spec_gate="ci"), [])
+
     def test_the_later_migrator_must_record_the_spec_passing(self):
         problems = self.evidence(spec_gate="'n/a: not run'")
         self.assertTrue(any("sequential spec" in p for p in problems), problems)

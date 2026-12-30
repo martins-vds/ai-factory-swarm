@@ -485,10 +485,24 @@ def check_spec_gate(folder, path, doc, profile, errors):
     if not mine:
         return
     value = (doc.get("gates") or {}).get("spec")
+    if value == "ci":
+        # ADR-0063 amendment (M7 stand-in #298/#302): a full spec run of ~11 minutes doesn't fit a cloud session with
+        # its build, mutation and finish check; two sessions in a row ran out at ~54 minutes. The PR's Gates job runs
+        # the spec gate on the PR's head and must pass before it merges, so `ci` defers to it. What the session's own
+        # run proved besides the exit, that the ticket's cases ran and weren't skipped as pending, is checked here
+        # from the ledger: every capability the ticket builds is marked built, so CI runs its cases.
+        ledger = folder / "ledger"
+        unbuilt = [c for c in mine if (load_yaml(ledger / f"{c}.yaml") if (ledger / f"{c}.yaml").is_file() else {}
+                                       or {}).get("status") not in ("in-progress", "migrated")]
+        if unbuilt:
+            errors.append(f"{path}: `gates.spec: ci` defers to the PR's Gates job, but {', '.join(unbuilt)} isn't marked "
+                          f"built in the ledger, so CI would skip its cases as pending: mark it `migrated` first")
+        return
     if value != 0 or isinstance(value, bool):
         errors.append(f"{path}: {', '.join(mine)} has a customer spec, so this return needs `gates.spec: 0`, the "
                       f"exit of the profile's spec gate (`{spec_cmds[0]}`) run through afs-run after the ledger "
-                      f"marks it migrated (got {value!r}). A case you believe is wrong is a spec dispute handoff")
+                      f"marks it migrated (got {value!r}), or `gates.spec: ci` when the run doesn't fit the session and "
+                      f"the PR's Gates job is the result. A case you believe is wrong is a spec dispute handoff")
         return
     trusted = {cell(c) for c in spec_cmds} | {cell(shlex.join(["bash", "-c", c])) for c in spec_cmds}
     journal = folder / "evidence" / "runs" / f"{doc.get('ticket')}.md"
