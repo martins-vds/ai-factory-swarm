@@ -13,6 +13,7 @@ Standard library only.
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import sys
 
@@ -38,6 +39,17 @@ def check(root):
     for entry in manifest["entries"]:
         rel = entry["path"]
         expected = entry["files"]
+        if entry.get("kind") == "skill-link":
+            # ADR-0114: a relative link to the skill's copy. A checkout without symlink support (Windows,
+            # core.symlinks=false) writes the link's target as a small file, which is the same link
+            p = root / rel
+            got = (os.readlink(p) if p.is_symlink() else
+                   p.read_text(encoding="utf-8").strip() if p.is_file() else None)
+            if got is None:
+                problems.append(f"missing: {rel}")
+            elif got.replace("\\", "/") != entry["link"]:
+                problems.append(f"edited: {rel} (links to {got}, not {entry['link']})")
+            continue
         if not (root / rel).exists():
             problems.append(f"missing: {rel}")
             continue

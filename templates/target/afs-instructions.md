@@ -14,10 +14,10 @@ every session; role-specific guidance lives in `.github/agents/afs-*.agent.md`.
 - **Shell output:** use `rtk` for shell commands as the RTK block below says. For gate runs (build,
   tests, CRAP, mutation) use `.migration/harness/tools/afs-run`, which keeps the full log and prints a
   summary. If this block and the RTK block disagree, this block wins.
-- **Harness files are pinned:** do not edit `.github/agents/afs-*`, `.github/skills/`,
+- **Harness files are pinned:** do not edit `.github/agents/afs-*`, `.agents/skills/`, `.claude/skills/` (links to it),
   `.github/hooks/rtk-rewrite.json` or `.migration/harness/`; `check_installed.py` fails CI on drift.
 - **New skills** you generate (e.g. with `self-learning` or `skill-creator`) go to
-  `.migration/skills-proposed/<name>/`, never `.github/skills/`. A human promotes them through the harness.
+  `.migration/skills-proposed/<name>/`, never `.agents/skills/`. A human promotes them through the harness.
 - **Durable outputs are committed files** (return file, handoff, quirk drafts, run journal): see
   `afs-migration-contract` → Durable outputs.
 <!-- /afs-instructions -->

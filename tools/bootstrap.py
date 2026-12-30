@@ -12,7 +12,8 @@ and open it as the setup PR. What it writes:
   .migration/source.lock, profile.yaml, capabilities.yaml, ledger/   migration state (validated)
   .migration/harness/tools/, schemas/, patches/, installed.json        pinned harness tools
   .github/agents/afs-*.agent.md                                        role agents
-  .github/skills/<name>/                                               built-in menu + stack pack, pinned
+  .agents/skills/<name>/                                               built-in menu + stack pack, pinned (ADR-0114)
+  .claude/skills/<name> -> ../../.agents/skills/<name>                 a relative link per harness skill, for Claude Code
   .github/hooks/rtk-rewrite.json                                       RTK hook (RTK's own file)
   .github/hooks/afs-cost.json, afs-finish.json                         cost record; finish check (ADR-0021, 0034)
   .github/copilot-instructions.md                                      harness block, then RTK block (upserted)
@@ -78,7 +79,10 @@ BOOTSTRAP_LOCK = ".afs-bootstrap.lock"
 TRANSACTION_PREFIX = ".afs-bootstrap-txn-"
 TRANSACTION_MARKER = ".afs-bootstrap-transaction"
 TRANSACTION_MARKER_CONTENT = "AI Factory Swarm bootstrap transaction\n"
-PUBLISH_PATHS = (".github/skills", ".github/agents", ".github/workflows", ".github/hooks",
+SKILLS_DIR = ".agents/skills"       # ADR-0114: Copilot and other agents read it; harness-owned, replaced whole
+LINKS_DIR = ".claude/skills"        # ADR-0114: Claude Code reads it; one relative link per harness skill
+RETIRED_SKILLS_DIR = ".github/skills"   # before ADR-0114; publishing it unstaged removes the old copy
+PUBLISH_PATHS = (SKILLS_DIR, LINKS_DIR, RETIRED_SKILLS_DIR, ".github/agents", ".github/workflows", ".github/hooks",
                  ".github/copilot-instructions.md", ".gitignore", ".migration/source.lock",
                  ".migration/profile.yaml", ".migration/capabilities.yaml", ".migration/ledger",
                  ".migration/harness")
@@ -367,7 +371,8 @@ def _copy_existing(source, destination):
 
 
 def _seed_staging(target, staging):
-    for rel in (".migration/adoption.yaml", ".github/agents", ".github/workflows", ".github/hooks", ".migration/ledger",
+    for rel in (".migration/adoption.yaml", LINKS_DIR, ".github/agents", ".github/workflows", ".github/hooks",
+                ".migration/ledger",
                 ".migration/returns", ".migration/evidence/runs",
                 ".migration/harness/legacy-returns.json", ".github/copilot-instructions.md", ".gitignore"):
         _copy_existing(target / rel, staging / rel)
@@ -434,8 +439,32 @@ def plan_skills(lock, packs, offline, skip_private=False):
     return plan
 
 
+def link_target(name):
+    return f"../../{SKILLS_DIR}/{name}"
+
+
+def link_skills(target, plan):
+    """`.claude/skills/<name>` -> `../../.agents/skills/<name>` for every harness skill (ADR-0114). A link the
+    harness made for a skill it no longer installs is removed; anything else there is the repo's own and kept."""
+    links = target / LINKS_DIR
+    links.mkdir(parents=True, exist_ok=True)
+    names = {s["name"] for s in plan}
+    for p in links.iterdir():
+        if p.is_symlink() and os.readlink(p).replace("\\", "/").startswith(f"../../{SKILLS_DIR}/") \
+                and p.name not in names:
+            p.unlink()
+    for name in sorted(names):
+        p = links / name
+        if p.is_symlink() or p.is_file():
+            p.unlink()
+        elif p.is_dir():
+            raise BootstrapError(f"{LINKS_DIR}/{name} is a folder of the repo's own; the harness skill {name} "
+                                 f"needs that name for its link (ADR-0114): rename the folder")
+        os.symlink(link_target(name), p, target_is_directory=True)
+
+
 def install_skills(target, plan, cache, notes):
-    dest_root = target / ".github/skills"
+    dest_root = target / SKILLS_DIR
     if dest_root.exists():  # harness-owned folder: a re-run replaces it whole
         shutil.rmtree(dest_root)
     for s in plan:
@@ -658,7 +687,7 @@ def merge_gitignore(target, packs=None, src=None):
 
 def write_manifest(target, version, commit, plan):
     entries = [{"path": f".github/agents/{a.name}", "kind": "agent"} for a in sorted((target / ".github/agents").glob("afs-*.agent.md"))]
-    entries += [{"path": f".github/skills/{s['name']}", "kind": "skill", "origin": s["origin"],
+    entries += [{"path": f"{SKILLS_DIR}/{s['name']}", "kind": "skill", "origin": s["origin"],
                  "install": s["install"],
                  **({"repo": s["source"]["repo"], "commit": s["source"]["commit"], "upstream_path": s["path"]}
                     if s["source"] else {})} for s in plan]
@@ -675,6 +704,8 @@ def write_manifest(target, version, commit, plan):
         entries.append({"path": ".migration/harness/patches", "kind": "patches"})
     for e in entries:
         e["files"] = files_of(target, e["path"])
+    entries += [{"path": f"{LINKS_DIR}/{s['name']}", "kind": "skill-link", "link": link_target(s["name"]),
+                 "files": {}} for s in plan]
     write(target / ".migration/harness/installed.json", json.dumps(
         {"harness_version": version, "harness_commit": commit,
          "installed_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -899,6 +930,7 @@ def _bootstrap_locked(target, profile_path, caps_path, pack_paths, create_gap_is
         raise
     try:
         install_skills(staging, plan, cache, notes)
+        link_skills(staging, plan)
         install_harness(staging, lock)
         install_agents(staging)
         write_copilot_files(staging, lock, version, commit, profile, packs)

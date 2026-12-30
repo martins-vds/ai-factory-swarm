@@ -63,7 +63,7 @@ def bootstrap_process(target, ready, release, pause_at, outcomes):
 
 
 def managed_snapshot(target):
-    paths = (".github/skills", ".github/agents", ".github/workflows", ".github/hooks",
+    paths = (".agents/skills", ".claude/skills", ".github/agents", ".github/workflows", ".github/hooks",
              ".github/copilot-instructions.md", ".migration/harness", ".migration/source.lock",
              ".migration/profile.yaml", ".migration/capabilities.yaml", ".migration/ledger",
              ".gitignore")
@@ -318,8 +318,8 @@ class BootstrapTest(unittest.TestCase):
                   ".migration/harness/tools/afs-acceptance",
                   ".migration/harness/installed.json",
                   ".github/hooks/rtk-rewrite.json", ".github/workflows/copilot-setup-steps.yml",
-                  ".github/workflows/afs-harness-check.yml", ".github/skills/django-patterns/PROVENANCE.md",
-                  ".github/skills/django-patterns/LICENSE", ".github/skills/afs-wayfinder/PROVENANCE.md"]:
+                  ".github/workflows/afs-harness-check.yml", ".agents/skills/django-patterns/PROVENANCE.md",
+                  ".agents/skills/django-patterns/LICENSE", ".agents/skills/afs-wayfinder/PROVENANCE.md"]:
             self.assertTrue((self.target / f).exists(), f)
         self.assertTrue(os.access(self.target / ".migration/harness/tools/afs-run", os.X_OK))
         for wf in ("copilot-setup-steps.yml", "afs-harness-check.yml", "afs-understand.yml", "afs-acceptance.yml",
@@ -428,13 +428,47 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(ci.read_text(), first)
         self.assertEqual(first.count("<!-- afs-instructions"), 1)
 
+    def test_skills_live_under_agents_and_claude_links_to_them(self):
+        """ADR-0114: one copy under .agents/skills (Copilot, Codex and others read it), a relative link per skill
+        under .claude/skills (Claude Code); the old .github/skills copy goes; the repo's own Claude skills stay."""
+        import os
+        old = self.target / ".github/skills/afs-ledger"
+        old.mkdir(parents=True)
+        (old / "SKILL.md").write_text("old copy")
+        own = self.target / ".claude/skills/team-notes"
+        own.mkdir(parents=True)
+        (own / "SKILL.md").write_text("ours")
+        stale = self.target / ".claude/skills/afs-retired"
+        os.symlink("../../.agents/skills/afs-retired", stale, target_is_directory=True)
+        self.run_bootstrap()
+        link = self.target / ".claude/skills/afs-ledger"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), "../../.agents/skills/afs-ledger")
+        self.assertEqual((link / "SKILL.md").read_text(), (self.target / ".agents/skills/afs-ledger/SKILL.md").read_text())
+        self.assertFalse((self.target / ".github/skills").exists(), "the pre-ADR-0114 copy is removed")
+        self.assertEqual((own / "SKILL.md").read_text(), "ours", "the repo's own Claude skill is kept")
+        self.assertFalse(stale.is_symlink(), "a link to a skill the harness no longer installs is removed")
+        out = subprocess.run([sys.executable, str(self.target / ".migration/harness/tools/check_installed.py"),
+                              "--root", str(self.target)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout)
+        link.unlink()
+        os.symlink("../../.agents/skills/afs-handoff", link, target_is_directory=True)
+        out = subprocess.run([sys.executable, str(self.target / ".migration/harness/tools/check_installed.py"),
+                              "--root", str(self.target)], capture_output=True, text=True)
+        self.assertIn("edited: .claude/skills/afs-ledger (links to ../../.agents/skills/afs-handoff", out.stdout)
+        link.unlink()
+        link.write_text("../../.agents/skills/afs-ledger\n")   # a checkout without symlinks (Windows)
+        out = subprocess.run([sys.executable, str(self.target / ".migration/harness/tools/check_installed.py"),
+                              "--root", str(self.target)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout)
+
     def test_rerun_replaces_harness_owned_files(self):
         self.run_bootstrap()
-        (self.target / ".github/skills/afs-ledger/SKILL.md").write_text("edited")
+        (self.target / ".agents/skills/afs-ledger/SKILL.md").write_text("edited")
         (self.target / ".github/agents/afs-stale.agent.md").write_text("stale")
         (self.target / ".github/agents/team.agent.md").write_text("team agent")
         self.run_bootstrap()
-        self.assertNotEqual((self.target / ".github/skills/afs-ledger/SKILL.md").read_text(), "edited")
+        self.assertNotEqual((self.target / ".agents/skills/afs-ledger/SKILL.md").read_text(), "edited")
         self.assertFalse((self.target / ".github/agents/afs-stale.agent.md").exists())
         self.assertTrue((self.target / ".github/agents/team.agent.md").exists())
 
@@ -682,14 +716,14 @@ class BootstrapTest(unittest.TestCase):
 
     def test_check_installed_reports_drift(self):
         self.run_bootstrap()
-        (self.target / ".github/skills/afs-ledger/SKILL.md").write_text("edited")
-        (self.target / ".github/skills/afs-ledger/extra.md").write_text("new")
+        (self.target / ".agents/skills/afs-ledger/SKILL.md").write_text("edited")
+        (self.target / ".agents/skills/afs-ledger/extra.md").write_text("new")
         (self.target / ".github/agents/afs-auditor.agent.md").unlink()
         out = subprocess.run(["python3", ".migration/harness/tools/check_installed.py"], cwd=self.target,
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 1)
-        self.assertIn("edited: .github/skills/afs-ledger/SKILL.md", out.stdout)
-        self.assertIn("unexpected: .github/skills/afs-ledger/extra.md", out.stdout)
+        self.assertIn("edited: .agents/skills/afs-ledger/SKILL.md", out.stdout)
+        self.assertIn("unexpected: .agents/skills/afs-ledger/extra.md", out.stdout)
         self.assertIn("missing: .github/agents/afs-auditor.agent.md", out.stdout)
 
     def test_interpreter_caches_are_not_drift(self):

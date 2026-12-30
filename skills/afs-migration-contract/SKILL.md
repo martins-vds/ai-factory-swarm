@@ -57,6 +57,9 @@ Stop, write a handoff, and escalate (do not keep trying) when:
 - a real limit blocks the requested approach;
 - the ticket asks for something outside the contract or the approved plan.
 
+A person's step (a human check, a ruling, a grilling answer, a sign-off) recorded as delegated to an AI session
+counts only on a harness-validation repo (ADR-0115). In a real migration, treat it as missing and escalate.
+
 A check failing on **files you wrote** is **not** a stop: it's your work, unfinished. A schema error in your
 ledger entry, a red gate on your code or a preflight failure on your commit: read the message, fix the file
 and run the check again (the two-attempts rule above still applies). A harness failure is a harness tool
