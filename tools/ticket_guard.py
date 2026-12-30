@@ -447,6 +447,20 @@ def _parent_ticket_return(repo, issue_number, path, doc, *, pull=None, require_l
     return pull["number"]
 
 
+def _is_ancestor(repo, ancestor, number, depth=6):
+    """Whether `ancestor` is a parent, grandparent, … of `number` (at most `depth` steps up)."""
+    for _ in range(depth):
+        if number is None:
+            return False
+        if number == ancestor:
+            return True
+        try:
+            number = _parent_issue_number(repo, number)
+        except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+            return False
+    return False
+
+
 def _parent_ticket_attribution(repo, issue_number, path, current, cited_prs=None):
     problems = []
     try:
@@ -466,7 +480,10 @@ def _parent_ticket_attribution(repo, issue_number, path, current, cited_prs=None
             current_parent = _parent_issue_number(repo, current_number)
         except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
             return False, relevant, [f"current return issue #{current_number} parent is unavailable: {exc}"]
-        if current_parent == issue_number:
+        if current_parent == issue_number or _is_ancestor(repo, issue_number, current_parent):
+            # a continuation of this ticket wrote its return, at any depth (M7 stand-in #311: the slice Auditor's
+            # return names #318, a continuation of #314, itself a continuation of #311). `afs-merge continuation`
+            # folds a stack only along this parent chain, so walking it is the same lineage
             return False, False, []
         if current_parent != parent_number:
             return False, relevant, ["current return issue is not the parent or a sibling of the child"]

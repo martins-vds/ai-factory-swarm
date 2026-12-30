@@ -1798,3 +1798,17 @@ class RoleTicketClosesTest(unittest.TestCase):
         self.assertEqual(self.run_with(issue={"state": "closed", "parent_issue_url": "x"}), set())
         self.assertEqual(self.run_with(issue={"state": "open", "parent_issue_url": "x",
                                               "sub_issues_summary": {"total": 2, "completed": 1}}), set())
+
+
+class ContinuationDepthTest(unittest.TestCase):
+    """M7 stand-in #311: the slice Auditor's return names #318, a continuation of #314, itself a continuation of
+    #311; a chain more than one continuation deep failed for its root ticket."""
+    PARENTS = {318: 314, 314: 311, 311: 211, 211: None, 400: 211}
+
+    def test_a_return_written_by_a_deeper_continuation_belongs_to_the_root(self):
+        with mock.patch.object(ticket_guard, "_parent_issue_number", side_effect=lambda r, n: self.PARENTS.get(n)):
+            self.assertTrue(ticket_guard._is_ancestor("o/r", 311, 318))
+            self.assertFalse(ticket_guard._is_ancestor("o/r", 311, 400), "a sibling isn't a descendant")
+            got = ticket_guard._parent_ticket_attribution(
+                "o/r", 311, ".migration/returns/bookcatalog-data.afs-auditor.yaml", {"issue": "o/r#318"})
+        self.assertEqual(got, (False, False, []), "handed to the continuation route, not refused")
