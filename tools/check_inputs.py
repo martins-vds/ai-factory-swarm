@@ -43,11 +43,19 @@ FILE_EXT = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 SCOPE_LINE = re.compile(r"^\s*AFS-SCOPE:\s*`?([^`\s]+)`?\s*$", re.M)
 
 
+FILES_BLOCK = re.compile(r"^\s*[-*]\s+\*\*Files\*\*\s*:?\s*\n((?:[ \t]+[-*]\s+.*\n?)+)", re.M)
+
+
 def write_scope(text):
-    """The ticket's own write scope (`AFS-SCOPE:` lines). A path in it that doesn't exist yet is what the agent is
-    meant to create, not a missing input (M7 stand-in #275: BCD-101's `.migration/spec/bookcatalog-data/`, the
-    Characterizer's output, refused its dispatch until the operator passed --ignore)."""
-    return [s.rstrip("/") for s in SCOPE_LINE.findall(text or "")]
+    """The ticket's own write scope: `AFS-SCOPE:` lines (a hand-written ticket) and the Planner's `- **Files**` list
+    (a published plan ticket, whose files the plan's tickets.yaml also holds). A path in it that doesn't exist yet
+    is what the agent is meant to create, not a missing input (M7 stand-in #275: BCD-101's
+    `.migration/spec/bookcatalog-data/`, the Characterizer's output, refused its dispatch until the operator passed
+    --ignore; WSL on #497: the Planner's tickets have the list, not AFS-SCOPE)."""
+    scope = [s.rstrip("/") for s in SCOPE_LINE.findall(text or "")]
+    for block in FILES_BLOCK.findall(text or ""):
+        scope += [t.rstrip("/") for t in TOKEN.findall(block)]
+    return scope
 
 
 def in_scope(path, scope):
