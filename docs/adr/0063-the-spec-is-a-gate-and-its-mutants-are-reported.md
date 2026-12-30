@@ -77,3 +77,16 @@ C# now has a spec mutation runner, `cs_spec_mutation.py`, driven by `afs-mutatio
 - **Sampling:** each mutant costs a build and a host start, so a run takes `--max-mutants` (default 20) evenly
   spread in a fixed order. The same code gives the same sample.
 - `n/a reason=no-runner-for-language` remains for other languages.
+
+
+## Amendment (M7, 2026-12-30): `gates.spec: ci`
+
+On the stand-in's data slice, the full spec gate took about 640 seconds in CI. Two BCD-102 sessions in a row ran
+out at the cloud session's limit of about 54 minutes, with the build, mutation and finish check before it, and
+handed off with "no passing spec result". Meanwhile the PR's own Gates job had run the same gate and passed, 73 of
+73 cases. The agent also recorded the limit's wrap-up prompt as "the operator requested finalization".
+- A Migrator return may report **`gates.spec: ci`**. The PR's Gates job runs the profile's spec gate on the PR head,
+  and the merge requires it green, so the claim can't merge false.
+- What the session's own run also proved, that the ticket's cases ran and weren't skipped as pending, is checked
+  from the ledger instead: every capability the ticket builds must be marked built (`in-progress` or `migrated`).
+- A session that ends on its time limit says so, and never attributes it to the operator.

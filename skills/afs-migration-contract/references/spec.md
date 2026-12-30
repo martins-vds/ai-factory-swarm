@@ -92,7 +92,10 @@ Migrator builds the code, and the Migrator can't change it.
 A Migrator ticket that builds a capability with a spec reports `gates.spec`, the exit of the profile's
 `gates.spec` (`afs-spec run`) through `afs-run`. Run it after the ledger marks the capability `migrated`:
 before that its cases are skipped as pending, and `validate.py` refuses a run that skipped the ticket's own
-capability. At slice acceptance, `afs-mutation --all --spec` runs every mutant against the spec alone; its
+capability. When the full spec run doesn't fit your session (it shares the time with the build, mutation and the
+finish check), report `gates.spec: ci` instead: the PR's Gates job runs the spec gate on your head, and the PR can't
+merge until it passes. `validate.py` then checks that your capabilities are marked built, so CI runs their cases.
+A session that ends on its time limit says so ("session time limit"), never "the operator asked". At slice acceptance, `afs-mutation --all --spec` runs every mutant against the spec alone; its
 survivors are behaviour no customer case pins down, for the human and the next Characterizer ticket.
 
 ## A case you believe is wrong (Migrator)
