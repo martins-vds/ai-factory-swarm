@@ -1321,6 +1321,7 @@ def enrich_data_mapping(g, profile_path):
     except OSError:
         return
     data = (profile or {}).get("data") or {}
+    named = (((profile or {}).get("spec") or {}).get("serve") or {}).get("commands") or {}
     tables = {}
     for n in g.nodes.values():
         if n.get("type") == "table":
@@ -1331,15 +1332,45 @@ def enrich_data_mapping(g, profile_path):
             commands.setdefault(n.get("name"), []).append(n["id"])
     for key, etype in (("load", "writes_to"), ("export", "reads_from")):
         for cmd in data.get(key) or []:
-            name, mapping = MANAGE_CMD.search(cmd or ""), MAPPING_ARG.search(cmd or "")
+            m, mapping = MANAGE_CMD.search(cmd or ""), MAPPING_ARG.search(cmd or "")
+            name = m.group(1) if m else named_command(cmd, named)
             path = pathlib.Path(mapping.group(1) if mapping else data.get("mapping") or "")
             if not name or not path.is_file():
                 continue
+            if name not in commands:
+                # M7 stand-in BCD-102: a .NET console loader is no `manage.py` command, so the graph had no command
+                # node and the slice's `command=bookcatalog-data-load` anchor reached nothing. The profile declares
+                # it: `spec.serve.commands` names the command line `data.load`/`data.export` runs
+                commands[name] = [g.node("command", str(profile_path), name, "data-command",
+                                         f"command {name}: {cmd}")]
             doc = yaml_load(path) or {}
             for entry in doc.get("tables") or []:
-                for tid in tables.get(str(entry.get("target", "")).lower(), []):
-                    for cid in commands.get(name.group(1), []):
+                for tid in table_nodes(tables, entry.get("target")):
+                    for cid in commands.get(name, []):
                         g.edge(cid, tid, etype, "data-mapping", description=f"{path} → {entry.get('target')}")
+
+
+def named_command(cmd, named):
+    """The `spec.serve.commands` name whose command line `cmd` runs: the longest named line, up to its first
+    placeholder (`{args}`), that `cmd` starts with as whole words (`… -- export {args}` names `… -- export --out
+    {out}`). The profile's one name for a data command on any stack."""
+    words = (cmd or "").split("{", 1)[0].split()
+    best = None
+    for name, line in sorted(named.items()):
+        stem = str(line).split("{", 1)[0].split()
+        if stem and words[:len(stem)] == stem and (best is None or len(stem) > best[0]):
+            best = (len(stem), name)
+    return best[1] if best else None
+
+
+def table_nodes(tables, target):
+    """The graph's table nodes for a mapped target table. An ORM's graph names the entity (`Book`) where the mapping
+    names the table (`Books`), so the singular is tried when the table's own name isn't there."""
+    key = str(target or "").lower()
+    for k in (key, key[:-1] if key.endswith("s") else None, key[:-2] if key.endswith("es") else None):
+        if k and k in tables:
+            return tables[k]
+    return []
 
 
 def yaml_load(path):
