@@ -445,6 +445,13 @@ class SupersededReturnTest(unittest.TestCase):
         self.assertIn("no finish-check record", result.stdout)
         self.assertEqual(crc.added_finish_checks("main", str(self.repo)), [])
         self.assertIsNone(crc.session_record_problem(["c.json"]), "None skips the finish-check rule")
+        manual = self.repo / ".migration/evidence/finish-check/manual-BCR-101-afs-migrator.json"
+        manual.parent.mkdir(parents=True, exist_ok=True)
+        manual.write_text("[]")
+        _git = __import__("subprocess").run
+        _git(["git", "add", "-A"], cwd=self.repo, check=True)
+        _git(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "by hand"], cwd=self.repo, check=True)
+        self.assertEqual(crc.added_finish_checks("main", str(self.repo)), [], "a by-hand trace isn't the hook's")
 
     def test_a_changed_or_billing_file_is_not_a_new_session_record(self):
         for name in ("billing/2026-12-18.json", "report.md"):

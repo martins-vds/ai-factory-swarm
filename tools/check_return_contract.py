@@ -101,7 +101,9 @@ FINISH_CHECK_RECORD = re.compile(r"^\.migration/evidence/finish-check/[A-Za-z0-9
 def added_finish_checks(base, root=".", head="HEAD"):
     out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=A", f"{base}...{head}", "--",
                           ".migration/evidence/finish-check/"], capture_output=True, text=True, check=True).stdout
-    return [p for p in out.split() if FINISH_CHECK_RECORD.match(p)]
+    # a `manual-<ticket>-<role>.json` is a by-hand run's trace (ADR-0111), not the stop hook's: it shows nothing about
+    # whether the session's hooks ran, so it doesn't satisfy this rule (WSL on stand-in #306)
+    return [p for p in out.split() if FINISH_CHECK_RECORD.match(p) and not p.rsplit("/", 1)[-1].startswith("manual-")]
 
 
 def added_handoffs(base, root=".", head="HEAD"):
