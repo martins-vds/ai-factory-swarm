@@ -86,10 +86,10 @@ class HttpAdapter(unittest.TestCase):
         (mig / "spec/books/catalog.yaml").write_text(yaml.safe_dump({"capability": "books.catalog", "cases": cases}))
         return d
 
-    def run_spec(self, d):
+    def run_spec(self, d, *extra):
         env = dict(os.environ)
         env.pop("GITHUB_ACTIONS", None)
-        r = subprocess.run([sys.executable, str(SPEC), "run"], cwd=d, capture_output=True, text=True, env=env,
+        r = subprocess.run([sys.executable, str(SPEC), "run", *extra], cwd=d, capture_output=True, text=True, env=env,
                            timeout=120)
         results = d / ".migration/runs/spec-results.json"
         return r, (json.loads(results.read_text()) if results.is_file() else None)
@@ -206,8 +206,15 @@ class HttpAdapter(unittest.TestCase):
         port = doc["spec"]["serve"]["port"]
         doc["spec"]["serve"]["commands"]["data-load"] = load.format(py=sys.executable, port=port)
         prof.write_text(yaml.safe_dump(doc))
-        r, res = self.run_spec(d)
+        r, res = self.run_spec(d, "--exchanges", str(d / "ex.json"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ex = json.loads((d / "ex.json").read_text())
+        ex = ex.get("exchanges", ex) if isinstance(ex, dict) else ex
+        loads = [e for e in ex if "command" in e and e.get("phase") != "when"]
+        acts = [e for e in ex if "command" in e and e.get("phase") == "when"]
+        self.assertEqual(len(loads), 1, ex)              # the first case's given load, not the second case's when
+        self.assertEqual(loads[0]["phase"], "setup")
+        self.assertEqual(len(acts), 1)
         slow = {"title": "A hung command fails its case", "rule": ["create"],
                 "when": {"command": {"name": "hang"}}, "then": {"status": 0, "text": ["done"]}}
         marker = d / "child-alive"

@@ -43,6 +43,9 @@ Scope (one slice, or the whole migration), the ledger, both graphs, the target, 
 exists and passed in the verified acceptance run, the flow connects end to end. A data path line shows the shortest path, then every data node the
 anchor reaches (`reaches N data node(s): …`): check each entry's table against that list, never against the
 shortest path alone. Classify every delta with the five gap classes, and file each gap as Final verification says.
+A source-to-target flow the slice changed that no exchange or test in the run exercises end to end is an
+`untested` gap, filed like the others, never only a disclosure in prose (M7 stand-in #312: no case loaded the data
+and then read it through the API).
 
 Tests, spec and full mutation come from the **AFS acceptance gates** run, never a re-run in your session: verify
 its artifact as `afs-evidence`'s durable Actions procedure says. Locally, run only what needs no test services; a

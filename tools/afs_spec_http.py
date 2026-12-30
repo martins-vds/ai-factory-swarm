@@ -147,12 +147,14 @@ class HttpAdapter:
                           self.root / (self.conf.get("cwd") or "."), f"afs-spec http: reset ({state})")
         jar = http.cookiejar.CookieJar()     # each case starts as a new browser would
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
+        # set before the commands: they are this case's setup, and the phase was still the last case's `when`
+        # (WSL on stand-in #312: a case's given loads were journalled as `phase: "when"`)
+        self.phase = "setup"
         for cmd in given.get("commands") or []:
             r = self._command(cmd)
             if r["status"] != 0:
                 raise RuntimeError(f"given.commands: {cmd['name']} exited {r['status']}: "
                                    f"{(r['stderr'] or r['text'])[-500:]}")
-        self.phase = "setup"
         send_setup_requests(given, self._http)
         self.phase = "when"
         yield
