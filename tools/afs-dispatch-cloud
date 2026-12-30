@@ -198,11 +198,10 @@ def inherited_scope(repo, parent, ticket, depth=6):
             return []
         body = issue.get("body") or ""
         lines = SCOPE_LINE.findall(body)
-        if lines:
-            return lines
         files = [f"AFS-SCOPE: {p}" for block in FILES_BLOCK.findall(body) for p in re.findall(r"`([^`]+)`", block)]
-        if files:
-            return files
+        if lines or files:
+            # both, when one issue has a plan Files list and the operator's grants (WSL on #511, #295's shape)
+            return list(dict.fromkeys(files + lines))
         up = (issue.get("parent_issue_url") or "").rsplit("/", 1)[-1]
         if not up.isdigit():
             return []

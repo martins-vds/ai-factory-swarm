@@ -132,6 +132,9 @@ class DispatchCloud(unittest.TestCase):
         mod.gh = lambda path, **k: issues.get(int(path.rsplit("/", 1)[-1]), {})
         self.assertEqual(mod.inherited_scope("o/r", 90, "BCR-101"), ["AFS-SCOPE: src/A.cs", "AFS-SCOPE: tests/A.cs"])
         self.assertEqual(mod.inherited_scope("o/r", 91, "BCR-102"), [], "the epic's scope isn't this ticket's")
+        issues[89]["body"] += "AFS-SCOPE: .migration/spec/x/\n"
+        self.assertEqual(mod.inherited_scope("o/r", 90, "BCR-101"),
+                         ["AFS-SCOPE: src/A.cs", "AFS-SCOPE: tests/A.cs", "AFS-SCOPE: .migration/spec/x/"])
 
     def test_a_retry_after_a_partial_failure_reuses_the_ticket(self):
         # M7: a 502 on the sub-issue POST came after GitHub had created and linked adopt#84
