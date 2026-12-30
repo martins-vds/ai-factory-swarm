@@ -71,6 +71,19 @@ class DispatchCloud(unittest.TestCase):
         assign = next(c for c in calls if c["argv"][1] == "repos/o/r/issues/81/assignees")
         self.assertEqual(assign["data"]["agent_assignment"]["base_branch"], "feature")
 
+    def test_a_session_stacked_on_an_open_pr_is_a_sub_issue_of_the_issue_it_closes(self):
+        """M7 stand-in #296: continuations opened with the ticket as parent were siblings, and the fold refused."""
+        body = self.d / "body.md"
+        body.write_text("Continue.\n\nAFS-SCOPE: .migration/characterization/\n")
+        r, calls = self.run_d("afs-characterizer", "--parent", "70", "--title", "Continue", "--body-file", str(body),
+                              "--base", "copilot/x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("open PR #140, which closes #139; open the new ticket under that issue (--parent 139)", r.stderr)
+        self.assertFalse([c for c in calls if c["argv"][1] == "repos/o/r/issues"], "nothing opened")
+        r, calls = self.run_d("afs-characterizer", "--parent", "139", "--title", "Continue", "--body-file", str(body),
+                              "--base", "copilot/x")
+        self.assertNotIn("refused", r.stderr)
+
     def test_a_retry_after_a_partial_failure_reuses_the_ticket(self):
         # M7: a 502 on the sub-issue POST came after GitHub had created and linked adopt#84
         body = self.d / "body.md"
