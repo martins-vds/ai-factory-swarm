@@ -210,7 +210,10 @@ class HttpAdapter(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         slow = {"title": "A hung command fails its case", "rule": ["create"],
                 "when": {"command": {"name": "hang"}}, "then": {"status": 0, "text": ["done"]}}
-        doc["spec"]["serve"]["commands"]["hang"] = f"{sys.executable} -c 'import time; time.sleep(30)'"
+        marker = d / "child-alive"
+        # a child of the shell that would outlive a kill of the shell alone, touching a file after the timeout
+        doc["spec"]["serve"]["commands"]["hang"] = (f"{sys.executable} -c 'import time, pathlib; time.sleep(5); "
+                                                    f"pathlib.Path(\"{marker}\").touch()' & wait")
         doc["spec"]["serve"]["command_timeout"] = 2
         prof.write_text(yaml.safe_dump(doc))
         (d / ".migration/spec/books/catalog.yaml").write_text(yaml.safe_dump({"capability": "books.catalog",
@@ -218,6 +221,9 @@ class HttpAdapter(unittest.TestCase):
         r, res = self.run_spec(d)
         self.assertEqual(r.returncode, 1)
         self.assertIn("timed out after 2s", r.stdout + r.stderr)
+        import time
+        time.sleep(5)
+        self.assertFalse(marker.exists(), "the command's child process was ended with it")
         unknown = dict(loaded, given={"commands": [{"name": "data-export"}]})
         r, res = self.run_spec(self.repo([unknown]))
         self.assertEqual(r.returncode, 1)

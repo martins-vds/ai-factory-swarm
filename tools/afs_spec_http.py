@@ -176,14 +176,20 @@ class HttpAdapter:
                 .replace("{args}", " ".join(quote(str(a)) for a in c.get("args") or [])))
         limit = int(self.conf.get("command_timeout") or 300)
         print(f"afs-spec http: command {c['name']}: {line}", flush=True)
+        # its own process group, so a timeout ends the whole tree: killing only the shell left a `dotnet run` child
+        # holding the test database (WSL on #498)
+        kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        proc = subprocess.Popen(afs_serve.shell_argv(self.conf.get("shell"), line),
+                                cwd=self.root / (self.conf.get("cwd") or "."),
+                                env={**os.environ, **(self.conf.get("env") or {})}, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, **kw)
         try:
-            r = subprocess.run(afs_serve.shell_argv(self.conf.get("shell"), line),
-                               cwd=self.root / (self.conf.get("cwd") or "."),
-                               env={**os.environ, **(self.conf.get("env") or {})}, capture_output=True, text=True,
-                               timeout=limit)
+            out, err = proc.communicate(timeout=limit)
         except subprocess.TimeoutExpired:
             # a loader blocked on a cold database or a lock must not hang the whole spec run (WSL on #498)
+            afs_serve.stop(proc)
             raise RuntimeError(f"command {c['name']!r} timed out after {limit}s (serve config command_timeout)")
+        r = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
         try:
             body = json.loads(r.stdout)
         except ValueError:
