@@ -51,6 +51,25 @@ class CheckInputsTest(unittest.TestCase):
             pathlib.Path(t, "docs/adr/0001-x.md").write_text("x")
             self.assertEqual(run().returncode, 0)
 
+    def test_a_path_the_text_names_as_gone_is_not_an_input(self):
+        """WSL: a probe explaining the skills move was refused as MISSING .github/skills/."""
+        text = ("Skills moved from `.github/skills/` to `.agents/skills/`. The `old/thing.md` file was removed. "
+                "Deleted `legacy/x.cs` last week. Read `src/A.cs` and `docs/kept.md`.")
+        got = check_inputs.candidates(text)
+        self.assertNotIn(".github/skills/", got)
+        self.assertNotIn("old/thing.md", got)
+        self.assertNotIn("legacy/x.cs", got)
+        self.assertIn("src/Old.cs", check_inputs.candidates("Replace the old `src/Old.cs` behaviour."),
+                      "only an explicit removal skips a path")
+        self.assertIn("src/Foo.cs", check_inputs.candidates("Read `src/Foo.cs`, since the old helper was removed."),
+                      "WSL on #514: another noun's removal doesn't exempt the path")
+        self.assertIn("src/Foo.cs", check_inputs.candidates("Since we removed the cache, read `src/Foo.cs`."),
+                      "nor before it")
+        self.assertNotIn("a/b.md", check_inputs.candidates("`a/b.md` (removed) and `c/d.md` has been deleted."))
+        self.assertNotIn("c/d.md", check_inputs.candidates("`a/b.md` (removed) and `c/d.md` has been deleted."))
+        self.assertEqual([p for p in got if p in ("src/A.cs", "docs/kept.md", ".agents/skills/")],
+                         [".agents/skills/", "src/A.cs", "docs/kept.md"], "the rest are still inputs")
+
     def test_a_path_in_the_tickets_write_scope_is_one_to_create(self):
         """M7 stand-in #275: the Characterizer's own output folder, named in its plan files, refused its dispatch."""
         ticket = ("Write the spec under `.migration/spec/bookcatalog-data/`; read `src/A.cs`; also `docs/x.md`.\n\n"
