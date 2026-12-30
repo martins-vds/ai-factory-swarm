@@ -51,6 +51,24 @@ class CheckInputsTest(unittest.TestCase):
             pathlib.Path(t, "docs/adr/0001-x.md").write_text("x")
             self.assertEqual(run().returncode, 0)
 
+    def test_a_path_in_the_tickets_write_scope_is_one_to_create(self):
+        """M7 stand-in #275: the Characterizer's own output folder, named in its plan files, refused its dispatch."""
+        ticket = ("Write the spec under `.migration/spec/bookcatalog-data/`; read `src/A.cs`; also `docs/x.md`.\n\n"
+                  "## Scope\nAFS-SCOPE: .migration/spec/bookcatalog-data/\nAFS-SCOPE: `database/migrations/*.sql`\n")
+        self.assertEqual(check_inputs.write_scope(ticket), [".migration/spec/bookcatalog-data", "database/migrations/*.sql"])
+        with tempfile.TemporaryDirectory() as t:
+            pathlib.Path(t, "src").mkdir()
+            pathlib.Path(t, "src/A.cs").write_text("x")
+            r = subprocess.run([sys.executable, str(ROOT / "tools/check_inputs.py")], input=ticket, cwd=t,
+                               capture_output=True, text=True)
+            self.assertIn("create  .migration/spec/bookcatalog-data/", r.stdout)
+            self.assertIn("MISSING docs/x.md", r.stdout, "a path outside the scope is still an input")
+            self.assertEqual(r.returncode, 1)
+            pathlib.Path(t, "docs").mkdir()
+            pathlib.Path(t, "docs/x.md").write_text("x")
+            self.assertEqual(subprocess.run([sys.executable, str(ROOT / "tools/check_inputs.py")], input=ticket,
+                                            cwd=t, capture_output=True, text=True).returncode, 0)
+
     def test_a_named_prefix_matches_an_existing_file(self):
         with tempfile.TemporaryDirectory() as t:
             os.makedirs(os.path.join(t, "docs/adr"))

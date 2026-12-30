@@ -40,6 +40,21 @@ MEDIA_TYPE = re.compile(r"^(?:application|text|image|audio|video|font|model|mult
 FILE_EXT = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 
 
+SCOPE_LINE = re.compile(r"^\s*AFS-SCOPE:\s*`?([^`\s]+)`?\s*$", re.M)
+
+
+def write_scope(text):
+    """The ticket's own write scope (`AFS-SCOPE:` lines). A path in it that doesn't exist yet is what the agent is
+    meant to create, not a missing input (M7 stand-in #275: BCD-101's `.migration/spec/bookcatalog-data/`, the
+    Characterizer's output, refused its dispatch until the operator passed --ignore)."""
+    return [s.rstrip("/") for s in SCOPE_LINE.findall(text or "")]
+
+
+def in_scope(path, scope):
+    p = path.rstrip("/")
+    return any(p == s or p.startswith(s + "/") or fnmatch.fnmatch(p, s) for s in scope)
+
+
 def candidates(text):
     seen = []
     for tok in TOKEN.findall(text):
@@ -122,10 +137,13 @@ def main(argv=None):
     tree = tree_paths(a.ref) if a.ref else None
     paths = [p for p in candidates(text) if p not in a.ignore and not any(p.startswith(i) for i in a.ignore)]
     found = {p: resolve(p, tree) for p in paths}
-    missing = [p for p in paths if not found[p]]
+    scope = write_scope(text)
+    to_create = [p for p in paths if not found[p] and in_scope(p, scope)]
+    missing = [p for p in paths if not found[p] and p not in to_create]
     for p in paths:
         where = found[p]
-        print(f"ok      {p}" + (f"  ({where})" if where and where != p else "") if where else f"MISSING {p}")
+        print(f"ok      {p}" + (f"  ({where})" if where and where != p else "") if where else
+              f"create  {p}  (in the ticket's AFS-SCOPE, not there yet)" if p in to_create else f"MISSING {p}")
     print(f"{len(paths)} named path(s), {len(missing)} missing")
     if missing:
         print("If the ticket asks you to create a path, re-run with --ignore <path>. Otherwise stop and hand "
