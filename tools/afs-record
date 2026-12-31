@@ -196,6 +196,17 @@ def main(argv=None):
         print(f"afs-record: no request files in {a.requests}; nothing to record")
         print("AFS-RESULT gate=record files=0 added=0 drift=0")
         return 0
+    bad = []                                   # a request file that can't be sent fails before the legacy app is built
+    for f in files:                            # (a Windows build and start is minutes on the runner)
+        try:
+            load_requests(f)
+        except (RecordError, yaml.YAMLError) as e:
+            bad.append(str(e).splitlines()[0])
+    if bad:
+        for msg in bad:
+            print(f"::error::afs-record: {msg}" if ci else f"afs-record: error: {msg}", file=sys.stderr)
+        print(f"AFS-RESULT gate=record verdict=fail files={len(files)} invalid={len(bad)}")
+        return 1
     stamp = {"at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
              "runner": os.environ.get("RUNNER_OS") or sys.platform, "source_sha": os.environ.get("AFS_SOURCE_SHA", "")}
     proc = None

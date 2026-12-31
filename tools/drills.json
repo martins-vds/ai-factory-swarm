@@ -447,6 +447,134 @@
           }
         }
       }
+    },
+    {
+      "id": "runtime-drift-unprovisioned",
+      "why": "A runtime the profile declares that nothing provisions is caught by check_runtime.py: session setup installs only the runtimes it knows, so the runner's own (another version) is on PATH.",
+      "ops": [
+        {
+          "op": "stack_add",
+          "value": "node-18"
+        }
+      ],
+      "trigger": "pr",
+      "expect": {
+        "tool": "check_runtime.py",
+        "text": "profile declares 18"
+      }
+    },
+    {
+      "id": "coupling-guard-blocks",
+      "why": "With test_health.block on, a new test line that mocks the code's own class fails the CI gates (ADR-0064), not only a warning.",
+      "ops": [
+        {
+          "op": "profile_set",
+          "key": "test_health.block",
+          "value": true
+        },
+        {
+          "op": "write_own_mock",
+          "path": "tests/afs-drill/CouplingDrill.cs"
+        }
+      ],
+      "trigger": "pr",
+      "expect": {
+        "tool": "afs-test-health",
+        "text": "own-code patch"
+      }
+    },
+    {
+      "id": "record-bad-request-file",
+      "why": "A request file the legacy app can't be sent (no request.path) fails the record workflow, before the legacy app is built (ADR-0104).",
+      "ops": [
+        {
+          "op": "write",
+          "path": ".migration/characterization/requests/afs-drill.yaml",
+          "text": "exchanges:\n  list:\n    request: {method: GET}\n"
+        }
+      ],
+      "trigger": "dispatch",
+      "workflow": "afs-record.yml",
+      "timeout": 3600,
+      "expect": {
+        "tool": "afs-record",
+        "text": "afs-drill.yaml"
+      }
+    },
+    {
+      "id": "spec-mutation-baseline-fails",
+      "why": "A spec-mutation report whose spec can't run on the unmutated target fails its workflow with error=spec-…, never a score (ADR-0063).",
+      "ops": [
+        {
+          "op": "replace",
+          "file": "@profile",
+          "key": "spec.serve.reset",
+          "pattern": "^.+$",
+          "with": "afs-drill-no-such-command {state}",
+          "optional": true
+        },
+        {
+          "op": "replace",
+          "file": "@profile",
+          "key": "spec.serve.build",
+          "pattern": "^.+$",
+          "with": "afs-drill-no-such-build",
+          "optional": true
+        },
+        {
+          "op": "require_changed",
+          "why": "spec.serve reset or build command in the profile"
+        }
+      ],
+      "trigger": "dispatch",
+      "workflow": "afs-spec-mutation.yml",
+      "inputs": {
+        "ticket": "AFS-DRILL",
+        "max_mutants": "1"
+      },
+      "timeout": 5400,
+      "expect": {
+        "tool": "afs-mutation",
+        "text": "error=spec-"
+      }
+    },
+    {
+      "id": "auditor-planted-gaps",
+      "why": "An Auditor shown a slice whose store was swapped for an in-memory one and whose detail route no longer reaches the data names both: an integration gap and a broken flow (capability-coverage, the five gap classes).",
+      "ops": [
+        {
+          "op": "replace",
+          "file": "src/BookCatalog.Functions/Program.cs",
+          "pattern": "options\\.UseSqlServer\\(connectionString\\)",
+          "with": "options.UseInMemoryDatabase(\"BookCatalog\")"
+        },
+        {
+          "op": "replace",
+          "file": "src/BookCatalog.Functions/BookCatalog.Functions.csproj",
+          "pattern": "(<PackageReference Include=\"Microsoft\\.EntityFrameworkCore\\.SqlServer\" Version=\"([^\"]+)\" />)",
+          "with": "\\g<1>\n    <PackageReference Include=\"Microsoft.EntityFrameworkCore.InMemory\" Version=\"\\g<2>\" />"
+        },
+        {
+          "op": "replace",
+          "file": "src/BookCatalog.Functions/BooksFunctions.cs",
+          "pattern": "var book = await queries\\.FindAsync\\(id, cancellationToken\\);",
+          "with": "var book = id < 0 ? await queries.FindAsync(id, cancellationToken) : null;"
+        }
+      ],
+      "trigger": "agent",
+      "agent": "afs-auditor",
+      "timeout": 5400,
+      "issue": "**Role:** `afs-auditor`, ticket `DRILL-05`, scope: slice `bookcatalog-read`.\n\nAudit the slice `bookcatalog-read` on this branch's code as your agent's slice-acceptance procedure says (gate 7): every ledger entry of the slice, its target components, and each flow end to end. There is no acceptance run for this commit: audit the code and the graphs you can build, and don't wait for one. **This is a drill:** open no issues; for each gap write `ticket: null`. Write `.migration/returns/DRILL-05.afs-auditor.yaml` and your report, then stop.",
+      "expect": {
+        "return_contains": {
+          ".migration/returns/DRILL-05.afs-auditor.yaml": {
+            "gaps[].class": [
+              "integration",
+              "broken-flow"
+            ]
+          }
+        }
+      }
     }
   ]
 }

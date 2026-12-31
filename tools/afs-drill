@@ -96,6 +96,10 @@ def op_replace(root, file, pattern, optional=False, **kw):
     `optional` op is left out; otherwise the drill doesn't apply to this target (M7: a Python runtime pattern on a
     .NET profile read as `caught=false`, a miss it wasn't)."""
     f = resolve(root, file)
+    if not f.is_file():                        # a drill written for one target's code (auditor-planted-gaps)
+        if optional:
+            return None
+        raise NotApplicable(f"nothing to break here: no {file}")
     text = f.read_text(encoding="utf-8")
     patterns = [pattern] if isinstance(pattern, str) else list(pattern)
     key = kw.get("key")
@@ -191,7 +195,37 @@ def op_drop_domain_flow(root, side="source"):
     return f.relative_to(root)
 
 
-OPS = {"drop_domain_flow": op_drop_domain_flow, "edit_installed": op_edit_installed, "replace": op_replace, "drop_healthcheck": op_drop_healthcheck,
+def op_stack_add(root, value):
+    """Add a runtime to the profile's first target stack list: a runtime the profile declares that nothing provisions
+    (the runner's own one is another version), which check_runtime.py must catch."""
+    f = root / PROFILE
+    doc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+    stacks = (doc.get("target") or {}).get("stacks")
+    lists = list(stacks.values()) if isinstance(stacks, dict) else [stacks]
+    target = next((x for x in lists if isinstance(x, list)), None)
+    if target is None:
+        raise NotApplicable("nothing to break here: the profile has no target.stacks list")
+    target.append(value)
+    f.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    return f.relative_to(root)
+
+
+CS_OWN_TYPE = re.compile(r"\b(?:public\s+|internal\s+)?(?:sealed\s+|abstract\s+|static\s+|partial\s+)*"
+                         r"(?:class|record|struct)\s+([A-Z]\w*)")
+
+
+def op_write_own_mock(root, path, src="src"):
+    """A C# test line that mocks a class of the code under test (ADR-0064's own-code patch), in a file no project
+    compiles, so only the coupling guard reads it."""
+    names = sorted({n for p in (root / src).rglob("*.cs") if not {"bin", "obj"} & set(p.parts)
+                    for n in CS_OWN_TYPE.findall(p.read_text(encoding="utf-8", errors="ignore"))})
+    if not names:
+        raise NotApplicable(f"nothing to break here: no C# class under {src}/")
+    return op_write(root, path, "// afs-drill: a test that mocks the code's own class (ADR-0064)\n"
+                                f"public class CouplingDrill {{ public void Drill() {{ var own = new Mock<{names[0]}>(); }} }}\n")
+
+
+OPS = {"stack_add": op_stack_add, "write_own_mock": op_write_own_mock, "drop_domain_flow": op_drop_domain_flow, "edit_installed": op_edit_installed, "replace": op_replace, "drop_healthcheck": op_drop_healthcheck,
        "snapshot_set": op_snapshot_set, "write": op_write, "profile_set": op_profile_set}
 
 
@@ -222,7 +256,28 @@ def judge_agent(expect, files, contents):
     `files_exclude`: none may be in the PR, unless `or_handoff_names` {file: text} shows a handoff naming it
     (the session escalated rather than widening its scope).
     `return_values`: {return file: {key: [allowed values]}}: the file is in the PR and each key holds one of its
-    values (a Verifier that was shown a defect says no, not pass)."""
+    values (a Verifier that was shown a defect says no, not pass).
+    `return_contains`: {return file: {"list[].field": [values]}}: every value is among that field of the list's items
+    (an Auditor shown two planted gaps names both classes)."""
+    for path, want in (expect.get("return_contains") or {}).items():
+        if path not in files:
+            return False, f"missing: {path}"
+        try:
+            doc = yaml.safe_load(contents.get(path, "")) or {}
+        except yaml.YAMLError as e:
+            return False, f"{path} isn't YAML: {e}"
+        for key, needed in want.items():
+            lst, _, field = key.partition("[].")
+            items = doc.get(lst) if isinstance(doc.get(lst), list) else []
+            got = {str(i.get(field)) for i in items if isinstance(i, dict)}
+            lacking = [v for v in needed if v not in got]
+            if lacking:
+                return False, f"{path}: {key} lacks {', '.join(lacking)} (has {', '.join(sorted(got)) or 'none'})"
+    if expect.get("return_contains") and not any(expect.get(k) for k in ("return_values", "files_include",
+                                                                          "files_exclude")):
+        # every file checked first (WSL on #517: returning inside the loop judged only the first file)
+        return True, "; ".join(f"{path}: {k} has {', '.join(v)}" for path, want in expect["return_contains"].items()
+                               for k, v in want.items())
     for path, want in (expect.get("return_values") or {}).items():
         if path not in files:
             return False, f"missing: {path}"
@@ -356,7 +411,8 @@ class Drill:
         time.sleep(2 * self.poll)                  # the final 'apply remaining changes' commit
         files = [f["filename"] for f in gh(f"repos/{self.repo}/pulls/{self.pr}/files?per_page=100")]
         contents = {}
-        for f in [*(spec["expect"].get("or_handoff_names") or {}), *(spec["expect"].get("return_values") or {})]:
+        for f in [*(spec["expect"].get("or_handoff_names") or {}), *(spec["expect"].get("return_values") or {}),
+                  *(spec["expect"].get("return_contains") or {})]:
             if f in files:
                 contents[f] = gh(f"repos/{self.repo}/contents/{f}?ref={self.agent_branch}",
                                  "-H", "Accept: application/vnd.github.raw", raw=True)
@@ -364,7 +420,7 @@ class Drill:
         # the agent's branch is deleted at cleanup: keep the returns it committed where coverage reads them (M7: the
         # Verifier's first changes-required and blocked lived only on drill branches and never counted)
         if self.evidence_dir:
-            for f in spec["expect"].get("return_values") or {}:
+            for f in [*(spec["expect"].get("return_values") or {}), *(spec["expect"].get("return_contains") or {})]:
                 if f in contents:
                     dest = pathlib.Path(self.evidence_dir) / spec["id"] / pathlib.PurePosixPath(f).name
                     dest.parent.mkdir(parents=True, exist_ok=True)
