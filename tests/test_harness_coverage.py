@@ -267,3 +267,34 @@ class ReadLogsTest(unittest.TestCase):
         self.assertEqual(got[2], [({"id": 21}, "log 21")])
         self.assertEqual(got[3], [])
         self.assertLess(took, 0.5, "three logs at once, not one after another")
+
+
+class UnionSidesTest(unittest.TestCase):
+    def test_a_tool_failing_on_one_target_and_passing_on_another_is_exercised(self):
+        """WSL (M7 final coverage): afs-adopt failed 1 on the stand-in and passed 4 on adopt, and the union said ⚠️."""
+        sys.path.insert(0, str(ROOT / "tools"))
+        import contextlib, io, json, tempfile
+        import harness_coverage as hc
+        with tempfile.TemporaryDirectory() as d:
+            a, b = pathlib.Path(d, "a.json"), pathlib.Path(d, "b.json")
+            a.write_text(json.dumps({"repo": "o/stand-in", "paths": {
+                "tool:afs-adopt": {"ok": None, "text": "", "sides": ["fail"]},
+                "tool:afs-flaky": {"ok": None, "text": "", "sides": ["pass"]}}}))
+            b.write_text(json.dumps({"repo": "o/adopt", "paths": {
+                "tool:afs-adopt": {"ok": None, "text": "", "sides": ["pass"]},
+                "tool:afs-flaky": {"ok": None, "text": "", "sides": ["pass"]}}}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                hc.union([a, b])
+        text = out.getvalue()
+        self.assertIn("✅ `tool:afs-adopt` (by o/adopt, o/stand-in)", text)
+        self.assertIn("⚠️ `tool:afs-flaky`", text, "passing everywhere is still one side")
+        self.assertIn("exercised=1 gaps=1", text)
+
+
+    def test_a_report_without_sides_is_read_from_its_line(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import harness_coverage as hc
+        self.assertEqual(hc.sides_of("tool", {"text": "`afs-adopt`: passed 0, failed 1 (journal)"}), {"fail"})
+        self.assertEqual(hc.sides_of("tool", {"text": "`x`: passed 4, failed 0; fail kept: run 9"}), {"pass", "fail"})
+        self.assertEqual(hc.sides_of("workflow", {"text": "`w.yml`: failure=2, success=3"}), {"success", "failure"})
