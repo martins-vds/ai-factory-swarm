@@ -205,6 +205,30 @@ bootstrap, not something to discover at acceptance. Enricher-added nodes and edg
 `afs-enriched:<rule>`. `graph-check.md` in each graph PR shows the gate and the entry points without a path
 to data. Review them: templates and static pages are expected there; a screen that loads data is not.
 
+## Adoption rulings
+
+Only for an adopted target (`bootstrap.py --adopt`, [ADR-0112](adr/0112-adopting-a-migration-the-harness-did-not-start.md)).
+`.migration/adoption-rulings.yaml` is the operator's file: no agent writes it. It lists what adoption will never
+verify, so that `afs-adopt status` can reach `done=yes`.
+
+- **`files`**: an adopted file no capability owns, such as a solution or project file, host startup glue, docs or
+  local service setup. Without a ruling it stays out of full mutation for ever.
+- **`entry_points`**: an adopted endpoint an adoption slice removed on purpose, because the legacy app never had
+  it. No slice will ever own it.
+
+Each entry cites the issue where you made the ruling, as `owner/repo#N`, and gives a reason. An entry missing either is
+ignored, so the file stays unclaimed:
+
+```yaml
+files:
+  - {path: src/App/Program.cs, ruling: my-org/billing-target#11, reason: Host startup glue}
+entry_points:
+  - {verb: GET, route: /api/debug, file: src/App/DebugFunctions.cs, ruling: my-org/billing-target#12, reason: Not in the legacy app}
+```
+
+Rule a file out only when no capability owns it. Code that implements behaviour belongs to an adoption slice.
+`afs-adopt status` lists what is still unclaimed.
+
 ## Recommended
 - Branch protection on `main`: require the **AFS harness check** jobs (stack base, harness, return file,
   gates). The stack-base job blocks the other jobs when a stacked PR's base lacks the current default

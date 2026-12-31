@@ -2,7 +2,8 @@
 
 A fleet of AI agents that rewrites applications from one stack to another — language A → language B,
 or A → a newer A — with **high fidelity**, on codebases of any size. Each stack pair needs a stack pack:
-see [Supported stack pairs](#supported-stack-pairs), then [Start a new migration](#start-a-new-migration).
+see [Supported stack pairs](#supported-stack-pairs), then [Start a new migration](#start-a-new-migration), or
+[Adopt a migration already in progress](#adopt-a-migration-already-in-progress) if the target already holds ported code.
 
 > **Preserve observable behavior. Re-architect freely behind it. Surface every quirk to a human.**
 
@@ -34,7 +35,8 @@ write access to both, Copilot CLI signed in, `uv`, and Docker for the test servi
 
 **Check your stacks first.** Bootstrap selects *stack packs* from the stacks your profile declares (ADR-0100), and
 each stack that needs graph rules, a runtime or skills must have one. See
-[Supported stack pairs](#supported-stack-pairs): today the packs cover Java EE → Python/Django.
+[Supported stack pairs](#supported-stack-pairs): today the packs cover Java EE → Python/Django and ASP.NET MVC 5 →
+Azure Functions on .NET.
 
 **1. Get the harness at a release, and clone the target.**
 
@@ -88,7 +90,7 @@ App, secrets. Do it while the PR is open. Merge the setup PR before any agent se
 steps only run from the default branch.
 
 ```bash
-cd target && git switch -c afs-setup && git add .migration .github && git commit -m "Install the AI Factory Swarm"
+cd target && git switch -c afs-setup && git add .migration .github .agents .claude && git commit -m "Install the AI Factory Swarm"
 git push -u origin afs-setup && gh pr create --fill
 ```
 
@@ -127,6 +129,65 @@ gh issue edit 42 --add-label afs:worker:local
 
 Every agent PR waits for you: review it and merge it. Quirks come to you as issues, and each slice ends with
 your sign-off review.
+
+## Adopt a migration already in progress
+
+If you started porting by hand and the target already holds migrated code, **adopt** it rather than starting over
+([ADR-0112](docs/adr/0112-adopting-a-migration-the-harness-did-not-start.md)). The harness then **verifies** that code
+and accepts it. It never rebuilds working code, and it never trusts it as migrated without checks. A worked example
+from M7 is [ai-factory-dotnet-adopt](https://github.com/martins-vds/ai-factory-dotnet-adopt), now fully adopted.
+
+Steps 1, 2 and 7 are the same as for a new migration. What changes:
+
+**Before you install: commit the ported code.** Bootstrap refuses a target with uncommitted changes, because the
+baseline it records is a commit. Check that the profile's `graph.enrich.target` names the target stack pack's rule
+packs: the baseline's entry points come only from them, never from a model.
+
+**3. Install with `--adopt`.** As well as the usual install, bootstrap writes `.migration/adoption.yaml`: the
+baseline of what is already there (entry points by verb, route and file; tracked files with their blobs; schema
+files and tables; test files). It is written once. **Never edit it**: `check_installed` fails any change, and re-pins
+keep it.
+
+```bash
+python harness/tools/bootstrap.py --target target --adopt \
+  --profile target/.migration/profile.yaml --capabilities target/.migration/capabilities.yaml --create-gap-issues
+```
+
+**4. Open the setup PR and merge it.** Same as step 4 above. `adoption.yaml` goes in the same PR.
+
+**5. Build both graphs**, the target's as well as the source's, and merge both PRs. The Analyst maps the adopted
+entry points to capabilities from the target graph:
+
+```bash
+gh workflow run afs-understand.yml -f side=target
+gh workflow run afs-understand.yml -f side=source
+```
+
+**6. Run the Program Orchestrator** as in step 6, and ask it to adopt the existing code. The Analyst gives each
+capability already ported the ledger status `adopted`. The Planner groups those capabilities into **adoption
+slices**, which verify rather than build: the Characterizer records the legacy behaviour and writes the spec, a
+Migrator in `mode: adopt` runs the spec, tests and gates against the existing code and fixes only what fails, then
+the Verifier, acceptance and your sign-off. Accepting a slice moves its capabilities to `migrated`.
+
+**While adoption is under way**, expect two warnings that are not failures:
+- **"adopted, unverified"**: an adopted entry point that no slice owns yet;
+- **"adopted, not measured"**: an adopted file, unchanged and in no ticket, left out of full mutation. Any change
+  to the file brings it back in.
+
+A spec case that fails against the adopted code is a finding: it is recorded in the ledger entry's `divergences`
+and fixed by the slice's Migrator, never bent to match.
+
+**Rule out what no capability owns.** Solution and project files, host startup glue, docs, local service setup:
+list them in `.migration/adoption-rulings.yaml`, which is **your** file
+([operator setup](docs/operator-setup.md#adoption-rulings)). Otherwise they stay unmeasured and adoption never
+finishes.
+
+**Adoption is done** when `afs-adopt status` prints `done=yes`: every adopted entry point is owned by a slice or
+ruled out, no capability is still `adopted`, and every adopted file is claimed by a ticket or ruled out.
+
+```bash
+python3 .migration/harness/tools/afs-adopt status
+```
 
 ## Supported stack pairs
 
