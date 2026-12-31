@@ -298,3 +298,12 @@ class UnionSidesTest(unittest.TestCase):
         self.assertEqual(hc.sides_of("tool", {"text": "`afs-adopt`: passed 0, failed 1 (journal)"}), {"fail"})
         self.assertEqual(hc.sides_of("tool", {"text": "`x`: passed 4, failed 0; fail kept: run 9"}), {"pass", "fail"})
         self.assertEqual(hc.sides_of("workflow", {"text": "`w.yml`: failure=2, success=3"}), {"success", "failure"})
+        import contextlib, io, json, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            a, b = pathlib.Path(d, "a.json"), pathlib.Path(d, "b.json")
+            a.write_text(json.dumps({"repo": "o/s", "paths": {"tool:x": {"ok": None, "text": "`x`: passed 0, failed 1"}}}))
+            b.write_text(json.dumps({"repo": "o/a", "paths": {"tool:x": {"ok": None, "text": "`x`: passed 4, failed 0"}}}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                hc.union([a, b])
+        self.assertIn("✅ `tool:x` (by o/a, o/s)", out.getvalue(), "WSL on #516: pre-sides reports are named too")

@@ -339,7 +339,7 @@ def union(files, out_path=None):
             # WSL (M7 final coverage): afs-adopt failed on the stand-in and passed on adopt; each target alone is half
             # exercised, but across targets both sides were seen, which is what ADR-0037's union counts
             best = True
-            by = sorted({repo for repo, e in entries if e.get("sides")})
+            by = sorted({repo for repo, e in entries if sides_of(kind, e)})
         done += best is True
         mark = {True: "✅", None: "⚠️", False: "❌"}[best]
         lines.append(f"- {mark} `{k}`" + (f" (by {', '.join(by)})" if by else ""))
