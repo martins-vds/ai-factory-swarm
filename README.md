@@ -199,22 +199,26 @@ Several harness gates also run per language, not just per profile command.
 | Source → target | Stack pack | Status |
 |---|---|---|
 | Java EE (JSF, EJB, JPA; Oracle) → Python 3.13 / Django 5 (PostgreSQL) | [`java`](stacks/java.json), [`java-ee`](stacks/java-ee.json), [`python`](stacks/python.json), [`django`](stacks/django.json), [`postgresql`](stacks/postgresql.json), [`oracle-to-postgres`](stacks/oracle-to-postgres.json) | Supported: the Cargo Tracker pilot and the synthetic target |
-| ASP.NET MVC 5 (.NET Framework 4.8; EF6, LocalDB) → Azure Functions on .NET 11 (isolated worker; EF Core, SQL Server) | [`dotnet`](stacks/dotnet.json), [`aspnet-mvc5`](stacks/aspnet-mvc5.json), [`azure-functions`](stacks/azure-functions.json), [`efcore`](stacks/efcore.json), [`mvc5-to-functions`](stacks/mvc5-to-functions.json) | **In progress**: M7, [#329](https://github.com/martins-vds/ai-factory-swarm/issues/329); packs, Windows recording and HTTP replay done, the exit slice to come |
+| ASP.NET MVC 5 (.NET Framework 4.8; EF6, LocalDB) → Azure Functions on .NET 11 (isolated worker; EF Core, SQL Server) | [`dotnet`](stacks/dotnet.json), [`aspnet-mvc5`](stacks/aspnet-mvc5.json), [`azure-functions`](stacks/azure-functions.json), [`efcore`](stacks/efcore.json), [`mvc5-to-functions`](stacks/mvc5-to-functions.json) | Supported (M7, [#329](https://github.com/martins-vds/ai-factory-swarm/issues/329)): the [stand-in](https://github.com/martins-vds/ai-factory-dotnet-target)'s read slice accepted with no role-agent changes (stand-in #64), then its write and data slices; and a [hand-started migration adopted](https://github.com/martins-vds/ai-factory-dotnet-adopt) to `done=yes` |
 
-**What another stack pair needs, for example C# → C#.** Each of these is harness work. Bootstrap records each
-missing one as a capability `gap`, and a gap stops the migration until it's met or waived:
+**What a new stack pair needs.** Each of these is harness work for a stack the packs don't cover yet. Bootstrap
+records each missing one as a capability `gap`, and a gap stops the migration until it's met or waived. A missing
+pack can be drafted by the onboarding agent ([`afs-stack-onboarding`](skills/afs-stack-onboarding/SKILL.md),
+ADR-0101); so far every pack was written by hand, and onboarding from scratch is still to be proven (#329).
 
-| Capability | Today | What C# → C# needs |
+| Capability | Covered today | A new pair adds |
 |---|---|---|
-| Stack packs | Java, Java EE, Python, Django, PostgreSQL, Oracle → PostgreSQL | A `dotnet` language pack (both sides; `bin/`, `obj/`), framework packs for ASP.NET MVC 5 and Azure Functions, maybe an MVC → Functions bridge |
-| Graph data links ([`enrich_graph.py`](tools/enrich_graph.py), ADR-0020) | enrichers `java-ee` and `django` | An ASP.NET enricher: controllers and routes, Razor pages, EF Core / ADO.NET tables, reads and writes. Without it the graph gate can't pass |
-| Mutation testing ([`afs-mutation`](tools/afs-mutation)) | mutmut (Python) | Stryker.NET on changed code, with the same score rule |
-| Runtimes ([`check_runtime.py`](tools/check_runtime.py), [`afs-session-setup`](tools/afs-session-setup)) | Python, Node, Java | `dotnet-8` and so on: check the SDK, and select it in sessions |
-| Layering ([`check_layers.py`](tools/check_layers.py)) | Python imports | C# `using` directives and project references |
-| UI checks ([`check_ui.py`](tools/check_ui.py)) | Django templates with htmx | Razor views; optional |
-| Customer spec adapter ([`afs-spec`](tools/afs-spec)) | Django (`afs_spec_django.py`); any HTTP app (`afs_spec_http.py`, ADR-0105) | — |
-| Data snapshots ([`data_snapshot.py`](tools/data_snapshot.py)) | JDBC | Already generic over JDBC: add the SQL Server driver |
-| Build, tests, lint, coverage, CRAP | profile `gates` commands | Commands only: `dotnet build`, `dotnet test`, `dotnet format --verify-no-changes`, coverlet to lcov, then `lizard` (it reads C#) and [`crap.py`](tools/crap.py) |
+| Stack packs ([`stacks/`](stacks/), ADR-0100) | Languages `java`, `python`, `dotnet`; frameworks Java EE, Django, PostgreSQL, ASP.NET MVC 5, Azure Functions, EF Core; bridges Oracle → PostgreSQL, MVC 5 → Functions | A language pack (build outputs, the file that shows a target has code, its CRAP and mutation tools), a framework pack per side, and a bridge where knowledge holds only for the pair |
+| Graph data links ([`enrich_graph.py`](tools/enrich_graph.py), ADR-0020) | Enrichers `java-ee` and `django`; tree-sitter rule packs ([`tools/rules/`](tools/rules/)) `aspnet-mvc5`, `azure-functions`, `efcore` | A rule pack for the framework's routes, pages, tables, reads and writes, with golden fixtures. Without one the graph gate can't pass |
+| Mutation testing ([`afs-mutation`](tools/afs-mutation)) | mutmut (Python), Stryker.NET (C#); spec mutation for Python and C# ([`cs_spec_mutation.py`](tools/cs_spec_mutation.py)) | A driver that writes the standard mutation report |
+| Runtimes ([`check_runtime.py`](tools/check_runtime.py), [`afs-session-setup`](tools/afs-session-setup)) | Python, Node, Java, .NET SDK | A row in the runtime table, and setup that installs it in sessions |
+| Layering ([`check_layers.py`](tools/check_layers.py)) | Python imports; C# `using` directives and qualified types (tree-sitter) | The language's import form |
+| CRAP | lizard plus [`crap.py`](tools/crap.py) (lcov, JaCoCo); crap4csharp for C# (Coverlet Cobertura) | A complexity and coverage pair the pack names |
+| UI checks ([`check_ui.py`](tools/check_ui.py)) | Django templates with htmx | The target's view technology; optional (Razor isn't covered) |
+| Customer spec adapter ([`afs-spec`](tools/afs-spec)) | Django (`afs_spec_django.py`); any HTTP app (`afs_spec_http.py`, ADR-0105), which runs the Functions target | Nothing for an HTTP target |
+| Recording the legacy app ([`afs-record`](tools/afs-record), ADR-0104) | Linux, and Windows for a Windows-only source (replayed on Linux) | The pack's `recorder` block |
+| Data snapshots ([`data_snapshot.py`](tools/data_snapshot.py)) | JDBC; SQL Server and LocalDB over ODBC (`export-odbc`) | Nothing for a JDBC or ODBC database |
+| Build, tests, lint, coverage | profile `gates` commands | Commands only |
 
 ## Three repositories
 
