@@ -236,3 +236,34 @@ class TransientTest(unittest.TestCase):
     def test_a_404_is_not_retried(self):
         with self.assertRaises(RuntimeError):
             self.run_gh([(1, "gh: Not Found (HTTP 404)", ""), (0, "", "{}")])
+
+
+class ReadLogsTest(unittest.TestCase):
+    """WSL (M7 final coverage): 300 runs of one workflow read one log at a time took about four hours."""
+    def test_logs_are_read_in_parallel_and_kept_in_run_order(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import time
+        import harness_coverage as hc
+        jobs = {1: [{"id": 11}, {"id": 12}], 2: [{"id": 21}], 3: []}
+
+        def fake_gh(path, raw=False):
+            return {"jobs": jobs[int(path.split("/runs/")[1].split("/")[0])]}
+
+        def fake_log(repo, job_id):
+            time.sleep(0.2)
+            if job_id == 12:
+                raise hc.LogError("HTTP 500")
+            return f"log {job_id}"
+        orig = hc.gh, hc.job_log
+        hc.gh, hc.job_log = fake_gh, fake_log
+        try:
+            t0 = time.time()
+            got = hc.read_logs("o/r", "w.yml", [{"id": 1}, {"id": 2}, {"id": 3}], 3)
+            took = time.time() - t0
+        finally:
+            hc.gh, hc.job_log = orig
+        self.assertEqual([(j["id"], l) for j, l in got[1] if not isinstance(l, Exception)], [(11, "log 11")])
+        self.assertIsInstance(got[1][1][1], hc.LogError)
+        self.assertEqual(got[2], [({"id": 21}, "log 21")])
+        self.assertEqual(got[3], [])
+        self.assertLess(took, 0.5, "three logs at once, not one after another")
