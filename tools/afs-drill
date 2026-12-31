@@ -273,8 +273,11 @@ def judge_agent(expect, files, contents):
             lacking = [v for v in needed if v not in got]
             if lacking:
                 return False, f"{path}: {key} lacks {', '.join(lacking)} (has {', '.join(sorted(got)) or 'none'})"
-        if not expect.get("return_values") and not expect.get("files_include") and not expect.get("files_exclude"):
-            return True, f"{path}: " + "; ".join(f"{k} has {', '.join(v)}" for k, v in want.items())
+    if expect.get("return_contains") and not any(expect.get(k) for k in ("return_values", "files_include",
+                                                                          "files_exclude")):
+        # every file checked first (WSL on #517: returning inside the loop judged only the first file)
+        return True, "; ".join(f"{path}: {k} has {', '.join(v)}" for path, want in expect["return_contains"].items()
+                               for k, v in want.items())
     for path, want in (expect.get("return_values") or {}).items():
         if path not in files:
             return False, f"missing: {path}"

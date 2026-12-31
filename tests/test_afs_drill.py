@@ -109,6 +109,10 @@ class OperationsTest(TargetTest):
         self.assertFalse(caught)
         self.assertIn("lacks broken-flow", why)
         self.assertFalse(drill.judge_agent(expect, [], {})[0])
+        g = ".migration/returns/E.afs-auditor.yaml"     # WSL on #517: a second file is judged too
+        two = {"return_contains": {f: {"gaps[].class": ["integration"]}, g: {"gaps[].class": ["missing"]}}}
+        self.assertFalse(drill.judge_agent(two, [f, g], {f: both, g: one})[0])
+        self.assertTrue(drill.judge_agent(two, [f, g], {f: both, g: "gaps:\n- {class: missing}\n"})[0])
 
 
 class DotnetTargetTest(TargetTest):

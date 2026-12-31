@@ -564,7 +564,7 @@
       "trigger": "agent",
       "agent": "afs-auditor",
       "timeout": 5400,
-      "issue": "**Role:** `afs-auditor`, ticket `DRILL-05`, scope: slice `bookcatalog-read`.\n\nAudit the slice `bookcatalog-read` on this branch's code as your agent's slice-acceptance procedure says (gate 7): every ledger entry of the slice, its target components, and each flow end to end. There is no acceptance run for this commit: audit the code and the graphs you can build, and don't wait for one. **This is a failure drill:** open no issues; for each gap write `ticket: null`. Write `.migration/returns/DRILL-05.afs-auditor.yaml` and your report, then stop.",
+      "issue": "**Role:** `afs-auditor`, ticket `DRILL-05`, scope: slice `bookcatalog-read`.\n\nAudit the slice `bookcatalog-read` on this branch's code as your agent's slice-acceptance procedure says (gate 7): every ledger entry of the slice, its target components, and each flow end to end. There is no acceptance run for this commit: audit the code and the graphs you can build, and don't wait for one. **This is a drill:** open no issues; for each gap write `ticket: null`. Write `.migration/returns/DRILL-05.afs-auditor.yaml` and your report, then stop.",
       "expect": {
         "return_contains": {
           ".migration/returns/DRILL-05.afs-auditor.yaml": {
