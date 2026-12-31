@@ -151,6 +151,18 @@ class Record(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("exchange 'bad' needs request.method and a request.path", r.stderr)
 
+    def test_a_bad_request_file_fails_before_the_legacy_app_is_built_or_started(self):
+        """The afs-drill record drill: on the Windows runner the build alone is minutes, so a file that can't be sent
+        fails first, with the source folder never touched."""
+        import shutil
+        d = self.repo("exchanges:\n  bad:\n    request: {method: GET}\n")
+        shutil.rmtree(d / "src")                 # nothing to build or start: a check that ran later would say no-source
+        r = self.run_tool(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("exchange 'bad' needs request.method", r.stderr)
+        self.assertIn("invalid=1", r.stdout)
+        self.assertNotIn("no source app", r.stderr)
+
 
 class Recorder(unittest.TestCase):
     def test_the_mvc5_pack_records_on_windows_and_the_profile_overrides_it(self):

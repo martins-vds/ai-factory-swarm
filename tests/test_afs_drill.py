@@ -82,11 +82,33 @@ class OperationsTest(TargetTest):
         import yaml
         self.assertTrue(yaml.safe_load(self.read(".migration/profile.yaml"))["self_heal"]["enabled"])
 
+    # drills that break one kind of target: C# code, the stand-in's app, an HTTP spec's serve commands
+    STACK_SPECIFIC = {"coupling-guard-blocks", "auditor-planted-gaps", "spec-mutation-baseline-fails"}
+
     def test_every_shipped_drill_applies_to_a_target(self):
         for spec in drill.load():
             with self.subTest(spec["id"]):
                 self.setUp()
-                drill.apply_ops(self.root, spec["ops"])
+                try:
+                    drill.apply_ops(self.root, spec["ops"])
+                except drill.NotApplicable:
+                    self.assertIn(spec["id"], self.STACK_SPECIFIC, "a general drill must apply to this target")
+
+    def test_stack_add_appends_to_the_first_target_stack(self):
+        drill.op_stack_add(self.root, "node-18")
+        self.assertEqual(yaml.safe_load(self.read(".migration/profile.yaml"))["target"]["stacks"]["backend"],
+                         ["python-3.13", "django-5", "node-18"])
+
+    def test_return_contains_needs_every_value_among_the_items(self):
+        f = ".migration/returns/D.afs-auditor.yaml"
+        expect = {"return_contains": {f: {"gaps[].class": ["integration", "broken-flow"]}}}
+        both = "gaps:\n- {class: integration, ledger_id: a}\n- {class: broken-flow, ledger_id: b}\n"
+        one = "gaps:\n- {class: integration, ledger_id: a}\n"
+        self.assertTrue(drill.judge_agent(expect, [f], {f: both})[0])
+        caught, why = drill.judge_agent(expect, [f], {f: one})
+        self.assertFalse(caught)
+        self.assertIn("lacks broken-flow", why)
+        self.assertFalse(drill.judge_agent(expect, [], {})[0])
 
 
 class DotnetTargetTest(TargetTest):
@@ -103,6 +125,29 @@ class DotnetTargetTest(TargetTest):
 
     def spec(self, name):
         return next(d for d in drill.load() if d["id"] == name)
+
+    def test_the_stand_in_drills_apply_to_its_code(self):
+        self.put("src/BookCatalog.Functions/Program.cs",
+                 "builder.Services.AddDbContext<BookCatalogDbContext>(options => options.UseSqlServer(connectionString));\n")
+        self.put("src/BookCatalog.Functions/BookCatalog.Functions.csproj",
+                 '    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />\n')
+        self.put("src/BookCatalog.Functions/BooksFunctions.cs",
+                 "public sealed class BooksFunctions(BookQueries queries)\n{\n"
+                 "        var book = await queries.FindAsync(id, cancellationToken);\n}\n")
+        drill.apply_ops(self.root, self.spec("auditor-planted-gaps")["ops"])
+        self.assertIn('UseInMemoryDatabase("BookCatalog")', self.read("src/BookCatalog.Functions/Program.cs"))
+        self.assertIn('EntityFrameworkCore.InMemory" Version="11.0.1"',
+                      self.read("src/BookCatalog.Functions/BookCatalog.Functions.csproj"))
+        self.assertIn("id < 0 ?", self.read("src/BookCatalog.Functions/BooksFunctions.cs"))
+        drill.apply_ops(self.root, self.spec("coupling-guard-blocks")["ops"])
+        self.assertIn("new Mock<BooksFunctions>()", self.read("tests/afs-drill/CouplingDrill.cs"))
+        self.assertIs(yaml.safe_load(self.read(".migration/profile.yaml"))["test_health"]["block"], True)
+
+    def test_the_spec_mutation_drill_breaks_the_serve_commands(self):
+        self.put(".migration/profile.yaml", "spec:\n  serve:\n    build: [dotnet build x]\n    reset: dotnet run r -- {state}\n")
+        drill.apply_ops(self.root, self.spec("spec-mutation-baseline-fails")["ops"])
+        serve = yaml.safe_load(self.read(".migration/profile.yaml"))["spec"]["serve"]
+        self.assertEqual(serve, {"build": ["afs-drill-no-such-build"], "reset": "afs-drill-no-such-command {state}"})
 
     def test_the_runtime_drill_breaks_a_dotnet_runtime(self):
         drill.apply_ops(self.root, self.spec("runtime-mismatch")["ops"])
