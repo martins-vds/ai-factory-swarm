@@ -271,8 +271,12 @@ def read_logs(repo, name, runs, workers):
         except LogError as e:
             return e
     flat = [job for rid in jobs for job in jobs[rid]]
+    texts = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        texts = list(pool.map(one, flat))
+        for k, text in enumerate(pool.map(one, flat), 1):   # in order, as each finishes
+            texts.append(text)
+            if k % 50 == 0:    # WSL on #515: a silent read looks stuck
+                print(f"harness_coverage: {name}: {k}/{len(flat)} job logs read", file=sys.stderr, flush=True)
     print(f"harness_coverage: {name}: {len(flat)} job log(s) read", file=sys.stderr, flush=True)
     found, i = {}, 0
     for rid, js in jobs.items():
