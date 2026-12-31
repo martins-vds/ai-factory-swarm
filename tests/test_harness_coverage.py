@@ -307,3 +307,13 @@ class UnionSidesTest(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 hc.union([a, b])
         self.assertIn("✅ `tool:x` (by o/a, o/s)", out.getvalue(), "WSL on #516: pre-sides reports are named too")
+
+
+class WorkflowMarkerTest(unittest.TestCase):
+    def test_every_workflow_template_starts_with_the_marker_coverage_reads(self):
+        """WSL (M7 gap drills): afs-record.yml's first line lacked the marker, so harness_coverage never read a run of
+        it on any target, and the record drill's caught failure counted for nothing."""
+        for tpl in sorted((ROOT / "templates/target").glob("*.y*ml")):
+            with self.subTest(tpl.name):
+                first = tpl.read_text(encoding="utf-8").split("\n", 1)[0]
+                self.assertIn("AI Factory Swarm bootstrap", first)
