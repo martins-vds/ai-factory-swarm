@@ -255,6 +255,32 @@ def workflow_runs(repo, name, limit):
     return runs[:limit]
 
 
+def read_logs(repo, name, runs, workers):
+    """{run id: [(job, log text | None | LogError)]}, read `workers` at a time, in the runs' order. WSL (M7 final
+    coverage): one log at a time, 300 runs of one workflow took about four hours; the reads are independent."""
+    import concurrent.futures
+    jobs = {}
+    for n, run in enumerate(runs, 1):
+        jobs[run["id"]] = (gh(f"repos/{repo}/actions/runs/{run['id']}/jobs") or {}).get("jobs", [])
+        if n % 25 == 0:
+            print(f"harness_coverage: {name}: {n}/{len(runs)} runs listed", file=sys.stderr, flush=True)
+
+    def one(job):
+        try:
+            return job_log(repo, job["id"])
+        except LogError as e:
+            return e
+    flat = [job for rid in jobs for job in jobs[rid]]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        texts = list(pool.map(one, flat))
+    print(f"harness_coverage: {name}: {len(flat)} job log(s) read", file=sys.stderr, flush=True)
+    found, i = {}, 0
+    for rid, js in jobs.items():
+        found[rid] = list(zip(js, texts[i:i + len(js)]))
+        i += len(js)
+    return found
+
+
 def load_kept(path=KEPT):
     """Evidence earlier runs kept: {path key: {side: reference}}."""
     try:
@@ -298,6 +324,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo", help="owner/repo, for workflow runs and labels")
     ap.add_argument("--runs", type=int, default=60, help="recent runs per workflow to inspect")
+    ap.add_argument("--jobs", type=int, default=6, help="job logs read at a time (default 6; 1 reads them one by one)")
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--out")
     ap.add_argument("--json", help="also write every path's status, by key, for --union")
@@ -384,17 +411,16 @@ def main(argv=None):
             wf_conclusions[name] = collections.Counter(r.get("conclusion") for r in runs)
             # a long online run (WSL: 90 minutes on 1861 runs) is observable: one line per workflow and every 25 runs
             print(f"harness_coverage: {name}: {len(runs)} run(s) to read", file=sys.stderr, flush=True)
+            logs = read_logs(a.repo, name, runs, a.jobs)
             for n_run, run in enumerate(runs, 1):
-                if n_run % 25 == 0:
-                    print(f"harness_coverage: {name}: {n_run}/{len(runs)} runs", file=sys.stderr, flush=True)
                 if run.get("conclusion") in ("success", "failure"):
                     saw(f"workflow:{name}", run["conclusion"], run.get("html_url") or f"run {run.get('id')}")
-                for job in (gh(f"repos/{a.repo}/actions/runs/{run['id']}/jobs") or {}).get("jobs", []):
-                    try:
-                        marks = MARK.findall(job_log(a.repo, job["id"]) or "")   # None: GitHub no longer has it
-                    except LogError as e:          # a read that failed is not a log that expired: say so
-                        unreadable.append(f"{name} job {job['id']}: {e}")
+                for job, log in logs[run["id"]]:
+                    if isinstance(log, LogError):  # a read that failed is not a log that expired: say so
+                        unreadable.append(f"{name} job {job['id']}: {log}")
                         marks = []
+                    else:
+                        marks = MARK.findall(log or "")   # None: GitHub no longer has it
                     for t, code in marks:          # exact: the tool said it ran, and how it ended
                         if t in u["tools"]:
                             (passed if code == "0" else failed)[t] += 1
